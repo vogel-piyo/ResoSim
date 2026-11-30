@@ -1,0 +1,28 @@
+# main への push と pull request でテストを回す。exe を作る Windows でも回す（パスの区切りなどの違いを見るため）。
+# Rust の戦闘（native/）はあり・なしの両方で回す（ありなら評価は Rust を通り、test_native が Python と同じ値かを確かめる）。
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Windows のランナーのコンソールは cp1252 なので、Python の入出力を UTF-8 にする（日本語・記号の print で止まらないように）
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        native: [true, false]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - if: matrix.native
+        run: cargo build --release --locked --manifest-path native/Cargo.toml
+      - run: python -m unittest discover -s tests

@@ -1,0 +1,397 @@
+{
+ "template": "s4_twin_striker_crimson_180@element_symphony",
+ "abilities": [
+  "crimson_burn_attack",
+  "crimson_burning_charge",
+  "crimson_cross_rush",
+  "crimson_endurance_1_1",
+  "crimson_endurance_1_2",
+  "crimson_endurance_1_3",
+  "crimson_endurance_3_1",
+  "crimson_endurance_3_2",
+  "crimson_endurance_4_1",
+  "crimson_endurance_flame_acceleration",
+  "crimson_endurance_flame_armor_break",
+  "crimson_endurance_flame_focus",
+  "crimson_endurance_soul_flame",
+  "crimson_eruption",
+  "crimson_falling_flame_dance_first",
+  "crimson_falling_flame_dance_second",
+  "crimson_fire_atk_4_1",
+  "crimson_fire_atk_4_2",
+  "crimson_fire_atk_burn_attack",
+  "crimson_fire_atk_falling_flame_dance_first",
+  "crimson_fire_atk_flame_focus",
+  "crimson_fire_atk_raging_flame_edge_2",
+  "crimson_flame_acceleration",
+  "crimson_flame_armor_break",
+  "crimson_flame_breaking_slash",
+  "crimson_flame_chain",
+  "crimson_flame_crit",
+  "crimson_flame_dance_ultimate",
+  "crimson_flame_focus",
+  "crimson_flame_secret_art",
+  "crimson_inferno_mastery",
+  "crimson_raging_flame_edge_1",
+  "crimson_raging_flame_edge_2",
+  "crimson_soul_flame",
+  "crimson_starfire",
+  "crimson_strength_4_2",
+  "crimson_strength_eruption",
+  "crimson_strength_flame_armor_break",
+  "crimson_strength_raging_flame_edge_2"
+ ],
+ "skills": [
+  "lolora",
+  "muku_boss",
+  "burning_rush",
+  "burning_gear",
+  "burning_cross",
+  "ignition"
+ ],
+ "factor_selections": [
+  1,
+  null,
+  null,
+  null,
+  null
+ ],
+ "oath_level": 13,
+ "factors": [
+  "twin_striker_s4_sixth_x7_g2"
+ ],
+ "equipment": [
+  {
+   "slot": "weapon",
+   "level": 320,
+   "kind": "kyoku",
+   "sub_stats": [
+    "crit",
+    "mastery",
+    "fast"
+   ],
+   "rare_stat": null,
+   "gem": null,
+   "gem_grade": null,
+   "series": null,
+   "completeness": 6,
+   "quality": "purple",
+   "mods": [],
+   "rare_stat_value": null
+  },
+  {
+   "slot": "head",
+   "level": 320,
+   "kind": "kyoku",
+   "sub_stats": [
+    "fast",
+    "luck",
+    "fast"
+   ],
+   "rare_stat": null,
+   "gem": null,
+   "gem_grade": null,
+   "series": null,
+   "completeness": 22,
+   "quality": "purple",
+   "mods": [],
+   "rare_stat_value": null
+  },
+  {
+   "slot": "body",
+   "level": 320,
+   "kind": "kyoku",
+   "sub_stats": [
+    "fast",
+    "mastery",
+    "fast"
+   ],
+   "rare_stat": null,
+   "gem": null,
+   "gem_grade": null,
+   "series": null,
+   "completeness": 23,
+   "quality": "purple",
+   "mods": [],
+   "rare_stat_value": null
+  },
+  {
+   "slot": "arms",
+   "level": 320,
+   "kind": "kyoku",
+   "sub_stats": [
+    "crit",
+    "mastery",
+    "fast"
+   ],
+   "rare_stat": "armor_attack_speed_up",
+   "gem": null,
+   "gem_grade": null,
+   "series": null,
+   "completeness": 94,
+   "quality": "gold",
+   "mods": [],
+   "rare_stat_value": null
+  },
+  {
+   "slot": "legs",
+   "level": 320,
+   "kind": "kyoku",
+   "sub_stats": [
+    "luck",
+    "fast",
+    "fast"
+   ],
+   "rare_stat": null,
+   "gem": null,
+   "gem_grade": null,
+   "series": null,
+   "completeness": 15,
+   "quality": "purple",
+   "mods": [],
+   "rare_stat_value": null
+  },
+  {
+   "slot": "earring",
+   "level": 320,
+   "kind": "kyoku",
+   "sub_stats": [
+    "crit",
+    "fast",
+    "versatility"
+   ],
+   "rare_stat": "atk_up",
+   "gem": null,
+   "gem_grade": null,
+   "series": null,
+   "completeness": 100,
+   "quality": "gold",
+   "mods": [],
+   "rare_stat_value": null
+  },
+  {
+   "slot": "necklace",
+   "level": 320,
+   "kind": "kyoku",
+   "sub_stats": [
+    "luck",
+    "versatility",
+    "fast"
+   ],
+   "rare_stat": null,
+   "gem": null,
+   "gem_grade": null,
+   "series": null,
+   "completeness": 6,
+   "quality": "purple",
+   "mods": [],
+   "rare_stat_value": null
+  },
+  {
+   "slot": "ring",
+   "level": 320,
+   "kind": "kyoku",
+   "sub_stats": [
+    "crit",
+    "mastery",
+    "fast"
+   ],
+   "rare_stat": null,
+   "gem": null,
+   "gem_grade": null,
+   "series": null,
+   "completeness": 5,
+   "quality": "purple",
+   "mods": [],
+   "rare_stat_value": null
+  },
+  {
+   "slot": "bracelet_left",
+   "level": 320,
+   "kind": "kyoku",
+   "sub_stats": [
+    "fast",
+    "mastery",
+    "luck"
+   ],
+   "rare_stat": null,
+   "gem": null,
+   "gem_grade": null,
+   "series": null,
+   "completeness": 61,
+   "quality": "purple",
+   "mods": [],
+   "rare_stat_value": null
+  },
+  {
+   "slot": "bracelet_right",
+   "level": 320,
+   "kind": "kyoku",
+   "sub_stats": [
+    "versatility",
+    "mastery",
+    "versatility"
+   ],
+   "rare_stat": null,
+   "gem": null,
+   "gem_grade": null,
+   "series": null,
+   "completeness": 80,
+   "quality": "purple",
+   "mods": [],
+   "rare_stat_value": null
+  },
+  {
+   "slot": "charm",
+   "level": 320,
+   "kind": "kyoku",
+   "sub_stats": [
+    "fast",
+    "luck",
+    "crit"
+   ],
+   "rare_stat": null,
+   "gem": null,
+   "gem_grade": null,
+   "series": null,
+   "completeness": 80,
+   "quality": "purple",
+   "mods": [],
+   "rare_stat_value": null
+  }
+ ],
+ "consumables": [],
+ "allies": [],
+ "imprints": [
+  "ts_flame_spin:0.0448"
+ ],
+ "rotation": {
+  "steps": [
+   [
+    "press",
+    "burning_cross"
+   ],
+   [
+    "press",
+    "blaze_axe"
+   ],
+   [
+    "imagine",
+    "@imagine2"
+   ],
+   [
+    "if",
+    [
+     "charge_remaining",
+     "burning_cross",
+     "<=",
+     9
+    ],
+    [
+     "press",
+     "burning_cross"
+    ]
+   ],
+   [
+    "press",
+    "burning_rush"
+   ],
+   [
+    "wait_until",
+    [
+     "charge_remaining",
+     "burning_cross",
+     "<=",
+     1.75
+    ]
+   ],
+   [
+    "wait",
+    "burning_cross",
+    0
+   ],
+   [
+    "use",
+    "burning_gear"
+   ],
+   [
+    "use",
+    "ignition"
+   ],
+   [
+    "press",
+    "blaze_axe"
+   ],
+   [
+    "if",
+    [
+     "buff",
+     "ignition",
+     ">",
+     3
+    ],
+    [
+     "imagines"
+    ]
+   ],
+   [
+    "press",
+    "burning_cross"
+   ],
+   [
+    "press",
+    "burning_rush"
+   ]
+  ],
+  "loop_from": 6
+ },
+ "modules": [
+  [
+   "crit_focus",
+   20
+  ],
+  [
+   "strength_boost",
+   21
+  ],
+  [
+   "kiwami_damage_amp",
+   20
+  ],
+  [
+   "attack_speed_focus",
+   16
+  ],
+  [
+   "chant_focus",
+   3
+  ],
+  [
+   "elite_strike",
+   3
+  ]
+ ],
+ "module_links": null,
+ "extra_imprint_circuits": 0,
+ "stat_overrides": [
+  [
+   "season_strength",
+   6
+  ],
+  [
+   "endurance",
+   34714
+  ]
+ ],
+ "battle": {
+  "adaptability": 0.5,
+  "count": 1,
+  "duration": 180,
+  "elite": 1,
+  "max_hp": 300000000,
+  "past_season": 0,
+  "season_strength": 1000,
+  "target": "dummy",
+  "start_crimson_gauge": 0
+ }
+}

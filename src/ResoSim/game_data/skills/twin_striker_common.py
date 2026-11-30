@@ -1,0 +1,542 @@
+"""ツインストライカーの型間で共通のスキル。
+
+型固有（炎舞）のスキルは twin_striker_crimson.py にある。
+**倍率はすべて G6**、固定値は表の G0 行に
+書かれているものをそのまま使う。
+
+後半は双炎型で使われる、炎舞でも装備できるマスタースキル（ツインラッシュ・ラースアクス・
+アクススパイラル・バーニングギア）。この4つはランクを選べる（`skill_grades.GradedSkill`。既定は G6。
+`.skill("twin_rush:0")`）。G6 以外の値は双炎型の測定のもの（ツインラッシュ・ラースアクス・
+バーニングギアの G0、アクススパイラルの G3）。**固定値はランクで変わらない**（アクススパイラルの G3 は
+264%+880 で、G6 の 307.99%+880 と同じ固定値。ゲーム内で確認）。ほかのスキルも同じとした（仮）。
+"""
+
+from game_data.battle_helpers import factor_product
+from game_data.skills.skill import Attack, Skill
+from game_data.skills.skill_grades import GradedSkill
+from model.modifier import Modifier
+
+
+def gain_frame_energy(simulator, amount, source):
+    """霊火（frame_energy）を獲得する。
+
+    「生成される霊火+X%」（イグニッション）を通すため、スキルは
+    Simulator.gain_resource を直接叩かずここを経由すること。増加率は
+    WorkingStat.frame_energy_up → FinalStat.frame_energy_up から引く。
+
+    霊火を50獲得するごとに炎魂（frame_soul）が1増える配線は
+    TwinStrikerCommonPassive.on_resource_gain が持っているので、
+    gain_resource を通しておけば自動的に効く。
+    """
+    rate = 1 + simulator.final_stat(source).frame_energy_up
+    return simulator.gain_resource("frame_energy", amount * rate, source=source)
+
+
+class _ComboState:
+    """基本攻撃の段。
+
+    Skill インスタンスではなく BattleState に動的属性として持たせる
+    （Modifier に可変状態を持たせない規約。生成・破棄が1回のシミュレーション実行と
+    一致するので状態が漏れない。前例は job_passives/twin_striker_common.py の
+    _FrameEnergyProgress）。
+    """
+
+    def __init__(self, length):
+        self.length = length
+        self.index = -1
+
+    def advance(self):
+        self.index = (self.index + 1) % self.length
+        return self.index
+
+
+def _combo_state(battle_state, length):
+    state = getattr(battle_state, "_blazing_swing_combo", None)
+    if state is None:
+        state = _ComboState(length)
+        battle_state._blazing_swing_combo = state
+    return state
+
+
+# ブレイズスイングの段ごとの実測（双炎型・攻撃速度39.53%・最初の発動からの秒。測定）:
+# (段の開始, ヒット, 次の段の開始（4段目は終了）)
+SWING_MEASURED_AT = 1 + 0.3953
+_SWING_TIMELINE = (
+    (0.00, (0.26,), 0.32),
+    (0.32, (0.50, 0.75), 0.95),
+    (0.95, (1.07, 1.31, 1.48), 1.61),
+    (1.61, (2.09,), 2.46),
+)
+# 段の中のヒットの配分（実測のダメージ 1317 / 878・878 / 1317・700・700 / 3073）
+_SWING_SHARES = ((1.0,), (0.5, 0.5), (1317 / 2717, 700 / 2717, 700 / 2717), (1.0,))
+# 段ごとの合計（G6）。固定値は表の G0 行のもの（双炎型の実測で1ヒットの値まで一致）
+_SWING_TOTALS = ((0.21, 60), (0.28, 80), (0.434, 120), (0.49, 140))
+# 1段目の長さ（基準時間）。どの段もこれを発動時間とし、ヒットの位置はこれに対する割合で書く
+_SWING_BASE = (_SWING_TIMELINE[0][2] - _SWING_TIMELINE[0][0]) * SWING_MEASURED_AT
+
+
+def _swing_stage(timeline, shares, total):
+    """(段の長さ（基準時間）, 攻撃の並び)。"""
+    start, hits, end = timeline
+    ratio, fixed = total
+    attacks = tuple(
+        Attack(at=(hit - start) * SWING_MEASURED_AT / _SWING_BASE, ratio=ratio * share, fixed=fixed * share)
+        for hit, share in zip(hits, shares)
+    )
+    return (end - start) * SWING_MEASURED_AT, attacks
+
+
+class BlazingSwing(Skill):
+    """ブレイズスイング（基本攻撃。炎舞・双炎型で共通）
+
+    最大4段の攻撃を行い、物理ダメージを与えて霊火を3pt回復する。
+    段は**続けて使ったときだけ1つ進み**、4段目の次は1段目へ戻る。直前に押して出た手がスイングでなければ
+    （ほかのスキルを挟めば）1段目から（ゲーム内で確認。S4炎舞3分320紫の実測で、ほかのスキルの後のスイングは4回とも1段目、
+    続けた2回目だけ2段目）。直前の手は `BattleState.last_pressed`（発動効果は数えない）。
+
+    段と時間は実測（`_SWING_TIMELINE`。攻撃速度で縮む）: 2段目は2ヒット・3段目は3ヒットで、段ごとに長さが違う。
+    各ヒットのダメージも実測と一致する（双炎型の測定ビルド）。段ごとに発動時間を変える仕組みが無いので、
+    1段目の長さを発動時間にして、長い段は `on_use` が次の手を待たせる。段は次々に押せる（リキャストなし）。
+    炎魂は1ヒットごと。以前の炎舞の実測（使用→1ヒット目が基準0.33秒）とは少し違う（新しい測定では基準0.36秒）。
+    """
+
+    max_targets = 3     # 届く範囲が狭い（配置によらず約3体。実測）
+
+    name = "blazing_swing"
+    skill_type = "basic"
+    is_melee = True
+
+    FRAME_ENERGY = 3
+    # 通常攻撃キャンセル（`cancelable_by`）で、押してから別のスキルを出せるまでの最短の秒（実時間）。
+    # S4 の4つの3分間の実測で、アクスのヒット→クロスの1ヒット目は、スイングを挟むと直接出すより約0.08〜0.10秒遅い
+    # （先行入力で最速に押している。計算の最短に対して 直接 +0.01〜0.05秒・スイングを挟む +0.12〜0.13秒）。
+    # 通常攻撃のスタック（Basic Attack (Stat Symphony)）→クロスの使用は 中央0.07秒（0〜0.22秒）
+    CANCEL_MIN_GAP = 0.09
+
+    STAGE_TIMINGS = tuple(
+        _swing_stage(timeline, shares, total)
+        for timeline, shares, total in zip(_SWING_TIMELINE, _SWING_SHARES, _SWING_TOTALS)
+    )
+    STAGES = tuple(attacks for _, attacks in STAGE_TIMINGS)
+    cast_time = _SWING_BASE
+    # ヒットの位置を割合で持つ印（`uses_hit_fractions` は静的な `attacks` を見る）。実際の攻撃は `attacks_for`
+    attacks = STAGES[0]
+
+    def _stage(self, simulator):
+        return self.STAGE_TIMINGS[_combo_state(simulator.state, len(self.STAGES)).index]
+
+    def on_use(self, simulator):
+        # 使用が受理された時点で段を進める。attacks_for はこの後に呼ばれる。
+        # 直前に押した手がスイングでなければ1段目から（続けて使ったときだけ段が進む）
+        combo = _combo_state(simulator.state, len(self.STAGES))
+        previous = simulator.state.last_pressed
+        if getattr(previous, "name", None) != self.name:
+            combo.index = -1
+        combo.advance()
+        # 段の長さまで次の手を待たせる（発動時間と同じ攻撃速度で縮める）
+        length, _ = self._stage(simulator)
+        timing = simulator.timing.for_skill(simulator, self)
+        state = simulator.state
+        state.busy_until = max(state.busy_until, state.time + length * timing.activation_time / self.cast_time)
+
+    def attacks_for(self, simulator):
+        return self._stage(simulator)[1]
+
+    def cancelable_by(self, simulator, activity, other):
+        """通常攻撃キャンセル: 押してから `CANCEL_MIN_GAP` 秒たち、その段の最初のヒットより前なら、
+        別のスキルを押すとスイングのモーション（ヒット・霊火+3・炎魂）は出ずにそのスキルが出る。
+        押したことにはなる（`on_use`/`on_cast` は済んでいる）ので、ステータスハーモニーの通常攻撃のスタックは付く。
+        """
+        elapsed = simulator.state.time - activity.start_time
+        if elapsed < self.CANCEL_MIN_GAP - 1e-9:
+            return False
+        first = min(attack.at for attack in self._stage(simulator)[1])
+        return elapsed < first * (activity.end_time - activity.start_time) - 1e-9
+
+    def on_finish(self, simulator):
+        gain_frame_energy(simulator, self.FRAME_ENERGY, self)
+
+
+# ---------------------------------------------------------------------------
+# 双炎型で使われる、炎舞でも装備できるマスタースキル
+#
+# 倍率・固定値は G6 の値（固定値は炎舞のスキルと同じく倍率×2000/7）。
+# 時間は「ファスト47.99%・攻撃速度76.78%・炎魂0」の実測で、攻撃速度で縮む前の基準時間に
+# 戻してある（炎舞のスキルの実測 MEASURED_AT＝1.7698 とは測った攻撃速度が違うので分けてある）。
+# ---------------------------------------------------------------------------
+
+# 時刻の比較用（engine/events/event.py と同じ値）
+EPSILON = 1e-9
+
+MEASURED_AT_TWIN = 1 + 0.7678
+
+
+def measured_twin(cast, *hits):
+    """実測（発動→次のスキルまでの秒、発動→各ヒットの秒）を
+    (基準の発動時間, ヒットの位置の割合) に直す。"""
+    return cast * MEASURED_AT_TWIN, tuple(hit / cast for hit in hits)
+
+
+def _split(ratio, fixed, fractions):
+    """合計の倍率・固定値をヒット数で等分した攻撃の並び（等分は仮）。"""
+    count = len(fractions)
+    return tuple(Attack(at=at, ratio=ratio / count, fixed=fixed / count) for at in fractions)
+
+
+class TwinRush(GradedSkill, Skill):
+    """ツインラッシュ（マスタースキル）
+
+    物理ダメージを与えて霊火を10pt回復する。2スタックまでチャージ可能（チャージ時間18秒）。
+    合計ダメージ G0 500%・G6 700%(+2000)。
+
+    実測: 連続して使えない時間（リキャスト）0.5秒、発動→次のスキルまで0.68秒、ヒットは0.19秒後。
+    **1回の発動で2ヒット**（1分間の測定。合計を等分。2ヒット目の時刻は分からないので同じ0.19秒。仮）。
+    リキャスト0.5秒は攻撃速度では縮まない（リキャスト速度では縮む）が、発動時間より短いので経過には効かない。
+    """
+
+    max_targets = 3     # 届く範囲が狭い（配置によらず約3体。実測）
+
+    name = "twin_rush"
+    skill_type = "mastery"
+    recast = 0.5
+    max_charges = 2
+    charge_time = 18
+    is_melee = True
+    cast_time, _HITS = measured_twin(0.68, 0.19, 0.19)
+    attacks = _split(7.00, 2000, _HITS)
+    GRADES = {0: dict(attacks=_split(5.00, 2000, _HITS))}   # 固定値は G6 と同じ（仮）
+
+    FRAME_ENERGY = 10
+
+    def on_finish(self, simulator):
+        gain_frame_energy(simulator, self.FRAME_ENERGY, self)
+
+
+# ラースアクスの段ごとの実測（3回続けて押したときの、最初の発動からの秒）。
+# (段の開始, ヒット, 次の段の開始（4段目は終了）) から段ごとの発動時間とヒットの位置を作る。
+# **どの段も2ヒット**（1分間の測定。以前の測定の2段目の3・4ヒット目はイラプションと見ている）。
+# 4段目の2ヒット目の時刻は分からないので、1ヒット目と終わりの間にした（仮）。
+_WRATH_AXE_TIMELINE = (
+    (0.00, (0.10, 0.23), 0.34),
+    (0.34, (0.42, 0.55), 0.83),
+    (0.83, (1.09, 1.20), 1.30),
+    (1.30, (1.50, 1.60), 1.73),
+)
+# 段ごとの合計（G6）
+_WRATH_AXE_DAMAGE = ((10.08, 2880), (12.5998, 3600), (12.5998, 3600), (15.12, 4320))
+# G0（測定のビルド）: 720% / 900% / 900% / 1080%。固定値は G6 と同じ（仮）
+_WRATH_AXE_DAMAGE_G0 = tuple(
+    (ratio, fixed) for ratio, (_, fixed) in zip((7.20, 9.00, 9.00, 10.80), _WRATH_AXE_DAMAGE)
+)
+
+
+def _wrath_axe_stage(start, hits, end, damage):
+    cast_time, fractions = measured_twin(end - start, *(hit - start for hit in hits))
+    return cast_time, _split(*damage, fractions)
+
+
+def _wrath_axe_attacks(damage_table):
+    return tuple(_wrath_axe_stage(*timeline, damage)[1]
+                 for timeline, damage in zip(_WRATH_AXE_TIMELINE, damage_table))
+
+
+# 段ごとの (基準の発動時間, 攻撃の並び)
+WRATH_AXE_STAGES = tuple(
+    _wrath_axe_stage(*timeline, damage)
+    for timeline, damage in zip(_WRATH_AXE_TIMELINE, _WRATH_AXE_DAMAGE)
+)
+
+
+class _WrathAxeChain:
+    """ラースアクスの続きの段（BattleState の動的属性。Modifier に可変状態を持たせない規約）。"""
+
+    def __init__(self):
+        self.pending = None      # 発動中の段が終わったら押せるようになる段（0始まり）
+        self.next_stage = None   # 今押せる段。None なら続けられない
+        self.deadline = float("-inf")
+        self.stage_attacks = None  # 1段目を押したラースアクスのランクの段ごとの攻撃
+
+
+def _wrath_axe_chain(battle_state):
+    chain = getattr(battle_state, "_wrath_axe_chain", None)
+    if chain is None:
+        chain = _WrathAxeChain()
+        battle_state._wrath_axe_chain = chain
+    return chain
+
+
+class WrathAxe(GradedSkill, Skill):
+    """ラースアクス（マスタースキル）
+
+    物理ダメージを与える。かつ霊火を85pt消費すれば、各段の攻撃終了後の2秒間に引き続き
+    発動が可能。4段まで発動できる。リキャスト20秒。
+
+    これは1段目で、装備するのはこれだけ。2〜4段目は `WRATH_AXE_FOLLOW_UPS` で、
+    `wrath_axe_follow_up` が返すものを押す（ローテーションの手順 `("wrath_axe",)`）。
+
+    - 霊火は**1段目でだけ**減る（実測）。1段目の時点で85以上あれば自動で払い、
+      払えたときだけ続きの段を押せる（85に届かなければ1段目だけ出る。仮）
+    - 「各段の攻撃終了後の2秒間」は段の発動時間が明けてから2秒（`FOLLOW_UP_WINDOW`）
+    - リキャストは1段目の発動から入り、2〜4段目はリキャストを持たない
+    - 1つの段の中のヒットはその段の合計を等分している（仮）。段の発動時間・ヒットの位置は
+      実測で、攻撃速度で縮む（仮。炎魂0の1件しか測っていない）
+    - ランク（段ごとの倍率 `STAGE_ATTACKS`）は装備する1段目が持ち、続きの段は1段目のものを使う
+    """
+
+    max_targets = 3     # 届く範囲が狭い（配置によらず約3体。実測）
+
+    name = "wrath_axe"
+    skill_type = "mastery"
+    recast = 20
+    is_melee = True
+    STAGE = 0
+    cast_time, attacks = WRATH_AXE_STAGES[0]
+    STAGE_ATTACKS = _wrath_axe_attacks(_WRATH_AXE_DAMAGE)
+    GRADES = {0: dict(
+        STAGE_ATTACKS=_wrath_axe_attacks(_WRATH_AXE_DAMAGE_G0),
+        attacks=_wrath_axe_attacks(_WRATH_AXE_DAMAGE_G0)[0],
+    )}
+
+    FRAME_ENERGY_COST = 85
+    FOLLOW_UP_WINDOW = 2.0
+
+    def on_use(self, simulator):
+        chain = _wrath_axe_chain(simulator.state)
+        chain.next_stage = None
+        chain.pending = None
+        if self.STAGE == 0:
+            chain.stage_attacks = self.STAGE_ATTACKS
+            energy = simulator.state.resources.get("frame_energy")
+            if energy.current < self.FRAME_ENERGY_COST:
+                return
+            simulator.spend_resource("frame_energy", self.FRAME_ENERGY_COST, source=self)
+        if self.STAGE + 1 < len(WRATH_AXE_STAGES):
+            chain.pending = self.STAGE + 1
+
+    def on_finish(self, simulator):
+        # 発動時間が明けた（＝段の攻撃が終わった）ところから2秒、次の段を押せる
+        chain = _wrath_axe_chain(simulator.state)
+        chain.next_stage, chain.pending = chain.pending, None
+        chain.deadline = simulator.state.time + self.FOLLOW_UP_WINDOW
+
+
+class WrathAxeStage(WrathAxe):
+    """ラースアクスの2〜4段目（装備しない。`wrath_axe_follow_up` が返す）。"""
+
+    recast = 0
+
+    def attacks_for(self, simulator):
+        stage_attacks = _wrath_axe_chain(simulator.state).stage_attacks
+        return self.attacks if stage_attacks is None else stage_attacks[self.STAGE]
+
+    def can_use(self, simulator):
+        chain = _wrath_axe_chain(simulator.state)
+        return (
+            chain.next_stage == self.STAGE
+            and simulator.state.time <= chain.deadline + EPSILON
+        )
+
+
+def _wrath_axe_follow_up_class(index):
+    cast_time, attacks = WRATH_AXE_STAGES[index]
+    return type(
+        f"WrathAxeStage{index + 1}",
+        (WrathAxeStage,),
+        {
+            "__doc__": f"ラースアクスの{index + 1}段目。",
+            "name": f"wrath_axe_{index + 1}",
+            "STAGE": index,
+            "cast_time": cast_time,
+            "attacks": attacks,
+        },
+    )
+
+
+WRATH_AXE_FOLLOW_UPS = tuple(
+    _wrath_axe_follow_up_class(i) for i in range(1, len(WRATH_AXE_STAGES))
+)
+
+
+def wrath_axe_follow_up(battle_state):
+    """今押せるラースアクスの続きの段（新しいインスタンス）。押せなければ None。"""
+    chain = _wrath_axe_chain(battle_state)
+    if chain.next_stage is None or battle_state.time > chain.deadline + EPSILON:
+        return None
+    return WRATH_AXE_FOLLOW_UPS[chain.next_stage - 1]()
+
+
+class _StaminaState:
+    def __init__(self):
+        self.regen_from = 0.0   # この時刻から回復が進む（最後の消費から STAMINA_REGEN_DELAY 後）
+
+
+def _stamina_state(battle_state):
+    state = getattr(battle_state, "_stamina_state", None)
+    if state is None:
+        state = _StaminaState()
+        battle_state._stamina_state = state
+    return state
+
+
+# スタミナの回復。ゲームのステータスの「戦闘時のスタミナ回復率 185」が1秒あたりの回復量と
+# 一致し、**最後の消費から0.30秒後**に回復が始まる（実測）。読むときに遅延で進める（イベントを足さない）。
+STAMINA_REGEN_PER_SECOND = 185
+STAMINA_REGEN_DELAY = 0.30
+
+
+def stamina_regen_per_second(character):
+    """1秒あたりのスタミナ回復量。因子ノードの `STAMINA_REGEN_BONUS`（心相儀の瞬間ブレス）を足す。"""
+    bonus = sum(getattr(m, "STAMINA_REGEN_BONUS", 0) for m in character.factor_modifiers or ())
+    return STAMINA_REGEN_PER_SECOND + bonus
+
+
+def regenerate_stamina(simulator):
+    """前回からの経過時間ぶんスタミナを回復する（スタミナを読む前に呼ぶ）。"""
+    state = _stamina_state(simulator.state)
+    now = simulator.state.time
+    elapsed = now - state.regen_from
+    if elapsed <= 0:
+        return
+    state.regen_from = now
+    stamina = simulator.state.resources.get("stamina")
+    if stamina.current < stamina.maximum:
+        simulator.gain_resource("stamina", elapsed * stamina_regen_per_second(simulator.character))
+
+
+def spend_stamina(simulator, amount, source):
+    """スタミナを払う（回復は STAMINA_REGEN_DELAY 秒止まる）。"""
+    regenerate_stamina(simulator)   # それまでの回復を先に確定させる
+    simulator.spend_resource("stamina", amount, source=source)
+    _stamina_state(simulator.state).regen_from = simulator.state.time + STAMINA_REGEN_DELAY
+
+
+class AxeSpiral(GradedSkill, Skill):
+    """アクススパイラル（マスタースキル）
+
+    物理ダメージを与えるが、回転するたびスタミナを260pt消費する。スキル発動中に再タップすると
+    発動を終了する（既定の SelfUsePolicy.CANCEL）。リキャスト5秒。
+
+    実測（最大スタミナ1200）: 発動から1ヒット目まで0.43秒、8ヒットが約0.115秒間隔
+    （ヒットの表示は0.0806秒刻みなので、間隔の揺れは表示のずれと見て等間隔にした）、
+    スタミナの消費は4回で160余り、最後のヒットの時点で次のスキルを使えた。
+    ここから**1回転＝2ヒット**で、**回転の1ヒット目で**260払う（使用時に払うと、1ヒット目までの
+    0.43秒の間に回復が始まって余りが160にならない。回転の間隔0.23〜0.25秒は回復が始まる0.30秒より短い）。
+    次の回転を払えるかは前の回転の2ヒット目で確かめ、払えなければそのヒットで継続が終わる。
+    使えるのはスタミナが260以上あるとき（`can_use`）。
+
+    - 「ダメージ（1回）」の 307.99%+880 は1ヒットあたりとしている（仮）
+    - 1ヒット目までの時間・間隔は攻撃速度で縮む（仮。バーニングラッシュと同じく
+      `channel_uses_attack_speed`）
+    - スタミナの回復は毎秒 `STAMINA_REGEN_PER_SECOND`、最後の消費から `STAMINA_REGEN_DELAY` 後に始まる
+      （回転の間隔がこれより長いと、回転の合間にも少し回復する）
+    """
+
+    name = "axe_spiral"
+    skill_type = "mastery"
+    recast = 5
+    is_melee = True
+    cast_time = 0.43 * MEASURED_AT_TWIN
+
+    channel = True
+    channel_interval = 0.8046 / 7 * MEASURED_AT_TWIN
+    channel_uses_attack_speed = True
+    # 時間では切れない。払えなくなった時点で on_channel_tick が期限を今にする
+
+    attacks = (Attack(delay=0, ratio=3.0799, fixed=880),)
+    channel_attacks = attacks
+    # G3（測定のビルド）: 264%
+    GRADES = {3: dict(
+        attacks=(Attack(delay=0, ratio=2.64, fixed=880),),           # G3 は 264%+880（ゲーム内で確認）
+        channel_attacks=(Attack(delay=0, ratio=2.64, fixed=880),),
+    )}
+
+    STAMINA_COST = 260
+    HITS_PER_SPIN = 2
+
+    def stamina_cost(self, simulator):
+        # S4 の特異点X2（スタミナ消費-50%）は因子の `AXE_SPIRAL_STAMINA_RATE`。S3 では1。
+        # 戦闘中に変わる倍率（双炎型の真実X2「次のアクススパイラルのコスト-50%」）は因子の
+        # `axe_spiral_stamina_rate(simulator)` で掛ける
+        rate = factor_product(simulator.character, "AXE_SPIRAL_STAMINA_RATE")
+        for factor in simulator.character.factors or ():
+            hook = getattr(factor, "axe_spiral_stamina_rate", None)
+            if hook is not None:
+                rate *= hook(simulator)
+        return self.STAMINA_COST * rate
+
+    def can_use(self, simulator):
+        regenerate_stamina(simulator)
+        return simulator.state.resources.get("stamina").current >= self.stamina_cost(simulator)
+
+    def usable_by_waiting(self, simulator):
+        # スタミナは回復するので、上限で払える量なら待てば払える
+        stamina = simulator.state.resources.get("stamina")
+        return (self.stamina_cost(simulator) <= stamina.maximum
+                and stamina_regen_per_second(simulator.character) > 0)
+
+    def on_finish(self, simulator):
+        # 1回転目の1ヒット目（can_use で払えることを確かめてあり、回復は減らさない）
+        spend_stamina(simulator, self.stamina_cost(simulator), self)
+
+    def on_channel_tick(self, simulator, index):
+        # index 0 は2ヒット目（1ヒット目は発動の終了で出る）
+        state = simulator.state
+        hit = index + 2
+        if hit % self.HITS_PER_SPIN == 1:
+            # 回転の1ヒット目。前の回転の終わりで払えることを確かめてある
+            spend_stamina(simulator, self.stamina_cost(simulator), self)
+            return
+        # 回転の終わり。次の回転を払えなければこのヒットで終える
+        regenerate_stamina(simulator)
+        if state.resources.get("stamina").current < self.stamina_cost(simulator):
+            state.activity.end_time = state.time
+
+
+# イグニッション・バーニングギアの発動時間（基準時間。攻撃速度で縮む）。実測は
+# 攻撃速度76.78%で0.38秒・22.49%で0.5秒で、それぞれ割り戻すと0.672/0.612秒と少しずれるので、
+# 2件の実時間の二乗誤差が最小になる値にした（予測 0.357/0.516秒）。
+BUFF_SKILL_CAST_TIME = 0.632
+
+
+class BurningGear(GradedSkill, Skill):
+    """バーニングギア（マスタースキル）
+
+    クラススキルのリキャストが加速され、ファストがアップする。持続15秒・リキャスト45秒。
+
+    - 「クラススキル」はイマジン以外のジョブのスキルすべてとしている（仮）
+    - ファスト+9.8%(+520) はイグニッションの会心と同じ形で、生のファスト+520 と
+      ファスト+9.8%（`fast_bonus`。換算の後に足され、攻撃/詠唱速度にも届く）
+    - 発動時間はイグニッションと同じ（`BUFF_SKILL_CAST_TIME`。攻撃速度で縮む）
+    """
+
+    name = "burning_gear"
+    skill_type = "mastery"
+    duration = 15
+    recast = 45
+    cast_time = BUFF_SKILL_CAST_TIME
+
+    RECAST_SPEED = 0.168
+    FAST_RAW = 520
+    FAST = 0.098
+    # G0（測定のビルド）: リキャスト加速12.48%・ファスト+7.28%。ファストの固定値は G6 と同じ520（仮）
+    GRADES = {0: dict(RECAST_SPEED=0.1248, FAST=0.0728)}
+
+    class Buff(Modifier):
+        def __init__(self, gear=None):
+            gear = gear if gear is not None else BurningGear
+            self.recast_speed = gear.RECAST_SPEED
+            self.fast_raw = gear.FAST_RAW
+            self.fast = gear.FAST
+
+        def modify_active_raw(self, context):
+            context.working_stat.fast_raw += self.fast_raw
+            context.working_stat.fast_bonus += self.fast
+
+        def modify_active_final(self, context):
+            # ロールスキル（双炎型のエネルギー回流）はクラススキルではない
+            if context.skill.skill_type not in (None, "imagine", "role"):
+                context.final_stat.recast_speed += self.recast_speed
+
+    def on_use(self, simulator):
+        # 重ならない（効果時間の更新）
+        simulator.buff_manager.refresh(self.Buff(self), self.duration)

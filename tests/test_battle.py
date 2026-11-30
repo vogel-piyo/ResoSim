@@ -1,0 +1,194 @@
+"""戦闘の条件（`optimizer/battle.py`・`BuildSpec.battle`）と、精鋭以上かの判定（`Target.elite`）のテスト。
+
+- 空の条件はテンプレートのまま（戦闘時間・対象・合計がビット単位で同じ）
+- 条件の確かめと文字列からの読み込み、対象の組み立て（かかしは祈り強度の補正なし・精鋭以上）
+- 戦闘の状況（攻撃してくるかかし・実戦）が味方のバフとして載り、自分で書いた状況が優先されること
+- 精鋭以上でない敵には「精鋭以上へ」の効果（焚攻・精鋭打撃・料理）が乗らないこと
+- 最適化のブロック: イマジンと心相儀の分岐を片方だけ回すと、もう片方は動かないこと
+"""
+
+import unittest
+
+import _bootstrap  # noqa: F401  (sys.path 設定)
+from optimizer import battle
+from optimizer.evaluator import run_seeds
+from optimizer.presets import PRESETS
+from optimizer.spec import build_character, build_scenario, template
+
+
+def preset_spec(name=None):
+    """プリセットの出発点。名前を省くと、炎舞のプリセットの出発点を1分間のテンプレートで（テストを軽くするため）。"""
+    if name is None:
+        return PRESETS["s4_twin_striker_crimson_320_3min"].start.with_(template="s4_twin_striker_crimson")
+    return PRESETS[name].start
+
+
+class BattleSettingsTest(unittest.TestCase):
+
+    def test_empty_settings_keep_the_template(self):
+        spec = preset_spec()
+        tpl = template(spec.template)
+        scenario = build_scenario(spec)
+        self.assertEqual(scenario.duration, tpl.duration)
+        self.assertIs(scenario.target, tpl.target)
+        self.assertEqual(battle.normalize({}), ())
+        self.assertEqual(battle.normalize({"target": "template", "duration": ""}), ())
+        explicit = spec.with_(battle=battle.normalize({"duration": tpl.duration}))
+        self.assertEqual(run_seeds(spec, [0]), run_seeds(explicit, [0]))
+
+    def test_parse_and_normalize(self):
+        settings = dict(battle.parse("duration=90, target=enemy, rank=elite, max_hp=2e8, count=3"))
+        self.assertEqual(settings["duration"], 90.0)
+        self.assertEqual(settings["count"], 3.0)
+        self.assertEqual(settings["rank"], "elite")
+        # 種別の既定はボス。以前の elite（1/0）はボス／ノーマルに読む
+        self.assertEqual(dict(battle.normalize({"target": "enemy"}))["rank"], "boss")
+        self.assertEqual(dict(battle.normalize({"target": "enemy", "elite": 1}))["rank"], "boss")
+        self.assertEqual(dict(battle.normalize({"target": "enemy", "elite": 0}))["rank"], "normal")
+        self.assertNotIn("elite", dict(battle.normalize({"target": "enemy", "elite": 0})))
+        self.assertEqual(settings["adaptability"], battle.ENEMY_DEFAULTS["adaptability"])
+        # かかしでは敵の設定は落とす
+        self.assertEqual(dict(battle.normalize({"target": "dummies5", "max_hp": 5})), {"target": "dummies5"})
+        for bad in ({"duration": 0}, {"duration": battle.MAX_DURATION + 1}, {"target": "x"},
+                    {"target": "enemy", "count": 0}, {"target": "enemy", "max_hp": 0},
+                    {"target": "enemy", "adaptability": 2}, {"target": "enemy", "rank": "x"}, {"foo": 1}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                battle.normalize(bad)
+        with self.assertRaises(ValueError):
+            battle.parse("duration")
+
+    def test_targets(self):
+        spec = preset_spec()
+        tpl = template(spec.template)
+        dummy = battle.target(spec.with_(battle=battle.normalize({"target": "dummy"})), tpl)
+        self.assertIsNone(dummy.season_strength)
+        self.assertTrue(dummy.elite)
+        self.assertFalse(dummy.boss)
+        five = battle.target(spec.with_(battle=battle.normalize({"target": "dummies5"})), tpl)
+        self.assertEqual(five.count, 5)
+        # かかし1体は精鋭、かかし5体はノーマル（どちらもボスではない。ゲーム内で確認）
+        self.assertEqual(five.rank, "normal")
+        self.assertFalse(five.elite)
+        self.assertFalse(five.boss)
+        from scenarios.targets import FIVE_TARGETS_IDEAL
+        self.assertFalse(FIVE_TARGETS_IDEAL.elite)
+        enemy = battle.target(spec.with_(battle=battle.normalize({
+            "target": "enemy", "season_strength": 2500, "past_season": 1, "rank": "normal", "count": 2,
+        })), tpl)
+        self.assertEqual(
+            (enemy.season_strength, enemy.past_season, enemy.elite, enemy.count), (2500, True, False, 2),
+        )
+        zero = battle.target(spec.with_(battle=battle.normalize({"target": "enemy"})), tpl)
+        self.assertIsNone(zero.season_strength)   # 0 は補正なし
+
+    def test_start_state(self):
+        """開始状態（start_<リソース>）: 書いたリソースだけ上限に対する割合で上書きし、書かなければテンプレートのまま。"""
+        from engine.simulator import Simulator
+        spec = preset_spec()
+        tpl = template(spec.template)
+        self.assertIs(battle.setup(spec, tpl), tpl.setup)
+        with self.assertRaises(ValueError):
+            battle.normalize({"start_hp": 1.5})
+        with self.assertRaises(ValueError):
+            battle.normalize({"start_mana": 0.5})
+        custom = spec.with_(battle=battle.parse("start_crimson_gauge=0.5,start_frame_soul=0.4"))
+        sim = Simulator(build_character(custom))
+        battle.setup(custom, tpl)(sim)
+        resources = sim.state.resources
+        gauge = resources.get("crimson_gauge")
+        self.assertAlmostEqual(gauge.current, gauge.maximum * 0.5)
+        self.assertAlmostEqual(resources.get("frame_soul").current, 2)
+        self.assertEqual(resources.get("hp").current, resources.get("hp").maximum)   # 書いていないものはそのまま
+        self.assertIn("開始: 炎舞ゲージ50%・炎魂2", battle.describe(custom, tpl))
+        self.assertNotEqual(run_seeds(spec, [0]), run_seeds(custom, [0]))
+        self.assertEqual(build_scenario(custom).duration, tpl.duration)
+
+    def test_starts_with_every_resource_full(self):
+        from engine.simulator import Simulator
+        spec = preset_spec("s4_twin_striker_crimson_320_3min")
+        tpl = template(spec.template)
+        sim = Simulator(build_character(spec))
+        battle.setup(spec, tpl)(sim)
+        for definition in tpl.job.resources:
+            resource = sim.state.resources.get(definition.name)
+            self.assertEqual(resource.current, resource.maximum, definition.name)
+        self.assertIn("すべてのリソースが100%", battle.describe(spec, tpl))
+
+    def test_conditions_are_added_as_battle_conditions(self):
+        from game_data.allies import AttackingDummy, RealCombat
+        spec = preset_spec()
+        attacking = build_character(spec.with_(battle=battle.normalize({"target": "dummy_attacking"})))
+        self.assertTrue(any(isinstance(a, AttackingDummy) for a in attacking.allies))
+        enemy = build_character(spec.with_(battle=battle.normalize({"target": "enemy", "adaptability": 0.2})))
+        combat = [a for a in enemy.allies if isinstance(a, RealCombat)]
+        self.assertEqual(len(combat), 1)
+        self.assertEqual(combat[0].adaptability_uptime, 0.2)
+        # 自分で書いた状況が優先される
+        own = build_character(spec.with_(
+            allies=("dummy_attacking",), battle=battle.normalize({"target": "enemy"}),
+        ))
+        self.assertFalse(any(isinstance(a, RealCombat) for a in own.allies))
+
+    def test_non_elite_enemies_lose_the_elite_bonuses(self):
+        spec = preset_spec().with_(consumables=("suancai_fish_g2",))
+        elite = spec.with_(battle=battle.normalize({"target": "enemy", "rank": "elite", "duration": 20}))
+        plain = spec.with_(battle=battle.normalize({"target": "enemy", "rank": "normal", "duration": 20}))
+        self.assertGreater(run_seeds(elite, [0])[0], run_seeds(plain, [0])[0] * 1.05)
+
+    def test_boss_damage_applies_only_to_bosses(self):
+        # 装備の「対ボスダメージ」はボスにだけ乗る（精鋭・ノーマル・ステータス画面には乗らない）
+        from engine.battle.battle_state import BattleState
+        from engine.battle.target import Target, TargetState
+        from engine.stat_calculator import StatCalculator
+        from model.damage_context import DamageContext, NO_SKILL
+        from dataclasses import replace
+        spec = preset_spec()
+        base = build_character(spec)
+        character = replace(base, stat=replace(base.stat, boss_dmg_bonus=0.02))
+
+        def dmg_bonus(char, rank=None, status_screen=False):
+            state = BattleState.from_character(char)
+            state.target = None if rank is None else TargetState(Target(max_hp=1e8, rank=rank))
+            state.status_screen = status_screen
+            return StatCalculator().build(DamageContext(battle_state=state, character=char, skill=NO_SKILL)).dmg_bonus
+
+        plain = {rank: dmg_bonus(base, rank) for rank in ("normal", "elite", "boss")}
+        self.assertAlmostEqual(dmg_bonus(character, "boss") - plain["boss"], 0.02)
+        self.assertAlmostEqual(dmg_bonus(character, None) - dmg_bonus(base, None), 0.02)
+        self.assertEqual(dmg_bonus(character, "elite"), plain["elite"])
+        self.assertEqual(dmg_bonus(character, "normal"), plain["normal"])
+        self.assertEqual(dmg_bonus(character, "boss", status_screen=True),
+                         dmg_bonus(base, "boss", status_screen=True))
+
+
+class BlockSplitTest(unittest.TestCase):
+
+    def test_only_one_of_imagines_and_branches_moves(self):
+        from optimizer.optimizer import Optimizer
+
+        class Stub:
+            simulations = 0
+
+        preset = PRESETS["s4_twin_striker_crimson_320_3min"]
+        optimizer = Optimizer(preset, Stub(), log=lambda *_: None, blocks=("branches",))
+        captured = {}
+
+        def choose(label, current, candidates, stages=None, keep=None):
+            captured[label] = [c for _, c in candidates]
+            return current
+
+        optimizer._choose = choose
+        spec = optimizer.start
+        optimizer.optimize_branches(spec)
+        branch_specs = captured["心相儀の分岐"]
+        self.assertTrue(branch_specs)
+        self.assertTrue(all(s.imagines == spec.imagines for s in branch_specs))
+        self.assertGreater(len({s.factor_selections for s in branch_specs}), 1)
+        optimizer.optimize_imagines(spec)
+        imagine_specs = captured["イマジン"]
+        self.assertTrue(all(s.factor_selections == spec.factor_selections for s in imagine_specs))
+        self.assertGreater(len({s.imagines for s in imagine_specs}), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

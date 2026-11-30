@@ -1,0 +1,66 @@
+# タグ（v0.1.0 など）を push すると、テストを通してから Windows の exe を作り、GitHub Release に添付する。
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+# Windows のランナーのコンソールは cp1252 なので、Python の入出力を UTF-8 にする（日本語・記号の print で止まらないように）
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: タグと version.py が揃っているか
+        shell: bash
+        run: |
+          version=$(cd src/ResoSim && python -c "from version import VERSION; print(VERSION)")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "タグ $GITHUB_REF_NAME と version.py の $version が違います"; exit 1
+          fi
+
+      # Rust の戦闘（最適化の評価を速くする DLL）。ランナーに Rust が入っている。テストは DLL を使い、Python と同じ値かも確かめる
+      - name: Rust の戦闘をビルドする
+        run: cargo build --release --locked --manifest-path native/Cargo.toml
+
+      - name: テスト
+        run: python -m unittest discover -s tests
+
+      - name: exe を作る
+        run: |
+          pip install pyinstaller pywebview
+          python build_exe.py
+
+      # exe には Python 本体と pywebview（とその依存）、Rust の DLL のクレートが同梱されるので、そのライセンス文を入れる
+      - name: ライセンス文を入れる
+        run: |
+          python .github/scripts/third_party_licenses.py dist/ResoSim/THIRD_PARTY_LICENSES.txt pywebview
+          python .github/scripts/rust_licenses.py dist/ResoSim/THIRD_PARTY_LICENSES.txt native/Cargo.toml
+          Copy-Item LICENSE dist/ResoSim/LICENSE.txt
+
+      - name: zip にまとめる
+        shell: pwsh
+        run: Compress-Archive -Path dist/ResoSim -DestinationPath "ResoSim-$env:GITHUB_REF_NAME-win64.zip"
+
+      - name: Release を作る
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          notes="RELEASE_NOTES.md"
+          if [ -f "$notes" ]; then
+            gh release create "$GITHUB_REF_NAME" "ResoSim-$GITHUB_REF_NAME-win64.zip" --title "ResoSim $GITHUB_REF_NAME" --notes-file "$notes"
+          else
+            gh release create "$GITHUB_REF_NAME" "ResoSim-$GITHUB_REF_NAME-win64.zip" --title "ResoSim $GITHUB_REF_NAME" --generate-notes
+          fi

@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ResoSim</title>
+<script>
+  // テーマは描く前に当てる（読み込みの途中で色が変わらないように。選ぶのは app.js の applyTheme）
+  try { var t = localStorage.getItem("resosim.theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+</script>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <h1>ResoSim <span id="app-version" class="version"></span></h1>
+  <nav class="views">
+    <button data-view="build" class="active">ビルド</button>
+    <button data-view="optimize">最適化</button>
+  </nav>
+  <span id="running-badge" class="badge hidden">最適化を実行中</span>
+  <label class="theme-pick"><span>テーマ</span>
+    <select id="theme">
+      <option value="system">システムと同じ</option>
+      <option value="light">白（ライト）</option>
+      <option value="dark">黒（ダーク）</option>
+    </select>
+  </label>
+</header>
+<main id="view-build" class="view">
+  <section class="panel build-main">
+    <div class="build-bar">
+      <label class="inline"><span>ビルドを開く</span><select id="b-source"></select></label>
+      <button id="b-load">開く</button>
+      <span class="spacer"></span>
+      <input id="b-name" placeholder="保存するときの名前">
+      <button id="b-save">保存</button>
+      <button id="b-save-new">別名で保存</button>
+      <button id="b-delete" class="danger" title="左の「ビルドを開く」で選んでいる保存したビルドを削除">削除</button>
+      <button id="b-set-base" title="今のビルドを「比較」タブの基準にする">比較の基準にする</button>
+    </div>
+    <div id="b-current" class="current-build"></div>
+    <p id="b-note" class="note"></p>
+    <div class="tabs" id="b-tabs">
+      <button data-tab="equipment" class="active">装備</button>
+      <button data-tab="skills">スキル・イマジン</button>
+      <button data-tab="rotation">ローテーション</button>
+      <button data-tab="abilities">アビリティ</button>
+      <button data-tab="psychoscope">心相儀・映痕</button>
+      <button data-tab="modules">モジュール</button>
+      <button data-tab="timeline">タイムライン</button>
+      <button data-tab="misc">基礎値・料理・味方</button>
+      <button data-tab="compare" id="b-compare-tab" class="hidden">比較</button>
+    </div>
+    <div id="b-tab-equipment" class="b-tab"><div id="equipment-grid" class="equip-grid"></div></div>
+    <div id="b-tab-skills" class="b-tab hidden"></div>
+    <div id="b-tab-rotation" class="b-tab hidden"></div>
+    <div id="b-tab-abilities" class="b-tab hidden"></div>
+    <div id="b-tab-psychoscope" class="b-tab hidden"></div>
+    <div id="b-tab-modules" class="b-tab hidden"></div>
+    <div id="b-tab-misc" class="b-tab hidden"></div>
+    <div id="b-tab-timeline" class="b-tab hidden"></div>
+    <div id="b-tab-compare" class="b-tab hidden"></div>
+  </section>
+  <aside class="panel build-side">
+    <h2>ステータス <span class="note">（戦闘開始時・バフ無し）</span></h2>
+    <p id="b-error" class="error hidden"></p>
+    <table id="b-stats" class="stats"><tbody></tbody></table>
+    <div id="b-counters" class="counters"></div>
+    <h2>シミュレーション</h2>
+    <details id="b-battle" class="battle-details"><summary>戦闘の条件: <span id="b-battle-summary"></span></summary><div id="b-battle-box"></div></details>
+    <div class="sim-row">
+      <select id="b-runs"><option value="16">16本</option><option value="64" selected>64本</option><option value="256">256本</option></select>
+      <button id="b-simulate">平均ダメージを測る</button>
+    </div>
+    <div id="b-sim" class="note">ビルドの平均ダメージとスキル別の内訳を測ります（seed を固定した平均）。</div>
+    <h2>最適化</h2>
+    <p class="note">このビルドを出発点にして「最適化」タブで最適化します。</p>
+    <button id="b-optimize">このビルドから最適化する</button>
+  </aside>
+</main>
+<main id="view-optimize" class="view hidden">
+  <section id="form-panel" class="panel">
+    <h2>最適化の設定</h2>
+    <form id="optimize-form">
+      <fieldset class="primary">
+        <legend>① 出発点のビルド</legend>
+        <label class="row"><span>ビルド</span><select id="start-job"></select></label>
+        <label class="row"><span>心相投影</span><select id="pattern"></select></label>
+        <p class="note">最適化を始めるビルドです（プリセットの出発点も選べます）。保存したビルドや編集中のビルドを選ぶと、②はそのビルドの条件に合わせます（変えられます）。心相投影を選ぶと出発点をその心相投影へ移します。</p>
+      </fieldset>
+
+      <fieldset class="primary" id="condition-panel">
+        <legend>② 最適化の条件</legend>
+        <label class="row"><span>条件</span><select id="condition"></select></label>
+        <div class="cond-bar">
+          <span id="cond-state" class="cond-state"></span>
+        </div>
+        <p id="preset-note" class="note"></p>
+        <p id="start-note" class="note hidden"></p>
+        <div class="cond-save">
+          <input id="cond-name" placeholder="条件の名前（保存するとき）">
+          <button type="button" id="cond-save">保存</button>
+          <button type="button" id="cond-save-new">別名で保存</button>
+          <button type="button" id="cond-delete" class="danger">削除</button>
+        </div>
+        <p class="note">最適化で動かしてよい範囲（装備レベルの上限・刻印・イマジンの候補）と、評価の条件（味方のバフ・戦闘の条件）です。プリセットを選んで変え、名前を付けて保存すると、次からここで選べます。ビルド（装備・スキル・ローテーションなど）は①で選びます。</p>
+
+        <h3>装備レベルの上限</h3>
+        <div id="levels-box" class="subgroup levels-box"></div>
+        <p class="note">選んだレベル以下で一番高いものが候補になります。「候補にしない」の種別は使いません（出発点で着けている装備はそのまま残ります）。</p>
+        <label class="check"><input type="checkbox" id="keep-gear"> 装備の種別・品質・完成度を変えない</label>
+        <p class="note">チェックすると、各部位の種別（紫・極・匠・レイドなど）と完成度は出発点のビルドのまま、ステータス・レア・刻印・シリーズだけを選びます。レベルは上の上限まで上がります（上限を「候補にしない」にした種別は出発点のレベルのまま）。</p>
+
+        <h3>イマジン</h3>
+        <label class="check"><input type="checkbox" id="fix-imagines"> イマジンの組を固定する</label>
+        <div id="imagine-pick" class="pair hidden">
+          <select id="imagine1"></select><select id="imagine2"></select>
+        </div>
+        <div id="imagine-conditions" class="subgroup">
+          <div class="row"><span>イマジンのレア度</span><span id="imagine-rarities" class="grid inline-grid"></span></div>
+          <label class="row"><span>2枠のレア度の組</span><select id="imagine-slots"></select></label>
+          <label class="row"><span>イマジンの凸</span><select id="imagine-refine-all"></select></label>
+          <div class="refines"><div class="refines-head"><span>個別の凸</span><button type="button" id="imagine-refine-add" class="mini">＋ イマジンを追加</button></div><div id="imagine-refines" class="refine-list"></div></div>
+          <div class="refines"><div class="refines-head"><span>候補に含めないイマジン</span><button type="button" id="imagine-exclude-add" class="mini">＋ イマジンを追加</button></div><div id="imagine-excluded" class="refine-list"></div></div>
+          <p class="note">出発点で装備しているイマジンは、レア度の条件に合わなくても候補に残ります。「候補に含めないイマジン」はレア度の条件より優先し、出発点で装備していても候補にしません（出発点の組は比べる基準として残るので、外した方が良ければ替わります）。</p>
+        </div>
+
+        <h3>刻印</h3>
+        <div class="subgroup">
+          <label class="row"><span>刻印の等級</span><select id="gem-grade"></select></label>
+          <div class="row"><span>刻印のレア度</span><span id="gem-rarities" class="grid inline-grid"></span></div>
+          <p class="note">候補の刻印はこの等級で付けます。出発点の刻印もこの等級より上なら下げます（レア度の条件に合わない出発点の刻印は残ります）。</p>
+        </div>
+
+        <h3>味方のバフ</h3>
+        <div id="allies" class="ally-list"></div>
+        <p class="note">チェックしたものが全部の候補に付きます（最適化はこれを動かしません）。数値は空にすると既定値です。</p>
+
+        <h3>戦闘の条件</h3>
+        <p id="battle-note" class="note"></p>
+        <label class="check"><input type="checkbox" id="battle-override"> 戦闘の条件を指定する（出発点の条件を置き換える）</label>
+        <div id="battle-box" class="hidden"></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>最適化するブロック</legend>
+        <div id="blocks" class="grid"></div>
+        <div class="links"><a href="#" data-blocks="all">すべて</a> · <a href="#" data-blocks="rotation">ローテーションだけ</a></div>
+      </fieldset>
+
+      <label class="row"><span>ローテーションの手法</span><select id="method"></select></label>
+      <label class="row"><span>目的</span><select id="objective"></select></label>
+      <label class="row"><span>ローテーションのプール</span><input id="rotation-pool" list="rotation-pools" placeholder="空欄はテンプレートごとの既定"><datalist id="rotation-pools"></datalist></label>
+      <p class="note" id="rotation-pool-note">過去の最適化で見つかったローテーションを出発点の候補にし、この回で見つかったものを書き足すファイル（results/rotation_pool/&lt;名前&gt;.json）。新しい名前なら空のプールから始めます。</p>
+
+      <fieldset>
+        <legend>実行</legend>
+        <label class="check"><input type="checkbox" id="quick"> 動作確認（--quick。1分ほど）</label>
+        <label class="check"><input type="checkbox" id="ranking" checked> ランキングを出す</label>
+        <label class="row"><span>並列数</span><input id="workers" type="number" min="1" placeholder="自動"></label>
+      </fieldset>
+
+      <p id="form-error" class="error hidden"></p>
+      <button type="submit" id="start-button">最適化を始める</button>
+    </form>
+  </section>
+
+  <section id="job-panel" class="panel">
+    <div class="job-head">
+      <h2 id="job-title">ジョブ</h2>
+      <div class="actions">
+        <button id="cancel-button" class="danger hidden">中止</button>
+      </div>
+    </div>
+    <div id="job-empty" class="note">左で設定して始めるか、下の履歴からジョブを選んでください。</div>
+    <div id="job-body" class="hidden">
+      <div id="job-status" class="status"></div>
+      <div id="summary" class="cards hidden"></div>
+      <div class="tabs">
+        <button data-tab="progress" class="active">進み具合</button>
+        <button data-tab="report">結果</button>
+        <button data-tab="log">ログ</button>
+      </div>
+      <div id="tab-progress" class="tab">
+        <div id="phase" class="phase"></div>
+        <h3>採用した変更</h3>
+        <table id="accepted"><thead><tr><th>周</th><th>ブロック・手</th><th>差</th></tr></thead><tbody></tbody></table>
+        <p id="accepted-empty" class="note">まだありません</p>
+      </div>
+      <div id="tab-report" class="tab hidden">
+        <div class="downloads" id="downloads"></div>
+        <pre id="report" class="mono"></pre>
+      </div>
+      <div id="tab-log" class="tab hidden">
+        <label class="check"><input type="checkbox" id="follow" checked> 最新を追う</label>
+        <pre id="log" class="mono log"></pre>
+      </div>
+    </div>
+  </section>
+
+  <section id="history-panel" class="panel">
+    <h2>履歴</h2>
+    <table id="history"><thead><tr><th>開始</th><th>内容</th><th>状態</th><th></th></tr></thead><tbody></tbody></table>
+    <p id="history-empty" class="note">まだジョブはありません</p>
+  </section>
+</main>
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<script src="/app.js"></script>
+<script src="/build.js"></script>
+</body>
+</html>
