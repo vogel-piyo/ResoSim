@@ -15,11 +15,14 @@ from engine.battle.target import Target
 from engine.damage_calculator import DamageCalculator
 from engine.rotation.rotation import Rotation
 from engine.simulator import Simulator
-from game_data.abilities.twin_striker_crimson import ERUPTION_STAGE_CHANCES, eruption_stage_chances
+from engine.stat_calculator import StatCalculator
+from game_data.abilities.twin_striker_crimson import (
+    ERUPTION_STAGE_CHANCES, FlameFlash, RagingFlameEdge1Stack, eruption_stage_chances,
+)
 from game_data.ability_patterns.twin_striker_crimson import TWIN_STRIKER_CRIMSON_ABILITY_TREE
 from game_data.battle_helpers import factor_product
 from game_data.character_builder import CharacterBuilder
-from game_data.factor_patterns import merit_marks
+from game_data.factor_patterns import battle_will, dream_arrow_rain, illusion_collapse, merit_marks
 from game_data.factor_patterns.illusion_collapse import ILLUSION_COLLAPSE
 from game_data.factor_patterns.merit_marks import MERIT_MARKS, mark_stacks
 from game_data.factor_patterns.registry import NO_PSYCHOSCOPE, FACTOR_PATTERN_REGISTRY
@@ -27,8 +30,11 @@ from game_data.factors.factor_build import FactorBuild
 from game_data.factors.factor_type import FactorType
 from game_data.imprints.imprint import IMPRINT_EFFECTS, Imprint
 from game_data.jobs.twin_striker_crimson import TWIN_STRIKER_CRIMSON
+from game_data.modules.power_cores import HpWaveStack
 from game_data.seasons.s4 import SEASON_4
 from game_data.skills.twin_striker_common import AxeSpiral, BurningGear
+from game_data.skills.twin_striker_crimson import Eruption, FinalStrike, Ignition
+from model.damage_context import DamageContext
 from scenarios.base_stat import BASE_STAT
 
 
@@ -36,6 +42,8 @@ PSYCHOSCOPES = tuple(p for p in FACTOR_PATTERN_REGISTRY if p is not NO_PSYCHOSCO
 MASTERY = ("burning_rush", "lava_impact", "burning_cross", "ignition")
 # 祈り強度・防御力・最大HPに比例する固定ダメージが0にならないように
 STAT = dataclasses.replace(BASE_STAT, season_strength=1000, defense=5000)
+# 会心の数で発動する効果（炎舞一閃の最後の一撃）まで短い戦闘で出るように、会心を高くしたもの
+HIGH_CRIT_STAT = dataclasses.replace(STAT, crit_raw=1_000_000)
 
 
 def crimson(pattern=None, selections=None, factors=(), imprints=(), stat=STAT,
@@ -420,6 +428,80 @@ class TwinStrikerFactorTest(unittest.TestCase):
         with_x7 = run(crimson(factors=("twin_striker_s4_sixth_x7_g1",))).result.skill_damage
         self.assertGreater(with_x7.get("flame_spin", 0.0), without)
 
+    @staticmethod
+    def _final_strike_stat(character, crits, buffs=()):
+        """会心 `crits` 回ぶん溜めた「最後の一撃」の FinalStat。"""
+        sim = Simulator(character, expected_damage=True)
+        for buff in buffs:
+            sim.buff_manager.add(buff, 15)
+        skill = FinalStrike(crits)
+        context = DamageContext(
+            battle_state=sim.state, character=character, skill=skill, attack=skill.attacks[0],
+        )
+        return StatCalculator().build(context)
+
+    def test_singularity_x3_removes_the_cap_of_the_final_strike(self):
+        plain = crimson()
+        x3 = crimson(factors=("twin_striker_s4_singularity_x3_g1",))
+        per, cap = FinalStrike.FINAL_DMG_PER_CRIT, FinalStrike.FINAL_DMG_CAP
+        below, above = 10, 50
+        self.assertLess(per * below, cap)
+        self.assertGreater(per * above, cap)
+        for crits in (below, above):
+            gain = (self._final_strike_stat(x3, crits).final_dmg_bonus
+                    - self._final_strike_stat(plain, crits).final_dmg_bonus)
+            self.assertAlmostEqual(gain, max(0.0, per * crits - cap))
+
+    def test_sixth_sense_x5_multiplies_the_bonus_of_the_final_strike(self):
+        x5 = crimson(factors=("twin_striker_s4_sixth_x5_g1",))
+        plain = self._final_strike_stat(crimson(), 10).final_dmg_bonus
+        self.assertAlmostEqual(
+            self._final_strike_stat(x5, 10).final_dmg_bonus, 6 * plain)
+
+    def test_singularity_x3_crit_damage_follows_the_final_crit_rate(self):
+        """会心1%につき+3%。会心率は、後から積まれるバフと会心率に掛かる割合まで入れた値。"""
+        plain = crimson()
+        x3 = crimson(factors=("twin_striker_s4_singularity_x3_g1",))
+        rates = []
+        for buffs in ((), (Ignition.Buff(),), (Ignition.Buff(), RagingFlameEdge1Stack(4))):
+            with self.subTest(buffs=len(buffs)):
+                stat = self._final_strike_stat(x3, 10, buffs)
+                base = self._final_strike_stat(plain, 10, buffs)
+                self.assertAlmostEqual(stat.dmg_crit - base.dmg_crit, 3.0 * stat.crit)
+                rates.append(stat.crit)
+        self.assertEqual(rates, sorted(set(rates)), "バフで会心率が上がっていない")
+
+    def test_singularity_x3_only_matters_with_flame_flash(self):
+        flash = [FlameFlash()]
+        x3 = crimson(factors=("twin_striker_s4_singularity_x3_g1",), stat=HIGH_CRIT_STAT)
+        # 比べる相手は、この組では何も変えない特異点（装備していないラースアクスだけに効く X1）
+        x1 = crimson(factors=("twin_striker_s4_singularity_x1_g1",), stat=HIGH_CRIT_STAT)
+        self.assertEqual(run(x3).result.skill_damage, run(x1).result.skill_damage)
+        with_x3 = run(dataclasses.replace(x3, abilities=flash)).result.skill_damage
+        with_x1 = run(dataclasses.replace(x1, abilities=flash)).result.skill_damage
+        self.assertGreater(with_x3["final_strike"], with_x1["final_strike"])
+
+    def test_every_factor_runs_with_every_ability(self):
+        """どの因子も、全部のアビリティを取っていて、どちらのマスタリースキルの組でもエラーなく動く
+        （特定のアビリティの発動効果にだけ反応する因子は、そのアビリティが無いと一度も動かない）。"""
+        abilities = [node.ability for node in TWIN_STRIKER_CRIMSON_ABILITY_TREE.nodes()]
+        factors = {f.name.rsplit("_g", 1)[0]: f for f in SEASON_4.factors}
+        for skills in (MASTERY, ("burning_rush", "wrath_axe", "axe_spiral", "burning_gear")):
+            base = dataclasses.replace(crimson(skills=skills, stat=HIGH_CRIT_STAT), abilities=abilities)
+            for name, factor in factors.items():
+                character = dataclasses.replace(base, factors=[factor()])
+                for expected in (True, False):
+                    with self.subTest(factor=name, skills=skills, expected=expected):
+                        sim = Simulator(character, seed=0, expected_damage=expected)
+                        sim.execute_action(Rotation(
+                            [a for _ in range(8) for a in (
+                                *(SkillAction(s) for s in skills if s != "burning_rush"),
+                                SkillAction("blaze_axe"), SkillAction("burning_rush"), WaitAction(4.0),
+                            )]
+                        ))
+                        sim.run()
+                        self.assertIn("final_strike", sim.result.skill_damage)
+
     def test_s3_factors_are_not_available_in_s4(self):
         with self.assertRaises(ValueError):
             crimson(MERIT_MARKS, factors=("polarity_x1_g10",))
@@ -427,6 +509,86 @@ class TwinStrikerFactorTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SettledRateTest(unittest.TestCase):
+    """「会心1%につき〜」「器用さ1%につき〜」のように率を読む効果は、バフと「最も高い率に+X」まで入った後の率を読む。"""
+
+    @staticmethod
+    def _final(character, skill, buffs=(), souls=0):
+        sim = Simulator(character, expected_damage=True)
+        sim.spend_resource("frame_soul", 99)
+        if souls:
+            sim.gain_resource("frame_soul", souls)
+        for buff in buffs:
+            sim.buff_manager.add(buff, 15)
+        context = DamageContext(
+            battle_state=sim.state, character=character, skill=skill, attack=skill.attacks[0],
+        )
+        return StatCalculator().build(context)
+
+    @staticmethod
+    def _highest(**raw):
+        """指定した生ステータスが一番高くなる CharacterStat。"""
+        return dataclasses.replace(STAT, **raw)
+
+    @staticmethod
+    def _with_node(node):
+        character = crimson()
+        return dataclasses.replace(character, factor_modifiers=[*character.factor_modifiers, node])
+
+    def test_singularity_x2(self):
+        for field in ("luck_raw", "mastery_raw"):
+            stat = self._highest(**{field: 500_000})
+            x2 = crimson(factors=("twin_striker_s4_singularity_x2_g1",), stat=stat)
+            buffs = (HpWaveStack(0.10),)
+            final = self._final(x2, AxeSpiral(), buffs)
+            base = self._final(crimson(stat=stat), AxeSpiral(), buffs)
+            with self.subTest(highest=field):
+                self.assertAlmostEqual(final.dmg_genmou - base.dmg_genmou, 2 * final.luck + 2 * final.mastery)
+
+    def test_crit_arrows(self):
+        plain = crimson()
+        lucky = self._with_node(dream_arrow_rain.LuckyArrows())
+        for buffs in ((), (Ignition.Buff(), RagingFlameEdge1Stack(4))):
+            final = self._final(lucky, dream_arrow_rain.DreamArrowS4(1), buffs)
+            base = self._final(plain, dream_arrow_rain.DreamArrowS4(1), buffs)
+            self.assertAlmostEqual(final.crit, 2 * base.crit)
+            self.assertAlmostEqual(final.dmg_crit - base.dmg_crit, final.crit)   # 2倍にした後の会心率
+
+    def test_illusion_impact(self):
+        impact = illusion_collapse.IllusionImpact
+        for node, name, field in (
+            (illusion_collapse.Precise, "mastery", "mastery_raw"),
+            (illusion_collapse.Swift, "fast", "fast_raw"),
+        ):
+            character = dataclasses.replace(
+                self._with_node(node()), stat=self._highest(**{field: 30_000}))
+            final = self._final(character, impact(), (HpWaveStack(0.10),))
+            rate = getattr(final, name)
+            self.assertLess(node.PER_RATE * rate, node.CAP)
+            self.assertAlmostEqual(final.damage_multiplier, 1 + node.PER_RATE * rate)
+
+    def test_will_shock(self):
+        character = crimson(stat=self._highest(mastery_raw=30_000))
+        final = self._final(character, battle_will.WillShock(), (HpWaveStack(0.10),))
+        self.assertAlmostEqual(
+            final.damage_multiplier, 1 + battle_will.WillShock.MASTERY_PER_RATE * final.mastery)
+
+    def test_frame_soul_compares_the_rates_with_buffs(self):
+        """素では幸運の方が高くても、イグニッションの会心で逆転すれば会心ダメージが伸びる。"""
+        character = crimson(stat=self._highest(luck_raw=30_000, crit_raw=10_000))
+        skill = character.skill("burning_cross")
+        for buffs, field, other in (((), "dmg_luck", "dmg_crit"), ((Ignition.Buff(),), "dmg_crit", "dmg_luck")):
+            with_souls = self._final(character, skill, buffs, souls=5)
+            without = self._final(character, skill, buffs)
+            self.assertGreater(getattr(with_souls, field), getattr(without, field))
+            self.assertEqual(getattr(with_souls, other), getattr(without, other))
+
+    def test_sixth_sense_x1_stays_fixed(self):
+        x1 = crimson(factors=("twin_striker_s4_sixth_x1_g1",))
+        final = self._final(x1, Eruption(1.0), (Ignition.Buff(),), souls=5)
+        self.assertEqual(final.dmg_crit, 0.80)
 
 
 class OptimizerPresetTest(unittest.TestCase):

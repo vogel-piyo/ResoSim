@@ -113,8 +113,9 @@ class BoilingBloodTest(unittest.TestCase):
         run_actions(sim, [SkillAction("lava_impact")], until=1.0)
         self.assertTrue(crimson_boiling(sim.state))
         self.assertEqual(crimson_gauge_percent(sim.state), 100.0)
-        self.assertAlmostEqual(final_stat(sim).final_dmg_bonus - before,
-                               CrimsonGaugeConversion.BOILING_FINAL_DMG)
+        # 最終ダメージの効果どうしは掛け算
+        self.assertAlmostEqual((1 + final_stat(sim).final_dmg_bonus) / (1 + before),
+                               1 + CrimsonGaugeConversion.BOILING_FINAL_DMG)
         # 毎秒4%減り、25秒で0になって終わる（その間ゲージは回復しない）
         run_actions(sim, [WaitAction(0.1)] * 300, until=30.0)
         self.assertFalse(crimson_boiling(sim.state))

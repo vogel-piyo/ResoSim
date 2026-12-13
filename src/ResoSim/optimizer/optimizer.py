@@ -1393,6 +1393,10 @@ class Optimizer:
         if spec is not None and not self._rewards_basic_use(spec):
             moves = [m for m in moves if not any(step[0] == "basic_cancel" for step in m)]
         conditions = self.template.rotation_conditions if method.conditions else ()
+        if spec is not None and "crimson_flame_flash" not in spec.abilities:
+            # 最後の一撃はアビリティ「炎舞一閃」が無ければ派生しない
+            moves = [m for m in moves if ("final_strike",) not in m]
+            conditions = [c for c in conditions if c != ("final_strike_ready",)]
         neighbors = labeled_rotation_neighbors(
             script, moves,
             [t for t in self.template.rotation_wait_targets if t not in unequipped],

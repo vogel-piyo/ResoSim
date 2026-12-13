@@ -15,20 +15,22 @@ use std::collections::{HashMap, HashSet};
 fn expected_hooks(behaviour: &str) -> Option<&'static [&'static str]> {
     Some(match behaviour {
         "CrimsonGaugeConversion" => &["modify_raw", "modify_final", "on_hit"],
-        "TwinStrikerCrimsonPassive" => &["modify_raw", "modify_final", "on_hit", "on_cast", "on_resource_gain", "adjust_target_damages"],
+        "TwinStrikerCrimsonPassive" => &["modify_raw", "modify_final", "modify_settled", "on_hit", "on_cast", "on_resource_gain", "adjust_target_damages"],
         "StatNodeAbility" | "Module" | "ModuleLinkBonus" | "RefinementNode" | "KiwamiAdaptability" => &["modify_raw"],
         "BurningCharge" | "FlameDanceUltimate" | "Starfire" => &["on_hit"],
         "FallingFlameDanceFirst" | "EndingFlame" => &["on_cast"],
         "DreamArrowRainCore" => &["on_cast", "psychoscope_ready_time"],
         "RagingFlameEdge2" | "FlameArmorBreak" | "CrimsonImpactCombo" | "FlameAreaHaste" | "FlameBreakingSlash"
         | "FallingFlameDanceSecond" | "BurnAttack" | "FlameAcceleration" | "FlameFocus" | "MultiFlameSlash"
-        | "RefinementFlourish" | "SixthSenseX1" | "SixthSenseX5" | "SixthSenseX6"
-        | "SingularityX1" | "SingularityX2" | "SingularityX4" => &["modify_final"],
+        | "RefinementFlourish" | "SixthSenseX6"
+        | "SingularityX1" | "SingularityX4" => &["modify_final"],
+        "SixthSenseX1" => &["modify_final", "modify_settled"],
+        "SingularityX2" | "SingularityX3" => &["modify_settled"],
         "RagingFlameEdge1" => &["on_resource_spend"],
         "SixthSenseX4" => &["modify_final", "eruption_stage_bonus"],
         "SoulFlame" | "FlameCrit" | "LinkBonds" => &["modify_raw"],
         "FlameSecretArt" => &["on_hit", "on_resource_gain"],
-        "CrossRush" => &["on_cast", "on_battle_start"],
+        "CrossRush" => &["on_hit", "on_battle_start"],
         "FlameChain" => &["modify_final", "on_hit", "on_cast"],
         "EruptionFlameDance" => &["modify_final", "on_hit"],
         "InfernoMastery" => &["modify_raw", "on_cast"],
@@ -47,7 +49,8 @@ fn expected_hooks(behaviour: &str) -> Option<&'static [&'static str]> {
         "Inspiration" | "MeritMarksCore" => &["modify_raw", "modify_final"],
         "StackingBurstCore" => &["on_hit", "modify_raw", "modify_final"],
         "ElementSymphonyCore" => &["on_cast", "on_hit", "modify_raw", "modify_final"],
-        "Weaken" | "WillShock" | "IllusionImpact" => &["modify_final"],
+        "Weaken" => &["modify_final"],
+        "WillShock" | "IllusionImpact" => &["modify_settled"],
         "TenfoldRoar" => &[],
         "GenmuTwoPiece" | "GenmuFourPiece" | "KyoshokuTwoPiece" | "KyoshokuFourPiece" | "S4CrimsonTwoPiece"
         | "FinalRateBonus" | "AmpBonus" | "SkillTypeAmpBonus" | "ChannelAmpBonus" | "BuffActiveAmpBonus"
@@ -65,7 +68,8 @@ fn expected_hooks(behaviour: &str) -> Option<&'static [&'static str]> {
         "Ignition" | "TwinRush" => &["on_finish"],
         "LavaImpact" => &["on_hit", "can_use", "on_finish"],
         "CrimsonImpact" => &["on_hit", "attacks_for", "on_finish"],
-        "FinalStrike" | "DreamArrowS4" => &["modify_final"],
+        "FinalStrike" => &["modify_final"],
+        "DreamArrowS4" => &["modify_settled"],
         "Eruption" => &[],
         "FlameSpin" => &["modify_final", "attacks_for"],
         "FlameArea" => &["hit_is_live"],
@@ -74,7 +78,8 @@ fn expected_hooks(behaviour: &str) -> Option<&'static [&'static str]> {
         "AxeSpiral" => &["can_use", "on_finish", "on_channel_tick"],
         "Imagine" | "ElementBonusImagine" | "Denvel" | "GoblinKing" | "Dogolman" | "GoblinGuard"
         | "EclipseBloomShade" | "PhantomBloomWreck" => &["modify_raw", "modify_final", "on_use"],
-        "MukuScout" | "Igoleus" | "Predator" | "BloodBowl" | "Olvera" | "Lolora" | "Farfalla" | "RagingGold"
+        "Predator" => &["modify_raw", "modify_final", "modify_settled", "on_hit", "on_use"],
+        "MukuScout" | "Igoleus" | "BloodBowl" | "Olvera" | "Lolora" | "Farfalla" | "RagingGold"
         | "ForeignBanditChief" | "StormGoblinKing" | "GoblinWarlord" | "KillerCrabSpider" | "GoblinArcher"
         | "MukuWarrior" | "GilmyHunter" | "TrickElder" | "EvilHealer" | "KokuraiCommander" | "MoonAndHaze"
             => &["modify_raw", "modify_final", "on_hit", "on_use"],
@@ -88,7 +93,7 @@ fn expected_hooks(behaviour: &str) -> Option<&'static [&'static str]> {
         "KokuraiVanguardCaptain" => &["modify_raw", "modify_final", "on_cast", "attacks_for", "on_use"],
         "ValleyHunter" => &["modify_raw", "modify_final", "on_cast", "can_use", "on_use"],
         "ImagineProc" | "TonatiuhEcho" => &[],
-        "MoonCurse" => &["modify_final"],
+        "MoonCurse" => &["modify_settled"],
         _ => return None,
     })
 }
@@ -159,6 +164,8 @@ fn skill_data(props: &Props, names: &mut Names, resources: &[String]) -> Res<Ski
         tag: match props.s("target_tag") { Some("area") => Tag::Area, Some("full") => Tag::Full, _ => Tag::Single },
         max_targets: props.fo("max_targets").map(|x| x as usize),
         separate_target_hits: props.b("separate_target_hits"),
+        used_as_mastery: props.b("used_as_mastery"),
+        by_summon: props.b("by_summon"),
         falloff,
         always_crit: props.b("always_crit"),
         can_crit: !matches!(props.get("can_crit"), Some(Value::Bool(false))),
@@ -201,7 +208,7 @@ impl<'j> Loader<'j> {
             "BurningCross" => SBeh::BurningCross,
             "Ignition" => SBeh::Ignition,
             "CrimsonImpact" => SBeh::CrimsonImpact,
-            "FinalStrike" => SBeh::FinalStrike { final_dmg_bonus: p.fd("final_dmg_bonus", 0.0), crits: p.fd("crits", 0.0) },
+            "FinalStrike" => SBeh::FinalStrike { crits: p.fd("crits", 0.0) },
             "Eruption" => SBeh::Eruption,
             "FlameSpin" => SBeh::FlameSpin { genmou: p.fd("genmou_bonus", 0.0) },
             "FlameArea" => SBeh::FlameArea,
@@ -425,7 +432,7 @@ impl<'j> Loader<'j> {
             "EruptionFlameDance" => Beh::EruptionFlameDance { base: p.f("BASE_RATIO") },
             "FallenFlameFate" => Beh::FallenFlameFate { max: p.f("MAX_CONSUMED"), per: p.f("FIRE_ELEMENT_BONUS_PER_STACK") },
             "FlameCrit" => Beh::FlameCrit { threshold: p.f("GAUGE_THRESHOLD"), up: p.f("FIRE_ATK_UP") },
-            "FlameFlash" => Beh::FlameFlash { threshold: p.f("CRIT_THRESHOLD"), per: p.f("FINAL_DMG_PER_CRIT"), cap: p.f("FINAL_DMG_CAP") },
+            "FlameFlash" => Beh::FlameFlash { threshold: p.f("CRIT_THRESHOLD") },
             "FallingFlameDanceSecond" => Beh::FallingFlameDanceSecond { v: p.f("FIRE_ELEMENT_BONUS"), area: p.f("FLAME_AREA_BONUS") },
             "FlameAcceleration" => Beh::FlameAcceleration { v: p.f("ATTACK_SPEED") },
             "FlameDanceUltimate" => Beh::FlameDanceUltimate { base: p.f("BASE_CHANCE"), divisor: p.f("FAST_DIVISOR"), stacks: p.f("STACKS_PER_SPIN") },
@@ -484,12 +491,12 @@ impl<'j> Loader<'j> {
             "KiwamiHpWave" => Beh::KiwamiHpWave { amount: module_value("_highest_stat"), duration: p.f("DURATION") },
             "SixthSenseX1" => Beh::SixthSenseX1 { crit_damage: p.f("CRIT_DAMAGE") },
             "SixthSenseX4" => Beh::SixthSenseX4 { stage_bonus: p.f("STAGE_BONUS"), final_dmg: p.f("FINAL_DMG") },
-            "SixthSenseX5" => Beh::SixthSenseX5 { multiplier: p.f("MULTIPLIER") },
             "SixthSenseX6" => Beh::SixthSenseX6 { up: p.f("GAUGE_UP") },
             "SixthSenseX7" => Beh::SixthSenseX7 { per: p.f("PER_EXTRA_TARGET"), max: p.f("MAX_BONUS") },
             "SixthSenseX8" => Beh::SixthSenseX8 { spins: p.f("SPINS"), reduction: p.f("REDUCTION") },
             "SingularityX1" => Beh::SingularityX1 { v: p.f("DMG_GENMOU") },
             "SingularityX2" => Beh::SingularityX2,
+            "SingularityX3" => Beh::SingularityX3 { crit_damage: p.f("CRIT_DAMAGE_PER_RATE") },
             "SingularityX4" => Beh::SingularityX4 { v: p.f("DMG_GENMOU") },
             "LinkBonds" => Beh::LinkBonds,
             "RefinementFlourish" => Beh::RefinementFlourish { rate: p.f("RATE") },
@@ -691,6 +698,7 @@ pub fn load(text: &str) -> Res<Character> {
     // 影のキャラクターだけが持つ Modifier（武器改造の効果を足した影）は本来のフックの並びに入れない
     let base_count = v.get("base_modifier_count").and_then(|x| x.as_u64()).map_or(mods.len(), |n| n as usize);
     let list = |bit: u32| -> Vec<usize> { (0..base_count).filter(|&i| mods[i].hooks & bit != 0).collect() };
+    let settled = list(H_SETTLED);
     let (raw, final_, hit, cast, gain, spend, bstart, kill, adjust) =
         (list(H_RAW), list(H_FINAL), list(H_HIT), list(H_CAST), list(H_RGAIN), list(H_RSPEND), list(H_BSTART), list(H_KILL), list(H_ADJUST));
     let indices = |key: &str| -> Vec<usize> { v[key].as_array().unwrap().iter().map(|x| x.as_u64().unwrap() as usize).collect() };
@@ -844,6 +852,10 @@ pub fn load(text: &str) -> Res<Character> {
         classes.find(suffix).and_then(|id| classes.info.get(&id)).map(|i| i.props.fd(key, 0.0)).unwrap_or(0.0)
     };
     cc.dream_arrow_ratio = cp("DreamArrowS4", "RATIO", &ld.classes);
+    cc.dream_arrow_first = cp("DreamArrowS4", "FIRST_DELAY", &ld.classes);
+    cc.dream_arrow_interval = cp("DreamArrowS4", "INTERVAL", &ld.classes);
+    cc.final_strike.0 = cp("FinalStrike", "FINAL_DMG_PER_CRIT", &ld.classes);
+    cc.final_strike.1 = cp("FinalStrike", "FINAL_DMG_CAP", &ld.classes);
     cc.ignition_frame_energy_up = cp("Ignition", "FRAME_ENERGY_UP", &ld.classes);
     cc.starfire_atk = cp("StarfireStack", "FIRE_ELEMENT_ATK", &ld.classes);
     cc.ending_flame_v = cp("EndingFlameBuff", "FIRE_ELEMENT_BONUS", &ld.classes);
@@ -858,16 +870,21 @@ pub fn load(text: &str) -> Res<Character> {
     // 因子の倍率（`factor_product`）と、心相晶のノード
     let mut bloodline = 1.0;
     let mut axe_rate = 1.0;
+    let (mut strike_capped, mut strike_multiplier) = (1.0, 1.0);
     for &f in &factors {
         let props = match mods_json[f].get("props") { Some(Value::Object(p)) => p.clone(), _ => Props::new() };
         if let Some(x) = props.fo("BLOODLINE_GAIN_MULTIPLIER") { bloodline *= x; }
         if let Some(x) = props.fo("AXE_SPIRAL_STAMINA_RATE") { axe_rate *= x; }
+        if let Some(x) = props.fo("FINAL_STRIKE_CAPPED") { strike_capped *= x; }
+        if let Some(x) = props.fo("FINAL_STRIKE_BONUS_MULTIPLIER") { strike_multiplier *= x; }
         if matches!(mods[f].beh, Beh::SixthSenseX4 { .. }) { cc.eruption_bonus_factors.push(f); }
         if mod_infos[f].hooks.iter().any(|h| h == "axe_spiral_stamina_rate") { return unsupported("axe_spiral_stamina_rate"); }
         if mod_infos[f].hooks.iter().any(|h| h == "eruption_stage_bonus") && !matches!(mods[f].beh, Beh::SixthSenseX4 { .. }) {
             return unsupported("eruption_stage_bonus");
         }
     }
+    cc.final_strike.2 = strike_capped;
+    cc.final_strike.3 = strike_multiplier;
     cc.bloodline_gain = bloodline;
     cc.axe_spiral_stamina_rate = axe_rate;
     let mut regen = 185.0;
@@ -1007,7 +1024,7 @@ pub fn load(text: &str) -> Res<Character> {
             }
             let order: Vec<usize> = item["modifiers"].as_array().unwrap().iter().map(|x| x.as_u64().unwrap() as usize).collect();
             let pick = |bit: u32| -> Vec<usize> { order.iter().copied().filter(|&i| mods[i].hooks & bit != 0).collect() };
-            shadows.push(crate::sim::Shadow { template, raw: pick(H_RAW), final_: pick(H_FINAL) });
+            shadows.push(crate::sim::Shadow { template, raw: pick(H_RAW), final_: pick(H_FINAL), settled: pick(H_SETTLED) });
         }
     }
 
@@ -1018,7 +1035,7 @@ pub fn load(text: &str) -> Res<Character> {
         if (id as usize) < ancestors.len() { ancestors[id as usize] = info.mro.clone(); }
     }
     let mut ch = Character {
-        job, classes: ld.classes, names: ld.names, working_template, shadows, mods, skills, raw, final_, hit, cast, gain, spend,
+        job, classes: ld.classes, names: ld.names, working_template, shadows, mods, skills, raw, final_, settled, hit, cast, gain, spend,
         bstart, kill, adjust, equipped, factor_modifiers, factors, abilities, equipment_modifiers,
         resource_names: ld.resource_names, resources, target,
         duration: vnum(&v["duration"]),
@@ -1076,6 +1093,7 @@ fn compile_condition(ch: &mut Character, c: &Value) -> Res<Cond> {
     let f = |i: usize| -> f64 { vnum(&parts[i]) };
     Ok(match kind {
         "boiling" => Cond::Boiling,
+        "final_strike_ready" => Cond::FinalStrikeReady,
         "not" => Cond::Not(Box::new(compile_condition(ch, arg(1))?)),
         "and" | "or" => {
             let inner = parts[1..].iter().map(|x| compile_condition(ch, x)).collect::<Res<Vec<_>>>()?;
@@ -1130,6 +1148,7 @@ fn compile_step(ch: &mut Character, step: &Value) -> Res<Vec<Action>> {
     Ok(match kind {
         "crimson" => vec![Action::Call(CallKind::Crimson)],
         "wrath_axe" => vec![Action::Call(CallKind::WrathAxe)],
+        "final_strike" => vec![Action::Call(CallKind::FinalStrike)],
         "press" => {
             let s = resolve_skill(ch, parts[1].as_str().unwrap())?;
             vec![

@@ -91,7 +91,8 @@ class FinalStat:
     defense_down: float = 0
     defense_ignore: float = 0
     defense_ignore_crit: float = 0
-    # ダメージ式の最終段（DamageCalculator が他の全ての倍率の後に1回だけ掛ける）
+    # ダメージ式の最終段（DamageCalculator が他の全ての倍率の後に1回だけ掛ける）。
+    # 最終ダメージの効果どうしは足し合わずに掛け合わさるので、`add_final_dmg` で積む
     final_dmg_bonus: float = 0
     # 装備のセット効果による最終ダメージ。アビリティの最終ダメージ（final_dmg_bonus）とは
     # **別枠で掛け算**される——幻夢2部位の+300%と炎舞連撃の+27.5%が加算ではなく乗算で
@@ -139,6 +140,15 @@ class FinalStat:
 
     # 「生成される霊火+X%」。霊火を獲得する側が (1 + これ) を掛ける。
     frame_energy_up: float = 0
+
+    def add_final_dmg(self, bonus):
+        """「最終ダメージ+X%」を1つ積む。効果どうしは**掛け算**。
+
+        S4炎舞の極320 の実測で、熱き戦意の+20%・特化の矢の+20%・炎舞連撃が重なったバーニングクロスは
+        1.2×1.2×(1＋炎舞連撃)、熱き戦意と特化の矢が重なったラッシュは 1.2×1.2（足す形の 1.4 ではない）に
+        0.1%以内で合う。
+        """
+        self.final_dmg_bonus = (1 + self.final_dmg_bonus) * (1 + bonus) - 1
 
     def crimson_gauge_conversion(self):
         """与ダメージのうち crimson_gauge へ変換される割合（3項を畳み込んだ値）。"""

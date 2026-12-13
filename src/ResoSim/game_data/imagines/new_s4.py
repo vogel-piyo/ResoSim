@@ -118,9 +118,10 @@ class MoonCurse(ImagineProc):
 
     CRIT_DAMAGE = 0.50
 
-    def modify_final(self, context):
+    def modify_settled(self, context):
         if context.skill is self:
             context.final_stat.dmg_crit = self.CRIT_DAMAGE
+            context.final_stat.crit_excess_dmg_crit = 0.0    # 超過分の変換も置き換わる
 
 
 class MoonAndHaze(Imagine):

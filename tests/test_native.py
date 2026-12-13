@@ -5,6 +5,7 @@ DLL（`native/target/release/resosim_native.dll`。`cd native; cargo build --rel
 候補をランダムに作って広く比べるのは `python -m native_sim.verify`（`src/ResoSim` で）。
 """
 
+import itertools
 import json
 import unittest
 
@@ -18,10 +19,27 @@ from optimizer.evaluator import run_seeds_python
 
 PRESET = "s4_twin_striker_crimson_320_3min"
 SEEDS = (0, 1, 2)
+FLAME_FLASH = "crimson_flame_flash"
 
 
 def start_spec():
     return presets.PRESETS[PRESET].start
+
+
+def flame_flash_spec(singularity="twin_striker_s4_singularity_x3_g3"):
+    """出発点の特異点を替え、炎舞一閃を取ったビルド（ポイントの分は別のアビリティを外す）。"""
+    from native_sim.verify import _optimizer
+    spec = start_spec()
+    opt, _ = _optimizer()
+    named = frozenset(opt.tree.named(spec.abilities)) | {FLAME_FLASH}
+    factors = tuple(singularity if "singularity" in name else name for name in spec.factors)
+    # 外すアビリティは決め打ちにしない（出発点を最適化し直すと、外せば収まるものが変わる）
+    for count in (1, 2):
+        for dropped in itertools.combinations(sorted(named - {FLAME_FLASH}), count):
+            built = opt._complete(spec, named - set(dropped))
+            if built is not None:
+                return built.with_(factors=factors)
+    raise AssertionError("炎舞一閃を取れる組み合わせが無い")
 
 
 class ExportTest(unittest.TestCase):
@@ -84,6 +102,27 @@ class NativeMatchesPythonTest(unittest.TestCase):
 
     def test_preset_start(self):
         self.assert_same(start_spec())
+
+    def test_singularity_x3_with_flame_flash(self):
+        spec = flame_flash_spec()
+        self.assertIn(FLAME_FLASH, spec.abilities)
+        self.assert_same(spec)
+        self.assert_same(spec.with_(battle=battle.normalize({"target": "dummies5"})))
+
+    def test_derived_final_strike(self):
+        """最後の一撃への派生: ラッシュ中に押し直す・派生を待って単独で押す・条件つきで押す。"""
+        from scenarios.rotation_script import RotationScript
+
+        base = (("use", "ignition"), ("press", "blaze_axe"), ("press", "burning_cross"), ("press", "burning_rush"))
+        for factor in ("twin_striker_s4_singularity_x3_g3", "twin_striker_s4_singularity_x4_g3"):
+            spec = flame_flash_spec(factor)
+            for steps in (
+                (("wait_seconds", 3.0), ("press", "burning_rush"), ("wait_seconds", 2.0)),
+                (("wait_until", ("final_strike_ready",)), ("final_strike",)),
+                (("wait_seconds", 4.0), ("if", ("final_strike_ready",), ("final_strike",))),
+            ):
+                with self.subTest(factor=factor, steps=steps):
+                    self.assert_same(spec.with_(rotation=RotationScript(steps=base + steps, loop_from=0)))
 
     def test_five_targets(self):
         self.assert_same(start_spec().with_(battle=battle.normalize({"target": "dummies5"})))
@@ -176,6 +215,9 @@ class NativeExpectedTest(unittest.TestCase):
     def test_preset_start(self):
         self.assert_same_expected(start_spec())
         self.assert_same_expected(start_spec().with_(battle=battle.normalize({"target": "dummies5"})))
+
+    def test_singularity_x3_with_flame_flash(self):
+        self.assert_same_expected(flame_flash_spec())
 
     def test_imagines_that_roll(self):
         for pair in (["goblin_king", "cabbage_cruel"], ["igoleus", "muku_warrior"],

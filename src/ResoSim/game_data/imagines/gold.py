@@ -496,7 +496,7 @@ class Predator(Imagine):
             until = state_of(context.battle_state, self.state_key("until"), lambda: [0.0])
             until[0] = context.battle_state.time + self.STACK_DURATION
 
-    def passive_final(self, context):
+    def modify_settled(self, context):
         state = context.battle_state
         until = state_of(state, self.state_key("until"), lambda: [0.0])
         if state.time >= until[0]:

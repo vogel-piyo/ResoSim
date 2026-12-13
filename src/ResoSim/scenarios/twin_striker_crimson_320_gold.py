@@ -118,13 +118,13 @@ def _spec():
         return spec_from_json(json.load(handle))
 
 
-def _replay_burning_charge():
+def replay_burning_charge(procs=BURNING_CHARGE_AXES):
     from game_data.abilities.twin_striker_crimson import BurningCharge
     from game_data.skills.twin_striker_crimson import grant_free_burning_cross
     from game_data.battle_helpers import counter, equipped_skill
 
     class ReplayBurningCharge(BurningCharge):
-        """バーニングチャージを実測と同じアクス（`BURNING_CHARGE_AXES`）で、同じ数だけ発動させる。"""
+        """バーニングチャージを実測と同じアクス（`procs`）で、同じ数だけ発動させる。"""
 
         def on_hit(self, context, result, simulator):
             if context.skill.name != self.SOURCE_SKILL:
@@ -132,7 +132,7 @@ def _replay_burning_charge():
             axes = counter(context.battle_state, "_replay_blaze_axe_hits")
             axes.value += 1
             target = equipped_skill(simulator.character, "burning_cross")
-            for _ in range(BURNING_CHARGE_AXES.get(round(axes.value), 0)):
+            for _ in range(procs.get(round(axes.value), 0)):
                 simulator.state.recasts.grant_charge(target, simulator.state.time)
                 grant_free_burning_cross(simulator.state)
 
@@ -146,7 +146,7 @@ def build_character():
 
     character = build(_spec())
     abilities = tuple(
-        _replay_burning_charge() if type(ability) is BurningCharge else ability for ability in character.abilities
+        replay_burning_charge() if type(ability) is BurningCharge else ability for ability in character.abilities
     )
     assert abilities != character.abilities, "バーニングチャージを取っていない"
     return replace(character, abilities=abilities)
@@ -169,7 +169,7 @@ def _measured_now(simulator):
     return simulator.state.time - first
 
 
-def _idle(simulator):
+def idle(simulator):
     """ほかのスキルの発動（チャネル以外）が終わっている。"""
     from engine.battle.activity import ActivityKind
     activity = simulator.state.activity
@@ -180,7 +180,7 @@ def _idle_or_cancelable(skill):
     """ほかのスキルの発動が終わっているか、発動中のスイングを `skill` で中止できる（通常攻撃キャンセル）。"""
     def check(simulator):
         activity = simulator.state.activity
-        if _idle(simulator):
+        if idle(simulator):
             return True
         return activity.skill.cancelable_by(simulator, activity, simulator.character.skill(skill))
     return check
@@ -210,7 +210,7 @@ def rotation():
     for entry in PRESSES:
         when, skill = entry[0], entry[1]
         anchor = entry[2] if len(entry) > 2 else "hit"
-        ready = _idle_or_cancelable(skill) if cancels_swing else _idle
+        ready = _idle_or_cancelable(skill) if cancels_swing else idle
         actions.append(WaitUntil(
             lambda sim, when=when, skill=skill, anchor=anchor, ready=ready:
                 _measured_now(sim) >= when - lead_time(sim, skill, anchor) - 1e-9 and ready(sim),

@@ -497,15 +497,15 @@ class FlameFocus(Ability):
 
 
 class CrossRushBuff(Modifier):
-    """クロスラッシュのバフ（バーニングラッシュダメージ+50%）。"""
+    """クロスラッシュのバフ（バーニングラッシュダメージ+50%）。ラッシュから派生する最後の一撃にも乗る（実測）。"""
 
     affects_recast_speed = False
 
-    TARGET_SKILL = "burning_rush"
+    TARGET_SKILLS = ("burning_rush", "final_strike")
     DAMAGE_UP = 0.50
 
     def modify_active_final(self, context):
-        if context.skill.name == self.TARGET_SKILL:
+        if context.skill.name in self.TARGET_SKILLS:
             context.final_stat.skill_dmg_bonus += self.DAMAGE_UP
 
 
@@ -514,6 +514,8 @@ class CrossRush(Ability):
 
     バーニングクロス発動後の5秒間、バーニングラッシュダメージ+50%。
     バーニングクロスのチャージ+1。
+
+    バフが付くのは使用の時点ではなく**1ヒット目**（S4炎舞の実測5件のクロス約120回で、HP吸収のバフと同じ時刻）。
 
     チャージ+1は戦闘中に変化しないので、戦闘開始時に1度だけ RecastManager へ登録する。
     """
@@ -531,8 +533,9 @@ class CrossRush(Ability):
         if cross is not None:
             simulator.state.recasts.set_max_charge_bonus(cross, self.CHARGE_BONUS)
 
-    def on_cast(self, skill, simulator):
-        if skill.name != self.SOURCE_SKILL:
+    def on_hit(self, context, result, simulator):
+        skill = context.skill
+        if skill.name != self.SOURCE_SKILL or context.attack is not skill.attacks[0]:
             return
         # 重ならない（効果時間の更新）。クロスはこのアビリティで2チャージになるので5秒以内に2回撃てる
         simulator.buff_manager.refresh(CrossRushBuff(), self.DURATION)
@@ -648,9 +651,9 @@ class FlameChain(Ability):
     def modify_final(self, context):
         if context.skill.name not in COMBO_TARGET_SKILLS:
             return
-        context.final_stat.final_dmg_bonus += snapshot(
+        context.final_stat.add_final_dmg(snapshot(
             context.battle_state, "_crimson_flame_chain_applied"
-        ).get(context.skill.name)
+        ).get(context.skill.name))
 
 
 # イラプションの「その段の回数の攻撃が発生する確率」。
@@ -852,42 +855,84 @@ class FlameCrit(Ability):
 class FlameFlash(Ability):
     """炎舞一閃
 
-    バーニングラッシュで累計10回会心を与えると、攻撃力500%の最後の一撃を追加。
+    バーニングラッシュで会心を与え続けると、ラッシュのボタンが攻撃力500%の最後の一撃に変わる（**派生**）。
     会心1回につき最後の一撃に最終ダメージ+3%（最大+100%）。
 
-    最後の一撃も、クリムゾンインパクトと同じく**次にバーニングラッシュを使ったとき**に
-    発動する。
+    派生している間にラッシュを押すと、ラッシュの代わりに最後の一撃が単独で出る（`BurningRush.derived_ready`。ラッシュの
+    継続中に押せばラッシュは終わる。ラッシュの後のロックの間でも押せる）。
+
+    ゲーム内の説明は「累計10回」だが、S4炎舞の極320・3分間の実測（派生34回）では、どの派生もラッシュの会心の累計が
+    **12の倍数**になったときに付いていた。累計は最後の一撃を使っても戻らず、派生したまま次の12回に届いても派生は1つ。
+    最終ダメージに数える会心は、直前の1回のラッシュの分（`FinalStrike`）。
     """
-    EFFECT = "バーニングラッシュで累計10回会心を与えると、次のバーニングラッシュで攻撃力500%の「最後の一撃」を追加。会心1回につき最後の一撃の最終ダメージ+3%（最大+100%）。"
+    EFFECT = "バーニングラッシュで累計12回会心を与えると、バーニングラッシュが攻撃力500%の「最後の一撃」に派生する。直前のバーニングラッシュの会心1回につき最後の一撃の最終ダメージ+3%（最大+100%）。"
 
     name = "crimson_flame_flash"
 
     SOURCE_SKILL = "burning_rush"
-    CRIT_THRESHOLD = 10
-    FINAL_DMG_PER_CRIT = 0.03
-    FINAL_DMG_CAP = 1.0
+    CRIT_THRESHOLD = 12
+
+    def on_cast(self, skill, simulator):
+        if skill.name == self.SOURCE_SKILL:
+            counter(simulator.state, _FLASH_CRITS).value = 0
 
     def on_hit(self, context, result, simulator):
         if context.skill.name != self.SOURCE_SKILL:
             return
-        count = counter(context.battle_state, "_crimson_flame_flash")
+        state = context.battle_state
         if simulator.accumulate_events:
             # 期待値モードでは会心の判定（rng）に依存させない。会心率をそのまま積んで
-            # おかないと、ダメージだけ期待値なのに発動回数が seed で変わってしまう。
-            count.value += min(max(context.final_stat.crit, 0.0), 1.0)
+            # おかないと、ダメージだけ期待値なのに派生の回数が seed で変わってしまう。
+            crits = min(max(context.final_stat.crit, 0.0), 1.0)
         elif result.critical:
-            count.value += 1
+            crits = 1
+        else:
+            return
+        counter(state, _FLASH_CRITS).value += crits
+        count = counter(state, _FLASH_COUNT)
+        count.value += crits
+        if count.value >= self.CRIT_THRESHOLD - 1e-9:
+            # 派生済みでも数は進み続け、12回ごとに0へ戻る（使っても戻らない）
+            count.value -= self.CRIT_THRESHOLD
+            counter(state, _FLASH_READY).value = 1
 
-    def on_cast(self, skill, simulator):
-        if skill.name != self.SOURCE_SKILL:
-            return
-        count = counter(simulator.state, "_crimson_flame_flash")
-        if count.value < self.CRIT_THRESHOLD:
-            return
-        bonus = min(self.FINAL_DMG_CAP, self.FINAL_DMG_PER_CRIT * count.value)
-        crits = count.value
-        count.value = 0
-        simulator.trigger_skill(FinalStrike(bonus, crits=crits))
+
+# 炎舞一閃の状態: 12回までの数（炎舞のスタック）・派生しているか・直前のラッシュの会心の数
+_FLASH_COUNT = "_crimson_flame_flash"
+_FLASH_READY = "_crimson_flame_flash_ready"
+_FLASH_CRITS = "_crimson_flame_flash_crits"
+
+
+def final_strike_ready(battle_state):
+    """ラッシュのボタンが最後の一撃に変わっているか。"""
+    return counter(battle_state, _FLASH_READY).value > 0
+
+
+def use_final_strike(simulator):
+    """派生した最後の一撃を押す。派生していなければ何もせず False（`use_crimson_impact` と同じ形）。
+
+    ラッシュの継続中に押せば継続は止まり、ラッシュが終わった後のロックの間でも押せる。
+    """
+    state = simulator.state
+    if not final_strike_ready(state):
+        return False
+    crits = counter(state, _FLASH_CRITS).value
+    counter(state, _FLASH_READY).value = 0
+    counter(state, _FLASH_CRITS).value = 0
+    fire_final_strike(simulator, crits)
+    return True
+
+
+def fire_final_strike(simulator, crits):
+    """会心 `crits` 回ぶんの最後の一撃を出す（発動時間が明けるまで次の操作を待たせる）。"""
+    state = simulator.state
+    if state.activity is not None:
+        simulator.activity_manager.cancel(simulator, "other_skill")
+    skill = FinalStrike(crits)
+    timing = simulator.timing.for_skill(simulator, skill)
+    state.busy_until = max(state.busy_until, state.time + timing.activation_time)
+    state.last_pressed = skill
+    simulator.trigger_skill(skill)
 
 
 class FallingFlameDanceSecond(Ability):

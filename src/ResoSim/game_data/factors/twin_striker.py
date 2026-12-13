@@ -11,14 +11,15 @@
 
 **仮**:
 - 第六感X1 の「会心ダメージ180%で固定」は、イラプションの会心ダメージ（`dmg_crit`）を 0.8 に置く
-  （この因子より後に足された会心ダメージは残る）
+  （会心ダメージを足すほかの効果は効かない）
 - 第六感X5 の「×6」は、最後の一撃に乗る最終ダメージボーナス（上限で切った後の値）を6倍にする
 - 特異点X3 の「上限の撤廃」は、上限で切られた分を足し戻す（X5 と一緒に着けても、足し戻した分は6倍にしない）。
-  「会心1%につき会心ダメージ+3%」は最後の一撃の会心ダメージに足す
+  「会心1%につき会心ダメージ+3%」は最後の一撃の会心ダメージに足す。会心率は、バフの分と会心率に掛かる割合まで
+  入れた後の値で見る
+- 特異点X2 の幸運・器用さも、バフの分まで入れた後の値で見る
 - 第六感X8 は発動したフレイムスピン（重なってダメージが出なかったものも含む）を数える
 """
 
-from game_data.abilities.twin_striker_crimson import FallenFlameFate
 from game_data.battle_helpers import alive_targets, count_active, counter, equipped_skill
 from game_data.factors.factor_type import FactorType
 from game_data.factors.phantom import PhantomFactor, phantom_grades
@@ -57,7 +58,12 @@ class SixthSenseX1(_SixthSense):
         if context.skill.name == "eruption":
             stat = context.final_stat
             stat.crit = max(stat.crit, 1.0)
-            stat.dmg_crit = self.CRIT_DAMAGE
+
+    def modify_settled(self, context):
+        # 固定なので、会心ダメージを足す効果がすべて済んだ後で置き換える
+        if context.skill.name == "eruption":
+            context.final_stat.dmg_crit = self.CRIT_DAMAGE
+            context.final_stat.crit_excess_dmg_crit = 0.0    # 超過分の変換も置き換わる
 
 
 class SixthSenseX2(_SixthSense):
@@ -93,12 +99,7 @@ class SixthSenseX4(_SixthSense):
 class SixthSenseX5(_SixthSense):
     """バーニングラッシュの会心で溜まる「最後の一撃」の最終ダメージボーナスが×6"""
     BASE_NAME = "twin_striker_s4_sixth_x5"
-    MULTIPLIER = 6
-
-    def modify_final(self, context):
-        skill = context.skill
-        if isinstance(skill, FinalStrike):
-            context.final_stat.final_dmg_bonus += (self.MULTIPLIER - 1) * skill.final_dmg_bonus
+    FINAL_STRIKE_BONUS_MULTIPLIER = 6      # `FinalStrike.modify_final` が読む
 
 
 class SixthSenseX6(_SixthSense):
@@ -183,7 +184,7 @@ class SingularityX2(_Singularity):
     BASE_NAME = "twin_striker_s4_singularity_x2"
     AXE_SPIRAL_STAMINA_RATE = 0.5
 
-    def modify_final(self, context):
+    def modify_settled(self, context):
         stat = context.final_stat
         _genmou_for(context, "axe_spiral", 2 * stat.luck + 2 * stat.mastery)
 
@@ -192,14 +193,13 @@ class SingularityX3(_Singularity):
     """炎舞一閃の最終ダメージボーナスの上限を撤廃、会心1%につき「最後の一撃」の会心ダメージ+3%"""
     BASE_NAME = "twin_striker_s4_singularity_x3"
     CRIT_DAMAGE_PER_RATE = 3.0
+    FINAL_STRIKE_CAPPED = 0                # 上限なし（`FinalStrike.modify_final` が読む）
 
-    def modify_final(self, context):
+    def modify_settled(self, context):
         skill = context.skill
         if not isinstance(skill, FinalStrike):
             return
         stat = context.final_stat
-        uncapped = FallenFlameFate.FINAL_DMG_PER_CRIT * skill.crits
-        stat.final_dmg_bonus += max(0.0, uncapped - skill.final_dmg_bonus)
         stat.dmg_crit += self.CRIT_DAMAGE_PER_RATE * stat.crit
 
 

@@ -75,7 +75,9 @@ from game_data.abilities.twin_striker_crimson import (
     FallenFlameFate,
     FallingFlameDanceFirst,
     crimson_impact_ready,
+    final_strike_ready,
     use_crimson_impact,
+    use_final_strike,
     FlameArmorBreak,
     FlameChain,
     FlameFlash,
@@ -343,7 +345,7 @@ class ExpectedDamageInvariantTest(unittest.TestCase):
         """期待値モードでも result.critical に反応する効果が生きていること。
 
         ダメージだけを期待値に差し替え、会心/幸運の判定自体は rng で行っている。
-        判定を常に False にすると炎舞一閃（会心10回で最後の一撃）などが黙って死ぬ。
+        判定を常に False にすると炎舞一閃（会心の累計で最後の一撃）などが黙って死ぬ。
         """
         for expected_damage in (False, True):
             with self.subTest(expected_damage=expected_damage):
@@ -2261,7 +2263,9 @@ def _build_phantom_character():
 def _phantom_rotation():
     actions = [SkillAction("ignition")]
     for _ in range(30):
-        actions += [SkillAction("burning_rush"), WaitAction(0.6)]
+        # HPを戻しながらラッシュを続ける（払えなくなると会心が閾値に届く前に止まる）
+        actions += [Call(lambda simulator: simulator.gain_resource("hp", float("1e9"))),
+                    SkillAction("burning_rush"), WaitAction(0.6)]
     return Rotation(actions)
 
 
@@ -2819,10 +2823,8 @@ class TwinStrikerCrimsonSkillInvariantTest(unittest.TestCase):
         self.assertGreater(simulator.state.busy_until, simulator.state.time,
                            "モーションの間は次の操作を待たせる")
 
-    def test_final_strike_needs_ten_crits_and_scales_with_them(self):
-        """バーニングラッシュの会心を累計10回で最後の一撃、会心1回につき最終ダメージ+3%。"""
-        simulator = self._sampled_simulator()
-        ability = FlameFlash()
+    def _rush_crits(self, simulator, count):
+        """バーニングラッシュの会心を `count` 回、炎舞一閃に数えさせる。"""
         skill = simulator.character.skill("burning_rush")
         context = _stat_context(simulator.character)
         context.battle_state = simulator.state
@@ -2830,46 +2832,56 @@ class TwinStrikerCrimsonSkillInvariantTest(unittest.TestCase):
         context.attack = skill.attacks[0]
         StatCalculator().build(context)
         critical = AttackResult(
-            time=0, skill=skill, attack=skill.attacks[0],
-            damage=0, critical=True, lucky=False,
+            time=0, skill=skill, attack=skill.attacks[0], damage=0, critical=True, lucky=False,
         )
+        for _ in range(count):
+            FlameFlash().on_hit(context, critical, simulator)
 
-        # 9回では発動しない
-        for _ in range(ability.CRIT_THRESHOLD - 1):
-            ability.on_hit(context, critical, simulator)
-        ability.on_cast(skill, simulator)
-        self.assertEqual(len(simulator.events._queue), 0)
+    def _pressed_final_strike(self, simulator):
+        self.assertTrue(use_final_strike(simulator))
+        strikes = [e.skill for _, _, e in simulator.events._queue if isinstance(getattr(e, "skill", None), FinalStrike)]
+        self.assertEqual(len(strikes), 1)
+        return strikes[0]
 
-        ability.on_hit(context, critical, simulator)
-        ability.on_cast(skill, simulator)
-        event = simulator.events.pop()
-        self.assertIsInstance(event.skill, FinalStrike)
-        self.assertAlmostEqual(
-            event.skill.final_dmg_bonus,
-            ability.FINAL_DMG_PER_CRIT * ability.CRIT_THRESHOLD,
-        )
-
-    def test_final_strike_bonus_is_capped(self):
+    def test_final_strike_becomes_usable_after_the_threshold(self):
+        """ラッシュの会心が累計で届くと派生し、押すまで勝手には出ない。押すと派生は消える。"""
         simulator = self._sampled_simulator()
-        ability = FlameFlash()
-        skill = simulator.character.skill("burning_rush")
-        context = _stat_context(simulator.character)
-        context.battle_state = simulator.state
-        context.skill = skill
-        context.attack = skill.attacks[0]
-        StatCalculator().build(context)
-        critical = AttackResult(
-            time=0, skill=skill, attack=skill.attacks[0],
-            damage=0, critical=True, lucky=False,
-        )
+        self._rush_crits(simulator, FlameFlash.CRIT_THRESHOLD - 1)
+        self.assertFalse(final_strike_ready(simulator.state))
+        self.assertFalse(use_final_strike(simulator))
+        self._rush_crits(simulator, 1)
+        self.assertTrue(final_strike_ready(simulator.state))
+        self.assertEqual(len(simulator.events._queue), 0, "押していないのに出た")
+        self.assertEqual(self._pressed_final_strike(simulator).crits, FlameFlash.CRIT_THRESHOLD)
+        self.assertFalse(final_strike_ready(simulator.state))
+        self.assertGreater(simulator.state.busy_until, simulator.state.time)
 
-        for _ in range(int(ability.FINAL_DMG_CAP / ability.FINAL_DMG_PER_CRIT) + 10):
-            ability.on_hit(context, critical, simulator)
-        ability.on_cast(skill, simulator)
+    def test_final_strike_counts_only_the_last_rush(self):
+        """最終ダメージは直前の1回のラッシュの会心の数（新しいラッシュで数え直す。派生までの累計は続く）。"""
+        simulator = self._sampled_simulator()
+        rush = simulator.character.skill("burning_rush")
+        self._rush_crits(simulator, FlameFlash.CRIT_THRESHOLD - 3)
+        FlameFlash().on_cast(rush, simulator)
+        self._rush_crits(simulator, 3)
+        self.assertEqual(self._pressed_final_strike(simulator).crits, 3)
 
-        self.assertAlmostEqual(
-            simulator.events.pop().skill.final_dmg_bonus, ability.FINAL_DMG_CAP
-        )
+    def test_pressing_the_rush_again_uses_the_derived_final_strike(self):
+        """派生していれば、ラッシュ中にラッシュを押すと中止ではなく最後の一撃が出て、その後にラッシュが続く。"""
+        for derived in (False, True):
+            with self.subTest(derived=derived):
+                simulator = self._sampled_simulator()
+                actions = [SkillAction("burning_rush"), WaitAction(0.5)]
+                if derived:
+                    actions.append(Call(lambda sim: self._rush_crits(sim, FlameFlash.CRIT_THRESHOLD)))
+                actions.append(SkillAction("burning_rush", interrupt=True))
+                simulator.execute_action(Rotation(actions))
+                simulator.run(until=4.0)
+                counts = simulator.result.skill_count
+                self.assertEqual(counts.get("final_strike", 0), int(derived))
+                rush = simulator.character.skill("burning_rush")
+                activity = simulator.state.activity
+                channeling = activity is not None and activity.skill is rush
+                self.assertEqual(channeling, derived, "派生が無ければラッシュは止まる")
 
     def test_eruption_stage_bands_match_the_chance_table(self):
         """段数の抽選が確率表どおりの帯に分かれていること（確率表の値には依存しない）。"""

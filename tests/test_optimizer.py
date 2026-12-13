@@ -282,16 +282,15 @@ class AbilityTreeTest(unittest.TestCase):
     def test_without_reroutes_past_two_named_nodes_on_one_path(self):
         """道に名前付きノードが2つ並んでいても、`without` で1つを外せば道が別の系統へ替わる。
 
-        S4 のプリセットの出発点では、墜炎ノ舞・弐式へ「クリムゾンインパクト［連撃］→炎舞エリア・迅速」の
-        道を通っている。片方を外すだけの組み直しではもう片方が同じ道を要って何も変わらないが、
+        墜炎ノ舞・弐式へ「クリムゾンインパクト［連撃］→炎舞エリア・迅速」の道を通る形（S4 のプリセットの出発点を、
+        炎舞［集中］の道からこちらへ替えたもの）で見る。片方を外すだけの組み直しではもう片方が同じ道を要って何も変わらないが、
         `without` は［連撃］を道にも使わず、同じ長さの炎舞［集中］の道を通る（［集中］は通り道として入る）。
         """
         from optimizer.presets import START_ABILITIES
         combo, haste, focus = (
             "crimson_impact_combo", "crimson_flame_area_haste", "crimson_flame_focus",
         )
-        named = self.tree.named(START_ABILITIES)
-        self.assertTrue({combo, haste} <= named)
+        named = self.tree.named(START_ABILITIES) - {focus} | {combo, haste}
         zero = lambda n: 0.0
         self.assertIn(combo, self.tree.complete(named - {combo}, zero))
         self.assertIn(haste, self.tree.complete(named - {haste}, zero))

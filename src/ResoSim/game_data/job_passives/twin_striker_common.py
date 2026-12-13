@@ -65,6 +65,8 @@ class SpecialHitStack(Modifier):
     ENHANCE_FULL_AT_HP_RATIO = 0.30 # 対象のHPがこの割合まで下がると最大
 
     def modify_active_final(self, context):
+        if context.skill.by_summon:
+            return
         if self.target is not None:
             target = target_state(context.battle_state)
             if target is not None and not self.covers(target.alive_indices()[0] if target.alive_count else 0):
@@ -230,9 +232,13 @@ class TwinStrikerCommonPassive(Modifier):
             )
             final.attack_speed += per_stack * souls
 
-        # 幸運確率と会心確率の大小で、伸びる側の一撃ダメージが変わる。
-        # ここは同じ modify_final ループの後続 Modifier がまだ crit/luck を
-        # 動かしうるので、gather_modifiers の順序に依存する。
+    def modify_settled(self, context):
+        # frame_soul 1つにつき、幸運確率と会心確率の大小で、伸びる側の一撃ダメージが変わる
+        # （バフまで入った後の率で比べる）
+        souls = resource_amount(context.battle_state, "frame_soul")
+        if not souls:
+            return
+        final = context.final_stat
         if final.luck >= final.crit:
             final.dmg_luck += self.SOUL_DMG_LUCK * souls
         else:
@@ -295,7 +301,7 @@ class TwinStrikerCommonPassive(Modifier):
 
         ステータスには主対象の分だけが入っているので、汎用の区分（1＋汎用＋スキルダメージ）の中で
         主対象の分を引いてその敵の分を足した比を掛ける。実ダメージが決まっている追加発動には掛けない。"""
-        if not indices or getattr(context.skill, "flat_damage", None) is not None:
+        if not indices or getattr(context.skill, "flat_damage", None) is not None or context.skill.by_summon:
             return
         stacks = _special_stacks(context.battle_state)
         if not stacks or all(s.target is None for s in stacks):

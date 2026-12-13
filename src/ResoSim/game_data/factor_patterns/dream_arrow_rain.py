@@ -5,8 +5,10 @@
 
 分岐の選択肢と効果は下のノードの定義に書いてある。
 
-**仮**（S3 の夢幻の矢と同じ）: 最初の召喚は1本。「ダメージ型」は攻撃を持つマスタリースキル。矢は同時に命中する。
-「会心1%ごとに会心ダメージ+1%」は上限なし。
+**仮**（S3 の夢幻の矢と同じ）: 最初の召喚は1本。「ダメージ型」は攻撃を持つマスタリースキル。
+「会心1%ごとに会心ダメージ+1%」は上限なし（精錬の矢の器用さも同じ。バフの分まで入れた率で見る）。
+
+矢は召喚物の攻撃で、特殊攻撃のスタック（敵が受ける自分のダメージアップ）は乗らない（実測。`Skill.by_summon`）。
 """
 
 from game_data.battle_helpers import state_of
@@ -21,25 +23,33 @@ PREFIX = "dream_arrow_rain"
 
 
 def is_damage_mastery(skill):
-    return skill.skill_type == "mastery" and bool(skill.attacks or skill.channel_attacks)
+    mastery = skill.skill_type == "mastery" or skill.used_as_mastery
+    return mastery and bool(skill.attacks or skill.channel_attacks)
 
 
 class DreamArrowS4(OathStrike):
     """夢幻の矢（`count` 本）。"""
 
     name = "dream_arrow_rain"
+    by_summon = True
     RATIO = 5.0
+    FIRST_DELAY = 0.18      # 召喚 → 1本目の命中（実測）
+    INTERVAL = 0.06         # 続きの矢の間隔（実測）
 
     def __init__(self, count, can_crit=True):
-        self.attacks = tuple(Attack(ratio=self.RATIO, fixed=0) for _ in range(count))
+        self.attacks = tuple(
+            Attack(ratio=self.RATIO, fixed=0, delay=self.FIRST_DELAY + self.INTERVAL * index)
+            for index in range(count)
+        )
         self.can_crit = can_crit
 
-    def modify_final(self, context):
+    def modify_settled(self, context):
         stat = context.final_stat
         character = context.character
         if has_node_modifier(character, LuckyArrows):
-            stat.dmg_crit += stat.crit
+            # 会心ダメージに足すのは2倍にした後の会心率（実測の矢の会心・非会心16回分がすべて合う）
             stat.crit *= 2
+            stat.dmg_crit += stat.crit
         if has_node_modifier(character, MasteryArrows):
             stat.dmg_genmou += stat.mastery
         if has_node_modifier(character, SharpArrows):
@@ -140,9 +150,12 @@ class GaleBuff(Modifier):
 
 
 class Gale(Modifier):
-    """疾風矢影: 召喚後6秒、祈願ダメージ+10%。"""
+    """疾風矢影: 召喚後6秒、祈願ダメージ+10%。
 
-    DURATION = 6.0
+    実測では召喚から8秒続く（矢が残っている2秒の後から6秒を数えているとみられる。特化の矢は召喚から6秒）。
+    """
+
+    DURATION = 8.0
     DMG_GENMOU = 0.10
 
 
@@ -164,7 +177,7 @@ class SpecialistBuff(Modifier):
 
     def modify_active_final(self, context):
         if context.skill.skill_type == "mastery":
-            context.final_stat.final_dmg_bonus += (
+            context.final_stat.add_final_dmg(
                 Specialist.FINAL_DMG + Specialist.PER_ARROW * self.count
             )
 

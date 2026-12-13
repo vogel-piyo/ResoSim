@@ -2,14 +2,14 @@
 
 炎舞回復: メイン対象に命中すると、与えたダメージの1%が炎舞ゲージになる。
 炎舞ゲージの上限は攻撃力×100（ジョブの `ResourceDefinition.maximum_atk_multiplier`）。
-ゲージが満タンだと、次にダメージを与えたときに**熱き戦意**になる: ゲージは回復せず毎秒4%ずつ減り、最終ダメージ+20%。
+ゲージが満タンだと、次にダメージを与えたときに**熱き戦意**になる: ゲージは回復せず毎秒4%ずつ減り、最終ダメージ+20%
+（ほかの最終ダメージとは掛け合わさる。`FinalStat.add_final_dmg`）。
 熱き戦意の間、ゲージを見る効果はゲージを100%とみなす（`battle_helpers.crimson_gauge_percent`）。
 アビリティ「紅蓮の覚悟」を取っていると、満タンでも自動では入らず、究極スキルの使用時にゲージが満タンなら入る。
 
 **仮**:
 - 熱き戦意はゲージが0になったら終わる（戦闘から離れると終わる、の方はモデルに無い）
 - 減るのは1秒ごとに4%ずつ（区切りは熱き戦意に入ってから1秒ごと）。減った分は怒炎狂鋭・一の「ゲージを失う」に数える
-- 最終ダメージ+20% はアビリティの最終ダメージと同じ区分（`final_dmg_bonus`）
 - 攻撃力×100 の攻撃力は戦闘開始時の値（HP と同じく以後の変動に追従しない）
 """
 
@@ -82,7 +82,7 @@ class CrimsonGaugeConversion(Modifier):
 
     def modify_final(self, context):
         if crimson_boiling(context.battle_state):
-            context.final_stat.final_dmg_bonus += self.BOILING_FINAL_DMG
+            context.final_stat.add_final_dmg(self.BOILING_FINAL_DMG)
 
     def on_hit(self, context, result, simulator):
         if crimson_boiling(simulator.state):

@@ -36,7 +36,7 @@ SEASON_LABELS = {"s3": "S3", "s4": "S4"}
 # 内訳に出る追加発動などの表示名（`optimizer.report.SKILL_DISPLAY_NAMES` に無いもの）
 EXTRA_SKILL_NAMES = {
     "flame_spin": "フレイムスピン", "flame_area": "炎舞エリア", "eruption": "イラプション",
-    "crimson_impact": "クリムゾンインパクト", "last_strike": "最後の一撃",
+    "crimson_impact": "クリムゾンインパクト", "final_strike": "最後の一撃",
     "phantom_judgment": "幻夢の断罪", "phantom_judgment_echo": "幻夢の断罪（追加発動）",
     "dream_arrow_rain": "夢幻の矢", "dream_arrow": "夢幻の矢",
 }
@@ -704,7 +704,7 @@ STANDARD_STEPS = ("press", "use", "wait", "wait_seconds", "basic_cancel", "imagi
 STEP_LABELS = {
     "press": "押す", "use": "即押し", "wait": "待つ", "wait_seconds": "秒数待つ", "basic_cancel": "通常攻撃キャンセル", "imagines": "イマジン入れ直し",
     "imagine": "イマジン1体入れ直し", "if": "もし〜なら", "if_steps": "もし〜なら（複数の手順）", "wait_until": "条件まで待つ",
-    "crimson": "クリムゾンインパクト", "wrath_axe": "ラースアクスの続きの段", "crimson_blow": "クリムゾンブロウ",
+    "crimson": "クリムゾンインパクト", "wrath_axe": "ラースアクスの続きの段", "final_strike": "最後の一撃", "crimson_blow": "クリムゾンブロウ",
 }
 STANDARD_CONDITIONS = {
     "resource": ("resource", "op", "number"),

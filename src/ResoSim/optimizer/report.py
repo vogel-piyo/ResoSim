@@ -199,6 +199,8 @@ def _script_lines(script):
     def line(step):
         if step == ("crimson",):
             return "派生したクリムゾンインパクトを押す"
+        if step == ("final_strike",):
+            return "派生した最後の一撃を押す"
         if step == ("wrath_axe",):
             return "ラースアクスの続きの段を押す"
         return format_step(step, names)

@@ -28,7 +28,7 @@ from model.working_stat import WorkingStat
 FORMAT_VERSION = 1
 
 HOOKS = (
-    "modify_raw", "modify_final", "modify_active_raw", "modify_active_final", "on_hit", "on_cast",
+    "modify_raw", "modify_final", "modify_settled", "modify_active_raw", "modify_active_final", "on_hit", "on_cast",
     "on_resource_gain", "on_resource_spend", "on_battle_start", "on_kill",
 )
 SKILL_HOOKS = (

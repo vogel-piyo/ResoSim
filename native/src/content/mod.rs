@@ -60,7 +60,7 @@ pub enum Beh {
     EruptionFlameDance { base: f64 },
     FallenFlameFate { max: f64, per: f64 },
     FlameCrit { threshold: f64, up: f64 },
-    FlameFlash { threshold: f64, per: f64, cap: f64 },
+    FlameFlash { threshold: f64 },
     FallingFlameDanceSecond { v: f64, area: f64 },
     FlameAcceleration { v: f64 },
     FlameDanceUltimate { base: f64, divisor: f64, stacks: f64 },
@@ -90,13 +90,12 @@ pub enum Beh {
     // ---- 因子
     SixthSenseX1 { crit_damage: f64 },
     SixthSenseX4 { stage_bonus: f64, final_dmg: f64 },
-    SixthSenseX5 { multiplier: f64 },
     SixthSenseX6 { up: f64 },
     SixthSenseX7 { per: f64, max: f64 },
     SixthSenseX8 { spins: f64, reduction: f64 },
     SingularityX1 { v: f64 },
     SingularityX2,
-    SingularityX3 { per: f64 },
+    SingularityX3 { crit_damage: f64 },
     SingularityX4 { v: f64 },
     // ---- 心相晶
     LinkBonds,
@@ -143,7 +142,7 @@ pub enum SBeh {
     BurningCross,
     Ignition,
     CrimsonImpact,
-    FinalStrike { final_dmg_bonus: f64, crits: f64 },
+    FinalStrike { crits: f64 },
     Eruption,
     FlameSpin { genmou: f64 },
     FlameArea,
@@ -190,6 +189,8 @@ pub struct St {
     pub fallen_fate: FxMap<u32, f64>,
     pub souls_at_cast: FxMap<u32, f64>,
     pub flame_flash: f64,
+    pub flash_ready: bool,
+    pub flash_crits: f64,
     pub bloodline: f64,
     pub rush_locked_until: Option<f64>,
     pub combo_index: Option<i32>,
@@ -265,6 +266,10 @@ pub struct CharContent {
     pub chasing_extra: f64,
     pub dream_arrow_ratio: f64,
     pub bloodline_gain: f64,
+    /// 最後の一撃の（会心1回あたり・上限・上限の有無・倍率）
+    pub final_strike: (f64, f64, f64, f64),
+    pub dream_arrow_first: f64,
+    pub dream_arrow_interval: f64,
     pub axe_spiral_stamina_rate: f64,
     pub stamina_regen: f64,
     /// `eruption_stage_bonus` を持つ因子（第六感X4）の番号
@@ -390,6 +395,12 @@ impl<'a> Sim<'a> {
             _ => self.final_hook(m, ctx),
         }
     }
+    pub fn mod_settled(&self, m: usize, ctx: &mut Ctx) {
+        match &self.mods[m].beh {
+            Beh::Skill(s) => self.skill_settled(*s, ctx),
+            _ => self.settled_hook(m, ctx),
+        }
+    }
     pub fn mod_active_raw(&self, m: usize, ctx: &mut Ctx) { self.active_raw_hook(m, ctx) }
     pub fn mod_active_final(&self, m: usize, ctx: &mut Ctx) { self.active_final_hook(m, ctx) }
     pub fn mod_on_hit(&mut self, m: usize, ctx: &Ctx, result: &AttackResult) {
@@ -420,6 +431,7 @@ impl<'a> Sim<'a> {
         match kind {
             CallKind::Crimson => { self.use_crimson_impact(); }
             CallKind::WrathAxe => self.press_wrath_axe_follow_up(),
+            CallKind::FinalStrike => { self.use_final_strike(); }
         }
     }
     pub fn run_periodic(&mut self, kind: &Periodic) -> bool {

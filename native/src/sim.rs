@@ -32,12 +32,13 @@ pub const H_RSPEND: u32 = 1 << 7;
 pub const H_BSTART: u32 = 1 << 8;
 pub const H_KILL: u32 = 1 << 9;
 pub const H_ADJUST: u32 = 1 << 10;
+pub const H_SETTLED: u32 = 1 << 11;
 
 pub fn hook_bits(hooks: &[String]) -> u32 {
     let mut bits = 0;
     for h in hooks {
         bits |= match h.as_str() {
-            "modify_raw" => H_RAW, "modify_final" => H_FINAL, "modify_active_raw" => H_ARAW,
+            "modify_raw" => H_RAW, "modify_final" => H_FINAL, "modify_settled" => H_SETTLED, "modify_active_raw" => H_ARAW,
             "modify_active_final" => H_AFINAL, "on_hit" => H_HIT, "on_cast" => H_CAST,
             "on_resource_gain" => H_RGAIN, "on_resource_spend" => H_RSPEND, "on_battle_start" => H_BSTART,
             "on_kill" => H_KILL, "adjust_target_damages" => H_ADJUST, _ => 0,
@@ -136,6 +137,10 @@ pub struct SkillData {
     pub scaling: Scaling,
     pub luck_effect: bool,
     pub is_melee: bool,
+    /// ダメージ型のマスタリースキルを使ったと数える派生スキルか（最後の一撃）
+    pub used_as_mastery: bool,
+    /// 召喚物の攻撃か（特殊攻撃のスタックが乗らない）
+    pub by_summon: bool,
 }
 
 /// スキルのクラスの数（戦闘中に何度も読むもの。props を毎回引かないように）
@@ -464,6 +469,8 @@ pub fn compare(op: Op, a: f64, b: f64) -> bool {
 #[derive(Clone, Debug)]
 pub enum Cond {
     Ready(usize),
+    /// ラッシュのボタンが最後の一撃に派生しているか
+    FinalStrikeReady,
     /// 「押す」が待てば出るか（`rotation_script.waitable`）
     Waitable(usize),
     /// 使えるか、待っても出ないと分かったか（`rotation_script.ready_or_hopeless`）
@@ -496,7 +503,7 @@ pub enum Cond {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub enum CallKind { Crimson, WrathAxe }
+pub enum CallKind { Crimson, WrathAxe, FinalStrike }
 
 #[derive(Clone, Debug)]
 pub enum Action {
@@ -595,6 +602,7 @@ pub struct Shadow {
     pub template: WorkingStat,
     pub raw: Vec<usize>,
     pub final_: Vec<usize>,
+    pub settled: Vec<usize>,
 }
 
 pub struct Character {
@@ -607,7 +615,7 @@ pub struct Character {
     pub mods: Vec<ModEntry>,
     pub skills: Vec<Skill>,
     /// キャラクターの Modifier のうちフックを上書きしているもの（並びは CharacterModifiers と同じ）
-    pub raw: Vec<usize>, pub final_: Vec<usize>, pub hit: Vec<usize>, pub cast: Vec<usize>, pub gain: Vec<usize>,
+    pub raw: Vec<usize>, pub final_: Vec<usize>, pub settled: Vec<usize>, pub hit: Vec<usize>, pub cast: Vec<usize>, pub gain: Vec<usize>,
     pub spend: Vec<usize>, pub bstart: Vec<usize>, pub kill: Vec<usize>, pub adjust: Vec<usize>,
     /// 装備しているスキル（`character.skills` の並び）の `skills` での番号
     pub equipped: Vec<usize>,
@@ -1098,11 +1106,24 @@ impl<'a> Sim<'a> {
         f.dmg_luck += f.luck * 0.25;
         f.dmg_luck += pmax(f.luck, 0.0) * f.dmg_luck_per_luck;
         if f.crit_up != 0.0 { f.crit *= 1.0 + f.crit_up; }
+        // 会心率のしきい値を超えた分（会心の矢の「2倍」などの前。StatCalculator と同じ）
         for &(threshold, rate, cap) in &ctx.crit_excess {
             let amount = pmin(pmax(0.0, f.crit - threshold) * rate, cap);
             f.dmg_crit += amount;
             f.crit_excess_dmg_crit += amount;
         }
+
+        // 決まった後の率を読む効果（「会心1%につき〜」など）
+        let settled = if ctx.view == NO_VIEW { &self.ch.settled } else { &self.ch.shadows[ctx.view].settled };
+        for &m in settled { self.mod_settled(m, ctx); }
+        let skill = &self.skills[ctx.skill];
+        if skill.hooks & H_SETTLED != 0 && !skill.in_character { self.skill_settled(ctx.skill, ctx); }
+        for &a in &self.actives {
+            let m = self.active_pool[a].modifier;
+            if self.mods[m].hooks & H_SETTLED != 0 { self.mod_settled(m, ctx); }
+        }
+
+        let f = &mut ctx.fs;
         if f.refinement_up != 0.0 {
             f.atk_refinement *= 1.0 + f.refinement_up;
             f.matk_refinement *= 1.0 + f.refinement_up;
@@ -1698,6 +1719,31 @@ impl<'a> Sim<'a> {
         self.schedule(e);
     }
 
+    fn count_accepted(&mut self, skill: usize, accepted: u32) {
+        if let Some(acc) = Accepted::unpack(accepted) {
+            if acc.counted && skill < self.uses.len() { self.uses[skill] += 1.0; }
+            if let (Some(p), Some(probed)) = (acc.probe, self.probed.as_mut()) { probed[p] = true; }
+        }
+    }
+
+    /// ボタンが派生スキルに変わっているときの使用（`SkillUseEvent._press_derived`）
+    fn press_derived(&mut self, skill: usize, accepted: u32) {
+        if self.busy_until > self.time + EPS {
+            let cancelable = match self.activity {
+                Some(a) => self.activities[a].kind == ActivityKind::Cast
+                    && self.skill_cancelable_by(self.activities[a].skill, a, skill),
+                None => false,
+            };
+            if !cancelable { return; }
+        }
+        let again = self.skill_press_derived(skill);
+        self.count_accepted(skill, accepted);
+        self.busy_until = again;
+        let mut ev = Event::new(again, EvType::SkillUse);
+        ev.skill = skill;
+        self.schedule(ev);
+    }
+
     fn skill_use(&mut self, e: &Event) {
         let skill = e.skill;
         let timing = self.for_skill(skill);
@@ -1706,6 +1752,10 @@ impl<'a> Sim<'a> {
             self.skill_on_finish(skill);
             let attacks = self.skill_attacks_for(skill);
             self.schedule_attacks(skill, attacks.get(), &timing, timing.activation_time, None, None);
+            return;
+        }
+        if self.skill_derived_ready(skill) {
+            self.press_derived(skill, e.accepted);
             return;
         }
         // _resolve_activity
@@ -1737,10 +1787,7 @@ impl<'a> Sim<'a> {
         let costs = self.skill_costs(skill);
         if !costs.iter().all(|&(r, amount)| self.resources[r].current >= amount) { return; }
         if interrupts { self.cancel_activity(); }
-        if let Some(acc) = Accepted::unpack(e.accepted) {
-            if acc.counted && skill < self.uses.len() { self.uses[skill] += 1.0; }
-            if let (Some(p), Some(probed)) = (acc.probe, self.probed.as_mut()) { probed[p] = true; }
-        }
+        self.count_accepted(skill, e.accepted);
         for (r, amount) in costs { self.spend_resource(r, amount); }
         self.recast_start(skill);
         self.busy_until = self.time + timing.busy_time();
@@ -1849,6 +1896,7 @@ impl<'a> Sim<'a> {
             Cond::Or(cs) => { for c in cs { if self.test(c) { return true; } } false }
             Cond::Const(b) => *b,
             Cond::Boiling => self.st.boiling,
+            Cond::FinalStrikeReady => self.final_strike_ready(),
             Cond::WaitRemaining(s, seconds) => self.displayed_remaining(*s) <= *seconds,
             Cond::Affordable(s) => self.skill_costs(*s).iter().all(|&(r, amount)| self.resources[r].current >= amount),
             Cond::CancelReady(s, gap) => {

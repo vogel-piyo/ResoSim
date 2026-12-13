@@ -29,6 +29,15 @@
     def modify_final(self, context):
         pass
 
+    def modify_settled(self, context):
+        """率が決まった後（`modify_active_final`・「最も高い率に+X」・会心率に掛かる割合まで済んだ後）に呼ばれる。
+
+        「会心1%につき〜」「器用さ1%につき〜」のように率を**読む**効果はここに書く（`modify_final` で読むと、後から足される
+        バフの分が入らない）。ここで率（会心・ファスト・幸運・器用・万能）を足しても、速度・属性ボーナスへの換算には届かない。
+        リキャスト速度もここで足さない（`RecastManager` はバフの増減でしか速度を求め直さない）。
+        """
+        pass
+
     def modify_active_raw(self, context):
         pass
 

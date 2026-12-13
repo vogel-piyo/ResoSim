@@ -9,6 +9,7 @@ A（精・急）・B・E・終の倍率はそれぞれ別枠で掛け算（`Fina
 
 **仮**:
 - 「敵にダメージを与えると」は自分のどの攻撃でもよい（幻滅の衝撃自身は除く）
+- 分岐A の率（器用さ・ファスト・幸運・会心）は、バフの分まで入れた後の値で見る
 - 連発の追加発動は同じ時刻に1発。期待値モードでは発動率の平均（約39.8%）で積む
 - 弱体化は最初の発動から戦闘の終わりまで続く（重複不可）
 - 対象が無いときは、E のどちらの条件も成立しているものとする（対象のHPを見る効果の約束）
@@ -37,7 +38,7 @@ class IllusionImpact(OathStrike):
         self.attacks = (Attack(ratio=self.RATIO, fixed=0),)
         self.always_crit = violent
 
-    def modify_final(self, context):
+    def modify_settled(self, context):
         stat = context.final_stat
         character = context.character
         multiplier = 1.0

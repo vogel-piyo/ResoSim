@@ -290,11 +290,17 @@ class StatCalculator:
         # 会心率に掛かる割合（ゲームの AttrCritPer）。加算を全部積んだ後に1回だけ掛ける
         if stat.crit_up:
             stat.crit *= 1 + stat.crit_up
-        # 会心率のしきい値を超えた分を会心ダメージへ（イゴレウス）。会心率が決まった後で行う
+        # 会心率のしきい値を超えた分を会心ダメージへ（イゴレウス）。会心率が決まった後で行う。会心の矢の「会心率2倍」
+        # （`modify_settled`）は含まない（実測。矢の会心ダメージは2倍にする前の会心率の超過分だけ増えていた）
         for threshold, rate, cap in stat.crit_excess_to_dmg_crit:
             amount = min(max(0.0, stat.crit - threshold) * rate, cap)
             stat.dmg_crit += amount
             stat.crit_excess_dmg_crit += amount
+        # 決まった後の率を読む効果（「会心1%につき〜」など）
+        for modifier in gather_stat_modifiers(
+            context.character, context.skill, context.battle_state, "modify_settled", index,
+        ):
+            modifier.modify_settled(context)
 
         # 精錬攻撃力+%（S4）。modify_final の段で積まれた分も含めて最後に1回だけ掛ける
         if stat.refinement_up:

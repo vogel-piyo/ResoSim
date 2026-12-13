@@ -100,6 +100,11 @@ class Skill(Modifier):
     # 幸運7回がすべて特殊/クロス/ラーヴァ/クリムゾン）。発動効果のスキルは False にする。
     # 押して出す派生スキル（クリムゾンインパクト）は True のまま。
     can_be_lucky: bool = True
+    # ダメージ型のマスタリースキルを「使った」と数えるか（心相晶の固有効果のきっかけ）。`skill_type` が
+    # マスタリーでないのに、マスタリーのボタンで出る派生スキル（最後の一撃）だけが True にする
+    used_as_mastery: bool = False
+    # 召喚物の攻撃か。特殊攻撃のスタック（敵が受ける**自身の**ダメージアップ）が乗らない
+    by_summon: bool = False
 
     # 複数の敵に当たるときの扱い。"single"（単体タグ。主対象100%・2体目以降38%）か
     # "area"（範囲タグ。当たった体数の表で全員が同率に減衰）。ツインストライカーの
@@ -162,6 +167,17 @@ class Skill(Modifier):
         使用（`on_use`/`on_cast`）は済んでいるので「使った」ことにはなる。実例は BlazingSwing（通常攻撃キャンセル）。
         """
         return False
+
+    def derived_ready(self, simulator):
+        """ボタンが派生スキルに変わっていて、押すと代わりに派生スキルが出るか（実例は BurningRush → 最後の一撃）。"""
+        return False
+
+    def press_derived(self, simulator):
+        """`derived_ready` の間に押されたとき、派生スキルを出して、元のスキルをもう一度押せる時刻を返す。
+
+        `SkillUseEvent` は派生スキルを出した後、その時刻に元のスキルを押し直す（「押す」は出るまで押し続ける操作なので）。
+        """
+        raise NotImplementedError
 
     def costs_for(self, simulator):
         """この発動で実際に支払うコスト。発動時のゲーム状態で変わるスキル用のフック。

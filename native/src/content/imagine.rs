@@ -273,13 +273,9 @@ impl<'a> Sim<'a> {
         }
     }
 
-    pub fn imagine_final(&self, s: usize, d: &ImagineData, ctx: &mut Ctx) {
-        for &(t, v) in &d.passive_final { self.add_stat(ctx, t, v); }
-        // passive_final
+    /// `modify_settled`（率が決まった後）
+    pub fn imagine_settled(&self, s: usize, d: &ImagineData, ctx: &mut Ctx) {
         match &d.kind {
-            ImagineKind::Igoleus { stack, .. } => {
-                if let Some(st) = self.ist_ref(s) { if self.time < st.until { ctx.fs.dmg_crit += st.count * stack; } }
-            }
             ImagineKind::Predator { atk, max, per_mastery, cap, .. } => {
                 let until = self.ist_ref(s).map_or(0.0, |st| if st.flag { st.until } else { 0.0 });
                 if self.time >= until { return; }
@@ -291,6 +287,17 @@ impl<'a> Sim<'a> {
                 }
                 let amount = stacks * per_stack;
                 if self.ch.job.physical { ctx.fs.atk += ctx.ws.atk * amount; } else { ctx.fs.atk_magic += ctx.ws.atk_magic * amount; }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn imagine_final(&self, s: usize, d: &ImagineData, ctx: &mut Ctx) {
+        for &(t, v) in &d.passive_final { self.add_stat(ctx, t, v); }
+        // passive_final
+        match &d.kind {
+            ImagineKind::Igoleus { stack, .. } => {
+                if let Some(st) = self.ist_ref(s) { if self.time < st.until { ctx.fs.dmg_crit += st.count * stack; } }
             }
             ImagineKind::FrenziedOverlord { per, max, .. } => {
                 let amount = if self.imagine_effect_active(s) { max * per * 2.0 } else { self.overlord_count(s) * per };

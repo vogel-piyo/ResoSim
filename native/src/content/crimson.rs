@@ -25,6 +25,11 @@ pub struct SkillConsts {
     pub wrath_stage_attacks: Vec<Vec<Attack>>,
 }
 
+/// `FinalStat.add_final_dmg`（最終ダメージの効果どうしは掛け算）
+pub fn add_final_dmg(f: &mut crate::fields::FinalStat, bonus: f64) {
+    f.final_dmg_bonus = (1.0 + f.final_dmg_bonus) * (1.0 + bonus) - 1.0;
+}
+
 impl<'a> Sim<'a> {
 
     // ---------------------------------------------------------------- Modifier としてのフック
@@ -35,25 +40,40 @@ impl<'a> Sim<'a> {
     pub fn skill_final(&self, s: usize, ctx: &mut Ctx) {
         match &self.skills[s].beh {
             SBeh::Imagine(d) => self.imagine_final(s, d, ctx),
-            SBeh::FinalStrike { final_dmg_bonus, .. } => {
-                if ctx.skill == s { ctx.fs.final_dmg_bonus += final_dmg_bonus; }
+            SBeh::FinalStrike { crits } => {
+                if ctx.skill != s { return; }
+                let (per, cap, capped, multiplier) = self.cc().final_strike;
+                let mut bonus = per * crits;
+                if capped != 0.0 { bonus = pmin(cap, bonus); }
+                add_final_dmg(&mut ctx.fs, bonus * multiplier);
             }
             SBeh::FlameSpin { genmou } => {
                 if ctx.skill == s { ctx.fs.dmg_genmou += genmou; }
             }
+            _ => {}
+        }
+    }
+
+    /// `modify_settled`（率が決まった後）
+    pub fn skill_settled(&self, s: usize, ctx: &mut Ctx) {
+        match &self.skills[s].beh {
+            SBeh::Imagine(d) => self.imagine_settled(s, d, ctx),
             SBeh::DreamArrow => {
                 let cc = self.cc();
                 let stat = &mut ctx.fs;
                 if cc.node_lucky {
-                    stat.dmg_crit += stat.crit;
                     stat.crit *= 2.0;
+                    stat.dmg_crit += stat.crit;
                 }
                 if cc.node_mastery { stat.dmg_genmou += stat.mastery; }
                 if cc.node_sharp { stat.defense_ignore += 1.0; }
             }
-            SBeh::WillShock => if ctx.skill == s { self.will_shock_final(ctx) },
-            SBeh::IllusionImpact => if ctx.skill == s { self.illusion_impact_final(ctx) },
-            SBeh::MoonCurse { .. } => if ctx.skill == s { ctx.fs.dmg_crit = self.skills[s].props.fd("CRIT_DAMAGE", 0.5) },
+            SBeh::WillShock => if ctx.skill == s { self.will_shock_settled(ctx) },
+            SBeh::IllusionImpact => if ctx.skill == s { self.illusion_impact_settled(ctx) },
+            SBeh::MoonCurse { .. } => if ctx.skill == s {
+                ctx.fs.dmg_crit = self.skills[s].props.fd("CRIT_DAMAGE", 0.5);
+                ctx.fs.crit_excess_dmg_crit = 0.0;
+            },
             _ => {}
         }
     }
@@ -176,6 +196,7 @@ impl<'a> Sim<'a> {
     pub fn skill_can_use(&mut self, s: usize) -> bool {
         match self.skills[s].beh.clone() {
             SBeh::BurningRush => {
+                if self.final_strike_ready() { return true; }
                 if let Some(until) = self.st.rush_locked_until { if self.time < until - EPS { return false; } }
                 let hp = self.resources[self.cc().r_hp];
                 hp.current >= hp.maximum * self.skills[s].k.hp_gate
@@ -198,6 +219,7 @@ impl<'a> Sim<'a> {
     pub fn skill_usable_by_waiting(&mut self, s: usize) -> bool {
         match self.skills[s].beh.clone() {
             SBeh::BurningRush => {
+                if self.final_strike_ready() { return true; }
                 let hp = self.resources[self.cc().r_hp];
                 hp.current >= hp.maximum * self.skills[s].k.hp_gate
             }
@@ -406,6 +428,34 @@ impl<'a> Sim<'a> {
         self.last_pressed = Some(skill);
         self.trigger_skill(skill, 0.0);
         true
+    }
+
+    // ---- 最後の一撃（ラッシュのボタンの派生。`abilities/twin_striker_crimson.py` の `use_final_strike`）
+    pub fn final_strike_ready(&self) -> bool { self.st.flash_ready }
+
+    pub fn use_final_strike(&mut self) -> bool {
+        if !self.final_strike_ready() { return false; }
+        let crits = self.st.flash_crits;
+        self.st.flash_ready = false;
+        self.st.flash_crits = 0.0;
+        if self.activity.is_some() { self.cancel_activity(); }
+        let skill = self.spawn(self.cc().c.final_strike);
+        self.skills[skill].beh = SBeh::FinalStrike { crits };
+        let timing = self.for_skill(skill);
+        self.busy_until = pmax(self.busy_until, self.time + timing.activation_time);
+        self.last_pressed = Some(skill);
+        self.trigger_skill(skill, 0.0);
+        true
+    }
+
+    pub fn skill_derived_ready(&self, s: usize) -> bool {
+        matches!(self.skills[s].beh, SBeh::BurningRush) && self.final_strike_ready()
+    }
+
+    /// 派生スキルを出し、元のスキルを押し直せる時刻を返す（`BurningRush.press_derived`）
+    pub fn skill_press_derived(&mut self, _s: usize) -> f64 {
+        self.use_final_strike();
+        pmax(self.busy_until, self.st.rush_locked_until.unwrap_or(f64::NEG_INFINITY))
     }
 
     pub fn press_wrath_axe_follow_up(&mut self) {

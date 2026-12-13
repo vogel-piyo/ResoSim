@@ -37,7 +37,9 @@
 from dataclasses import replace
 
 from engine.actions import Call, SkillAction
-from game_data.abilities.twin_striker_crimson import use_crimson_impact
+from game_data.abilities.twin_striker_crimson import (
+    final_strike_ready, use_crimson_impact, use_final_strike,
+)
 from game_data.ability_patterns.twin_striker_crimson import TWIN_STRIKER_CRIMSON_ABILITY_TREE
 from game_data.battle_helpers import crimson_boiling
 from game_data.character_builder import CharacterBuilder
@@ -234,19 +236,23 @@ def press_wrath_axe_follow_up(simulator):
 EXTRA_STEPS = {
     "crimson": lambda: [Call(use_crimson_impact)],   # 派生したクリムゾンインパクトを押す
     "wrath_axe": lambda: [Call(press_wrath_axe_follow_up)],   # ラースアクスの続きの段を押す
+    # 派生した最後の一撃だけを押す（「押す バーニングラッシュ」は、派生していれば最後の一撃の後にラッシュも押す）
+    "final_strike": lambda: [Call(use_final_strike)],
 }
 
 GAUGE_FULL = ("resource_pct", "crimson_gauge", ">=", 1.0)
 BOILING = ("boiling",)
+FINAL_STRIKE_READY = ("final_strike_ready",)
 PSYCHOSCOPE_NEARLY_READY = ("psychoscope", "<=", 1.25)
 
 # ジョブ固有の条件（`compile_script(..., conditions=...)`）
 CONDITIONS = {
     "boiling": lambda: (lambda simulator: crimson_boiling(simulator.state)),
+    "final_strike_ready": lambda: (lambda simulator: final_strike_ready(simulator.state)),
 }
 
 # 表示（`format_condition` の names に混ぜる）
-CONDITION_NAMES = {"boiling": "熱き戦意中"}
+CONDITION_NAMES = {"boiling": "熱き戦意中", "final_strike_ready": "最後の一撃に派生中"}
 
 # 最適化がローテーションへ挿し込む手順の候補（optimizer/ の Template.rotation_moves）
 # 「ラーヴァの残りが1.5秒になるか、ラッシュが止まるまで待つ」（ラッシュの後の「待つ」の代わり）
@@ -273,6 +279,7 @@ ROTATION_MOVES = (
     (("press", "blazing_swing"),),
     (("use", "ignition"),),
     (("crimson",),),
+    (("final_strike",),),       # 炎舞一閃を取ったビルドでだけ試す（`Optimizer._rotation_neighbors`）
     (("imagines",),),
     (("press", "burning_rush"), ("wait", "lava_impact", RUSH_UNTIL_LAVA_REMAINING)),
     (("press", "burning_rush"), ("wait", "ignition", 0.0)),
@@ -305,7 +312,8 @@ MASTERY_SKILLS = (
 
 # 名前を書かずにスキルに頼る手順（そのスキルを外したらローテーションから取り除く）。
 # ラースアクスの続きの段は、ラースアクスを外すと押せる段が無くなる
-ROTATION_STEP_SKILLS = (("crimson", "lava_impact"), ("wrath_axe", "wrath_axe"))
+ROTATION_STEP_SKILLS = (("crimson", "lava_impact"), ("wrath_axe", "wrath_axe"),
+                        ("final_strike", "burning_rush"))
 
 # 最適化が手順に付けてみる条件の候補（("if", 条件, 手順) で包む。optimizer/ の
 # Template.rotation_conditions）。付けた後の向きの反転（not）と、しきい値の増減は最適化が行う
@@ -324,6 +332,7 @@ ROTATION_CONDITIONS = (
     GAUGE_FULL,
     BOILING,
     PSYCHOSCOPE_NEARLY_READY,
+    FINAL_STRIKE_READY,                              # 炎舞一閃を取ったビルドでだけ試す
 )
 
 # 「待つ」の対象に選べるスキル
@@ -357,29 +366,29 @@ def rotation(imagines=IMAGINES, script=ROTATION):
 # 出発点のローテーション（プリセットの出発点。`optimizer/presets.py` の `PRESET`）。
 # マスタリースキルはラーヴァの代わりにバーニングギア（maxroll の S4 の構成も同じ）。
 # 上の標準ローテーション（ラーヴァ2回の後にイグニッションの残り2秒まで待つ）のままではラッシュが早く止まり、
-# 3分間のうち約63秒は何も押していなかった（100.0M）。手で組んだ「イグニッション・バーニングギアを明けたら使い、
-# クロスの次のチャージまでの残り1.5秒までラッシュを続ける」周回（124.6M・操作していない時間は約1秒）から、
+# 3分間のうち約63秒は何も押していなかった。手で組んだ「イグニッション・バーニングギアを明けたら使い、
+# クロスの次のチャージまでの残り1.5秒までラッシュを続ける」周回から、
 # 映痕・アビリティ・ローテーションを最適化した結果（`optimize.py s4_twin_striker_crimson_320_3min
-# --only abilities,imprints,rotation`。168.7M・+35.4%。256本の平均）
+# --only abilities,imprints,rotation`。177.3M。1024本の平均）。クロスを2回続けて押し、次のチャージまでラッシュを続ける
 START_ROTATION = RotationScript(
     steps=(
         ('use', 'burning_gear'),
+        ('use', 'ignition'),
         ('imagines',),
         ('press', 'burning_cross'),
-        ('use', 'ignition'),
+        ('press', 'burning_cross'),
         ('press', 'burning_rush'),
-        ('wait_until', ('charge_remaining', 'burning_cross', '<=', 1.5)),
+        ('wait_until', ('charge_remaining', 'burning_cross', '<=', 0.25)),
+        ('use', 'burning_gear'),
         ('use', 'ignition'),
         ('if', ('active', 'ignition'), ('imagines',)),
-        ('use', 'burning_gear'),
         ('press', 'blaze_axe'),
-        ('use', 'burning_gear'),
-        ('if', ('remaining', 'ignition', '>', 4.25), ('press', 'burning_cross')),
-        ('use', 'ignition'),
+        ('press', 'burning_cross'),
+        ('press', 'burning_cross'),
         ('press', 'burning_rush'),
-        ('wait_until', ('charge_remaining', 'burning_cross', '<=', 1.5)),
+        ('wait_until', ('charge_remaining', 'burning_cross', '<=', 1.75)),
     ),
-    loop_from=6,
+    loop_from=7,
 )
 
 

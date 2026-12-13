@@ -13,7 +13,7 @@ SimulationResult.skill_damage のキーになるので必ず一意に付ける�
 
 from dataclasses import replace
 
-from game_data.battle_helpers import count_active, counter, state_of
+from game_data.battle_helpers import count_active, counter, factor_product, state_of
 from game_data.skills.skill import Attack, ResourceCost, Skill
 from game_data.skills.twin_striker_common import BUFF_SKILL_CAST_TIME, gain_frame_energy
 from model.modifier import Modifier
@@ -358,8 +358,22 @@ class BurningRush(Skill):
         keep = simulator.timing.by_attack_speed(simulator, self, self.HIT_KEEP_TIME)
         state.busy_until = max(state.busy_until, state.time + keep)
 
+    def derived_ready(self, simulator):
+        # 最後の一撃へ派生している間は、ラッシュのボタンで最後の一撃が出る
+        from game_data.abilities.twin_striker_crimson import final_strike_ready
+        return final_strike_ready(simulator.state)
+
+    def press_derived(self, simulator):
+        """最後の一撃を出し、ラッシュを押せるようになる時刻（発動の終わりとロックの遅い方）を返す。"""
+        from game_data.abilities.twin_striker_crimson import use_final_strike
+        use_final_strike(simulator)
+        state = simulator.state
+        return max(state.busy_until, getattr(state, self._LOCKED_UNTIL, float("-inf")))
+
     def can_use(self, simulator):
         state = simulator.state
+        if self.derived_ready(simulator):
+            return True     # ロックの間・HPが足りなくても最後の一撃は押せる
         if state.time < getattr(state, self._LOCKED_UNTIL, float("-inf")) - EPSILON:
             return False
         hp = state.resources.get("hp")
@@ -367,6 +381,8 @@ class BurningRush(Skill):
 
     def usable_by_waiting(self, simulator):
         # ロックは待てば明ける。HPが足りないのは待っても解けない
+        if self.derived_ready(simulator):
+            return True
         hp = simulator.state.resources.get("hp")
         return hp.current >= hp.maximum * self.HP_GATE
 
@@ -715,26 +731,43 @@ class CrimsonImpact(Skill):
 
 
 class FinalStrike(Skill):
-    """最後の一撃（アビリティ「炎舞一閃」による追撃）
+    """最後の一撃（アビリティ「炎舞一閃」でラッシュのボタンが派生したもの）
 
-    バーニングラッシュで累計10回会心を与えると倍率500%の追撃が入る。
-    会心1回につき最終ダメージ+3%（最大+100%）で、その値は発動側が計算して渡す。
+    倍率500%・固定値なし。`crits`（直前の1回のラッシュの会心の数）1回につき最終ダメージ+3%（最大+100%）。
+    会心の数は発動側（`abilities.twin_striker_crimson.use_final_strike`）が渡す。
+
+    S4炎舞の極320・3分間の実測の20回から:
+    - 会心の数は前の最後の一撃からの累計ではなく、**直前の1回のラッシュ**の分（炎舞連撃と同じ数え方）
+    - クロスラッシュの「バーニングラッシュのダメージ+50%」は乗る
+    - マスタリースキルに乗る効果（心相晶の特化の矢の最終ダメージ・筋力の+5%）と、特異点X4 の
+      「バーニングラッシュの祈願ダメージ+20%」は乗らない
+    - それでも心相晶の固有効果（夢幻の矢）は最後の一撃の使用で発動する（`used_as_mastery`）
+    - 発動時間と命中の位置は、押した時点→命中（約0.33秒）と命中→次の手から逆算した基準の長さ
     """
 
     name = "final_strike"
     skill_type = None
+    used_as_mastery = True
     is_melee = True
-    attacks = (Attack(delay=0, ratio=5.00, fixed=0),)
+    cast_time = 1.0
+    attacks = (Attack(at=0.58, ratio=5.00, fixed=0),)
 
-    def __init__(self, final_dmg_bonus=0.0, crits=0):
-        self.final_dmg_bonus = final_dmg_bonus
-        # 溜まっていた会心の数（上限で切る前。S4 の特異点X3 が上限を外すのに使う）
+    FINAL_DMG_PER_CRIT = 0.03
+    FINAL_DMG_CAP = 1.0
+
+    def __init__(self, crits=0):
         self.crits = crits
 
     def modify_final(self, context):
         if context.skill is not self:
             return
-        context.final_stat.final_dmg_bonus += self.final_dmg_bonus
+        character = context.character
+        bonus = self.FINAL_DMG_PER_CRIT * self.crits
+        # 特異点X3 は上限を撤廃し、第六感X5 はボーナスを6倍にする（どちらも着けていれば両方。仮）
+        if factor_product(character, "FINAL_STRIKE_CAPPED"):
+            bonus = min(self.FINAL_DMG_CAP, bonus)
+        context.final_stat.add_final_dmg(
+            bonus * factor_product(character, "FINAL_STRIKE_BONUS_MULTIPLIER"))
 
 
 class Eruption(Skill):

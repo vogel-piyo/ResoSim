@@ -174,6 +174,10 @@ class SkillUseEvent(Event):
             )
             return
 
+        if self.skill.derived_ready(simulator):
+            self._press_derived(simulator)
+            return
+
         proceed, interrupts = self._resolve_activity(simulator)
         if not proceed:
             return
@@ -234,6 +238,20 @@ class SkillUseEvent(Event):
                 skill=self.skill,
             )
         )
+
+    def _press_derived(self, simulator):
+        """ボタンが派生スキルに変わっているので先に派生スキルを出し、出せるようになったら元のスキルを押し直す。"""
+        state = simulator.state
+        if state.busy_until > state.time + EPSILON:
+            activity = state.activity
+            if not (activity is not None and activity.kind is ActivityKind.CAST
+                    and activity.skill.cancelable_by(simulator, activity, self.skill)):
+                return
+        again = self.skill.press_derived(simulator)
+        if self.on_accepted is not None:
+            self.on_accepted()
+        state.busy_until = again
+        simulator.schedule(SkillUseEvent(time=again, skill=self.skill))
 
     def _dispatch(self, simulator):
         state = simulator.state

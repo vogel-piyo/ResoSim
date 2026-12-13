@@ -12,6 +12,7 @@ E（熱血鍛身／鉄意護身。最大HP/物理防御+0.75%×戦意）は戦�
 - 「10秒に1回まで」は固定ダメージと戦意の両方に掛かる
 - 固定ダメージは祈り強度に比例する固定ダメージ（`Skill.scaling == "season_strength"`）で、最大HP・物理防御の
   加算分は発動した時点の値を固定値として足す
+- 固定ダメージの器用さは、バフの分まで入れた後の値で見る
 - 戦意削減（対象の攻撃力ダウン）は被ダメージのモデルが無いので入れていない
 """
 
@@ -56,7 +57,7 @@ class WillShock(OathStrike):
     def __init__(self, fixed=0.0):
         self.attacks = (Attack(ratio=self.RATIO, fixed=fixed),)
 
-    def modify_final(self, context):
+    def modify_settled(self, context):
         stat = context.final_stat
         stat.damage_multiplier *= (
             1 + min(self.MASTERY_PER_RATE * stat.mastery, self.MASTERY_CAP)

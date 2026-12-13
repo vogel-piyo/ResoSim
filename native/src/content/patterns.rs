@@ -133,7 +133,7 @@ impl<'a> Sim<'a> {
         self.skills[s].d = Rc::new(d);
     }
 
-    pub fn will_shock_final(&self, ctx: &mut Ctx) {
+    pub fn will_shock_settled(&self, ctx: &mut Ctx) {
         let p = self.pat();
         let stat = &mut ctx.fs;
         stat.damage_multiplier *= (1.0 + pmin(p.shock_mastery_per * stat.mastery, p.shock_mastery_cap))
@@ -187,7 +187,7 @@ impl<'a> Sim<'a> {
         false
     }
 
-    pub fn illusion_impact_final(&self, ctx: &mut Ctx) {
+    pub fn illusion_impact_settled(&self, ctx: &mut Ctx) {
         let p = self.pat();
         let stat = &mut ctx.fs;
         let mut multiplier = 1.0;

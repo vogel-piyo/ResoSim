@@ -16,6 +16,7 @@ import sys
 
 from scenarios import (
     twin_striker_crimson,
+    twin_striker_crimson_320_final_strike,
     twin_striker_crimson_320_gold,
     twin_striker_crimson_320_gold_genmu,
     twin_striker_crimson_320_purple,
@@ -32,6 +33,7 @@ SCENARIOS = {
         # 実測を再現するシナリオ
         twin_striker_crimson_320_purple.SCENARIO,
         twin_striker_crimson_5dummies.SCENARIO,
+        twin_striker_crimson_320_final_strike.SCENARIO,
         twin_striker_crimson_320_gold.SCENARIO,
         twin_striker_crimson_320_gold_genmu.SCENARIO,
     )

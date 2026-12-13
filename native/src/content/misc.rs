@@ -1,6 +1,7 @@
 //! Modifier のフック（ジョブの常在効果・アビリティ・バフ・モジュール・因子・心相晶・映痕）。
 
 use super::*;
+use super::crimson::add_final_dmg;
 use crate::content::Beh as B;
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -114,11 +115,33 @@ impl<'a> Sim<'a> {
         }
     }
 
+    // ---------------------------------------------------------------- modify_settled（率が決まった後）
+    pub fn settled_hook(&self, m: usize, ctx: &mut Ctx) {
+        match &self.mods[m].beh {
+            B::TwinStrikerPassive => self.ts_settled(ctx),
+            B::SixthSenseX1 { crit_damage } => {
+                if self.sname(ctx) == self.cc().n.eruption { ctx.fs.dmg_crit = *crit_damage; ctx.fs.crit_excess_dmg_crit = 0.0; }
+            }
+            B::SingularityX2 => {
+                if self.name_starts_with(self.sname(ctx), "axe_spiral") {
+                    let amount = 2.0 * ctx.fs.luck + 2.0 * ctx.fs.mastery;
+                    ctx.fs.dmg_genmou += amount;
+                }
+            }
+            B::SingularityX3 { crit_damage } => {
+                if let SBeh::FinalStrike { .. } = self.skills[ctx.skill].beh {
+                    ctx.fs.dmg_crit += crit_damage * ctx.fs.crit;
+                }
+            }
+            _ => {}
+        }
+    }
+
     // ---------------------------------------------------------------- modify_final
     pub fn final_hook(&self, m: usize, ctx: &mut Ctx) {
         let n = self.cc().n;
         match &self.mods[m].beh {
-            B::CrimsonGaugeConversion => if self.boiling() { ctx.fs.final_dmg_bonus += self.ts().boiling_final_dmg },
+            B::CrimsonGaugeConversion => if self.boiling() { add_final_dmg(&mut ctx.fs, self.ts().boiling_final_dmg) },
             B::TwinStrikerPassive => self.ts_final(ctx),
             B::FlameArmorBreak { v } => ctx.fs.defense_ignore_crit += v,
             B::MultiFlameSlash { per, max } => {
@@ -149,7 +172,7 @@ impl<'a> Sim<'a> {
             B::FlameChain { .. } => {
                 let name = self.sname(ctx);
                 if !self.is_combo(name) { return; }
-                ctx.fs.final_dmg_bonus += self.st.flame_chain_applied.get(&name).copied().unwrap_or(0.0);
+                add_final_dmg(&mut ctx.fs, self.st.flame_chain_applied.get(&name).copied().unwrap_or(0.0));
             }
             B::EruptionFlameDance { .. } => {
                 let name = self.sname(ctx);
@@ -179,21 +202,15 @@ impl<'a> Sim<'a> {
             B::KiwamiHpWave { amount, .. } => {
                 if self.cc().hp_always_changing && *amount != 0.0 { ctx.fs.highest_primary_rate_bonus += amount; }
             }
-            B::SixthSenseX1 { crit_damage } => {
+            B::SixthSenseX1 { .. } => {
                 if self.sname(ctx) == n.eruption {
                     ctx.fs.crit = pmax(ctx.fs.crit, 1.0);
-                    ctx.fs.dmg_crit = *crit_damage;
                 }
             }
             B::SixthSenseX4 { final_dmg, .. } => {
                 if self.sname(ctx) == n.eruption && self.count_active(self.cc().c.gear_buff) != 0.0 {
                     // 熱き戦意の最終ダメージと足し合わず、別に掛かる（SixthSenseX4 の docstring）
                     ctx.fs.damage_multiplier *= 1.0 + final_dmg;
-                }
-            }
-            B::SixthSenseX5 { multiplier } => {
-                if let SBeh::FinalStrike { final_dmg_bonus, .. } = self.skills[ctx.skill].beh {
-                    ctx.fs.final_dmg_bonus += (multiplier - 1.0) * final_dmg_bonus;
                 }
             }
             B::SixthSenseX6 { up } => if self.count_active(self.cc().c.ignition_buff) != 0.0 { ctx.fs.crimson_gauge_up += up },
@@ -203,12 +220,6 @@ impl<'a> Sim<'a> {
                 if extra > 0.0 { ctx.fs.skill_dmg_bonus += pmin(*max, per * extra); }
             }
             B::SingularityX1 { v } => if self.name_starts_with(self.sname(ctx), "wrath_axe") { ctx.fs.dmg_genmou += v },
-            B::SingularityX2 => {
-                if self.name_starts_with(self.sname(ctx), "axe_spiral") {
-                    let amount = 2.0 * ctx.fs.luck + 2.0 * ctx.fs.mastery;
-                    ctx.fs.dmg_genmou += amount;
-                }
-            }
             B::SingularityX4 { v } => if self.sname(ctx) == n.burning_rush { ctx.fs.dmg_genmou += v },
             B::RefinementFlourish { rate } => {
                 ctx.fs.atk_refinement *= 1.0 + rate;
@@ -289,6 +300,12 @@ impl<'a> Sim<'a> {
             let per = if strength >= ts.soul_boost_strength { ts.soul_attack_speed_boosted } else { ts.soul_attack_speed };
             ctx.fs.attack_speed += per * souls;
         }
+    }
+
+    fn ts_settled(&self, ctx: &mut Ctx) {
+        let souls = self.resource_amount(self.cc().r_frame_soul);
+        if souls == 0.0 { return; }
+        let ts = *self.ts();
         if ctx.fs.luck >= ctx.fs.crit {
             ctx.fs.dmg_luck += ts.soul_dmg_luck * souls;
         } else {
@@ -297,7 +314,7 @@ impl<'a> Sim<'a> {
     }
 
     pub fn ts_adjust(&self, ctx: &Ctx, damages: &mut [f64], indices: &[usize]) {
-        if indices.is_empty() || self.skills[ctx.skill].flat_damage.is_some() { return; }
+        if indices.is_empty() || self.skills[ctx.skill].flat_damage.is_some() || self.skills[ctx.skill].d.by_summon { return; }
         let sp_cls = self.cc().c.special_hit_stack;
         let stacks: Vec<(Option<usize>, f64)> = self.actives.iter().filter_map(|&a| {
             let m = &self.mods[self.active_pool[a].modifier];
@@ -356,6 +373,7 @@ impl<'a> Sim<'a> {
         let n = self.cc().n;
         match &entry.beh {
             B::SpecialHitStack { target } => {
+                if self.skills[ctx.skill].d.by_summon { return; }
                 if let Some(index) = target {
                     if let Some(t) = &self.target {
                         let lead = if t.alive_count() > 0 { t.alive_indices()[0] } else { 0 };
@@ -368,7 +386,7 @@ impl<'a> Sim<'a> {
             }
             B::RagingFlameEdge1Stack { crit } => ctx.fs.crit_up += crit * entry.stacks,
             B::EndingFlameBuff { v } => ctx.fs.fire_element_bonus += v,
-            B::CrossRushBuff { up } => if self.sname(ctx) == n.burning_rush { ctx.fs.skill_dmg_bonus += up },
+            B::CrossRushBuff { up } => if self.sname(ctx) == n.burning_rush || matches!(self.skills[ctx.skill].beh, SBeh::FinalStrike { .. }) { ctx.fs.skill_dmg_bonus += up },
             B::IgnitionBuff { .. } => ctx.fs.crit += 0.196,
             B::GearBuff { recast_speed, .. } => {
                 let st = self.stype(ctx);
@@ -387,7 +405,7 @@ impl<'a> Sim<'a> {
             B::SpecialistBuff { count } => {
                 if self.stype(ctx) == SkillType::Mastery {
                     let (_, final_dmg, per_arrow) = self.cc().specialist;
-                    ctx.fs.final_dmg_bonus += final_dmg + per_arrow * count;
+                    add_final_dmg(&mut ctx.fs, final_dmg + per_arrow * count);
                 }
             }
             B::ErosionBuff => ctx.fs.dmg_genmou += self.cc().pat.erosion.1,
@@ -511,12 +529,25 @@ impl<'a> Sim<'a> {
                 if ratio <= 0.0 { return; }
                 self.trigger_eruptions(ctx, ratio, attack.fixed);
             }
-            B::FlameFlash { .. } => {
+            B::FlameFlash { threshold } => {
                 if name != n.burning_rush { return; }
-                if self.accumulate {
-                    // 期待値の1本道では会心率をそのまま積む（`FlameFlash.on_hit`）
-                    self.st.flame_flash += pmin(pmax(ctx.fs.crit, 0.0), 1.0);
-                } else if result.critical { self.st.flame_flash += 1.0; }
+                // 期待値の1本道では会心率をそのまま積む（`FlameFlash.on_hit`）
+                let crits = if self.accumulate { pmin(pmax(ctx.fs.crit, 0.0), 1.0) }
+                    else if result.critical { 1.0 } else { return };
+                self.st.flash_crits += crits;
+                self.st.flame_flash += crits;
+                if self.st.flame_flash >= threshold - 1e-9 {
+                    self.st.flame_flash -= threshold;
+                    self.st.flash_ready = true;
+                }
+            }
+            B::CrossRush { duration, .. } => {
+                // クロスの1ヒット目（HP吸収のバフと同じ）
+                if name != n.burning_cross || ctx.attack.map(|a| a.tag) != Some(TAG_ATTACKS) { return; }
+                let cls = self.cc().c.cross_rush_buff;
+                let up = self.cc().cross_rush_up;
+                let e = self.buff(B::CrossRushBuff { up }, cls, H_AFINAL);
+                self.refresh_buff(e, duration);
             }
             B::FlameDanceUltimate { base, divisor, stacks } => {
                 if name != n.burning_rush { return; }
@@ -676,13 +707,6 @@ impl<'a> Sim<'a> {
                 if name != n.lava_impact { return; }
                 self.st.lava_uses = pmin(self.st.lava_uses + 1.0, uses);
             }
-            B::CrossRush { duration, .. } => {
-                if name != n.burning_cross { return; }
-                let cls = self.cc().c.cross_rush_buff;
-                let up = self.cc().cross_rush_up;
-                let e = self.buff(B::CrossRushBuff { up }, cls, H_AFINAL);
-                self.refresh_buff(e, duration);
-            }
             B::CrimsonResolve { .. } => {
                 if stype == SkillType::Ultimate && self.gauge_is_full() { self.start_boiling(); }
             }
@@ -708,16 +732,7 @@ impl<'a> Sim<'a> {
                 }
                 self.st.fallen_fate.insert(name, used);
             }
-            B::FlameFlash { threshold, per, cap } => {
-                if name != n.burning_rush { return; }
-                let count = self.st.flame_flash;
-                if count < threshold { return; }
-                let bonus = pmin(cap, per * count);
-                self.st.flame_flash = 0.0;
-                let s = self.spawn(self.cc().c.final_strike);
-                self.skills[s].beh = SBeh::FinalStrike { final_dmg_bonus: bonus, crits: count };
-                self.trigger_skill(s, 0.0);
-            }
+            B::FlameFlash { .. } => if name == n.burning_rush { self.st.flash_crits = 0.0 },
             B::SixthSenseX7 { .. } => {
                 if name == n.burning_cross {
                     let fs = self.spawn(self.cc().c.flame_spin);
@@ -750,7 +765,7 @@ impl<'a> Sim<'a> {
             return;
         }
         let d = &self.skills[skill].d;
-        let damage_mastery = stype == SkillType::Mastery && (!d.attacks.is_empty() || !d.channel_attacks.is_empty());
+        let damage_mastery = (stype == SkillType::Mastery || d.used_as_mastery) && (!d.attacks.is_empty() || !d.channel_attacks.is_empty());
         if !damage_mastery || now + 1e-9 < state.ready_time {
             self.st.rain = Some(state);
             return;
@@ -764,9 +779,10 @@ impl<'a> Sim<'a> {
         let volley_icd = cc.volley_icd;
         let can_crit = !cc.node_mastery;
         let ratio = cc.dream_arrow_ratio;
+        let (first, interval) = (cc.dream_arrow_first, cc.dream_arrow_interval);
         let s = self.spawn(cc.c.dream_arrow);
         let mut data = (*self.skills[s].d).clone();
-        data.attacks = (0..count as usize).map(|i| Attack { ratio, fixed: 0.0, delay: 0.0, at: None, max_targets: None, tag: i as u32 }).collect();
+        data.attacks = (0..count as usize).map(|i| Attack { ratio, fixed: 0.0, delay: first + interval * i as f64, at: None, max_targets: None, tag: i as u32 }).collect();
         data.can_crit = can_crit;
         self.skills[s].d = Rc::new(data);
         self.trigger_skill(s, 0.0);
