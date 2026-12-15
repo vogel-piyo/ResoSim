@@ -152,6 +152,85 @@ class NativeMatchesPythonTest(unittest.TestCase):
         self.assert_same(spec.with_(allies=("imagine_raging_gold", "imagine_foreign_bandit_chief")))
 
 
+FORMLESS_PRESET = "s4_twin_striker_formless_320_3min"
+
+
+def formless_spec():
+    return presets.PRESETS[FORMLESS_PRESET].start
+
+
+def formless_with_steps(extra):
+    """双炎型の出発点の周回の先頭に手順を足したビルド。"""
+    spec = formless_spec()
+    script = spec.rotation_script
+    steps = script.steps[:script.loop_from] + tuple(extra) + script.steps[script.loop_from:]
+    return spec.with_(rotation=script.replace_steps(steps))
+
+
+@unittest.skipIf(runner.library() is None, "Rust の DLL が無い")
+class NativeFormlessTest(unittest.TestCase):
+    """双炎型（双炎ランク・クリムゾンブロウ・鬼火・つなぎのスキル・ジョブ固有の条件と手順）。"""
+
+    def assert_same(self, spec):
+        native = runner.run_seeds_native(spec, SEEDS)
+        self.assertIsNotNone(native, f"Rust が扱えない: {runner.last_unsupported}")
+        self.assertEqual(list(native), list(run_seeds_python(spec, SEEDS)))
+
+    def test_preset_start(self):
+        self.assert_same(formless_spec())
+
+    def test_five_targets_and_enemies(self):
+        for target in ({"target": "dummies5"}, {"target": "enemy", "rank": "elite", "count": 3}):
+            with self.subTest(target=target):
+                self.assert_same(formless_spec().with_(battle=battle.normalize(target)))
+
+    def test_start_rank(self):
+        """戦闘の条件の開始状態の双炎ランク（Rust は戦闘の開始で付ける）。"""
+        for ratio in (1 / 6, 0.5, 1.0):
+            with self.subTest(ratio=ratio):
+                self.assert_same(formless_spec().with_(battle=battle.normalize({"start_formless_rank": ratio})))
+
+    def test_singularity_x2(self):
+        spec = formless_spec()
+        factors = tuple("twin_striker_s4_singularity_x2_g3" if "singularity" in f else f for f in spec.factors)
+        self.assert_same(spec.with_(factors=factors))
+
+    def test_job_steps_and_conditions(self):
+        for extra in (
+            (("wait_until", ("formless_rank_s",)), ("if", ("crimson_blow_ready",), ("crimson_blow",))),
+            (("crimson_blow",), ("wait", "wrath_axe", 1.0), ("crimson_blow",)),
+            (("wait_until", ("resource", "stamina", ">=", 1000)), ("press", "axe_spiral")),
+            (("if", ("effect", "blaze"), ("press", "twin_rush")),
+             ("if", ("effect_stacks", "formless_combo", ">=", 2), ("press", "energy_reflux")),
+             ("if", ("effect_remaining", "formless_ending_flame", "<=", 3.0), ("press", "ignition")),
+             ("wait_until", ("effect_stacks", "formless_starfire", ">=", 1))),
+            # ヒットの無いアクススパイラル・派生中のスパイラルブロウのボタン（クリムゾンブロウ）
+            (("axe_tap",), ("press", "spiral_blow"), ("axe_tap",), ("use", "spiral_blow"),
+             ("if", ("ready", "spiral_blow"), ("axe_tap",))),
+        ):
+            with self.subTest(extra=extra):
+                self.assert_same(formless_with_steps(extra))
+
+    def test_breakdown_probe_shadow_expected(self):
+        from optimizer.evaluator import fired_steps, mean_result
+        from optimizer.module_values import expected_total_python
+        from optimizer.spec import build_scenario
+        from optimizer.stat_weights import run_shadow_python
+        from scenarios.rotation_script import probe_steps
+
+        spec = formless_spec()
+        self.assertIsNotNone(runner.run_detail_native(spec, SEEDS, detail=True), runner.last_unsupported)
+        self.assertEqual(_mean_fields(mean_result(spec, SEEDS)),
+                         _mean_fields(build_scenario(spec).mean(seeds=SEEDS)))
+        self.assertIsNotNone(runner.run_detail_native(spec, SEEDS, probe=True), runner.last_unsupported)
+        with probe_steps() as fired:
+            run_seeds_python(spec, SEEDS)
+        self.assertEqual(fired_steps(spec, SEEDS), set(fired))
+        deltas = (("crit_raw", 1000.0), ("mastery_raw", 1000.0), ("strength", 100.0))
+        self.assertEqual(runner.run_shadow_native(spec, SEEDS, deltas), run_shadow_python(spec, SEEDS, deltas))
+        self.assertEqual(runner.expected_total_native(spec), expected_total_python(spec))
+
+
 def _mean_fields(result):
     return (result.runs, result.total_damage, result.attack_count, list(result.skill_damage.items()),
             list(result.skill_count.items()), result.stdev, result.totals)

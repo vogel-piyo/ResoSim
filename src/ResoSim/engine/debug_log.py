@@ -56,6 +56,14 @@ class DebugLog:
             details["reason"] = reason
         self.record(now, "activity", action, **details)
 
+    def log_derived_press(self, now: float, skill, until: float):
+        """押して出す派生スキル（クリムゾンインパクト・最後の一撃・クリムゾンブロウ）を出した。
+
+        派生スキルは `trigger_skill`（free）で撃つので `Activity` が立たない。次の操作を待たせる
+        `busy_until`（`until`）までを、発動の区間として記録する。
+        """
+        self.record(now, "activity", "derived", skill=self._describe_skill(skill), end_time=until)
+
     def log_skill_use(self, now: float, skill, state):
         self.record(
             now,

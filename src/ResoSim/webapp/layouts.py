@@ -4,7 +4,10 @@
 ガイドに載っている大陸版の画面）からノードの位置を読み取った。座標は列（0〜7。画面の左から）と縦の位置
 （画面の幅を800としたときのピクセル。最上部の紋章が64）。画面は上から下へ伸び、右端の◇1・◇2の間で
 前半と後半が分かれる。S3 の炎舞の木も同じノード（id が同じ）なので同じ配置を使う。
-ほかの木は `auto_ability_layout` が深さで並べる（ゲームの配置とは違う）。
+双炎型の木は同じガイドの双炎型版（https://blueprotocol-fan.com/bpsr-twinstriker-formless-build-guide/ の
+「ツインストライカー「双炎型」アビリティツリー」。S3 の画面を2枚縦に並べたもの）から、ノードの位置と線のつながりを
+読み取って id に当てた（アイコン 盾＝耐久力・鉄アレイ＝筋力・剣＝火属性攻撃力。59ノードすべてが線のつながりで一意に決まる）。
+縦の位置は画面の行を 96 刻みにした。ほかの木は `auto_ability_layout` が深さで並べる（ゲームの配置とは違う）。
 
 **祈願心相晶**（S4）: ゲーム内の心相儀の画面（同じガイドの「属性交響」のスクリーンショット）から、骨格の
 11段（`factor_patterns/oath.py`）の位置を読み取った。固有効果が中央で、そこから左下→左上→上→右上→
@@ -90,7 +93,75 @@ CRIMSON_ABILITY_LAYOUT = {
     "crimson_starfire": (6, 1320),
 }
 
-ABILITY_LAYOUTS = (CRIMSON_ABILITY_LAYOUT,)
+# 双炎型（S3 の木。S4 も同じノード）: 列 0〜6・行は 96 刻み（紋章は列3）。前半と後半の境は横一直線にならないので◇は出さない
+FORMLESS_ABILITY_COLUMNS = 7
+FORMLESS_ABILITY_LAYOUT = {
+    "formless_endurance_flame_axe_pact": (2, 160),
+    "flame_axe_pact": (2, 256),
+    "formless_strength_flame_wheel_return": (1, 256),
+    "flame_wheel_return": (1, 352),
+    "formless_endurance_2": (2, 352),
+    "formless_endurance_eruption_break": (4, 160),
+    "eruption_break": (4, 256),
+    "formless_endurance_crimson_blow": (4, 352),
+    "formless_fire_atk_eruption_luck": (5, 352),
+    "formless_endurance_spirit_fire_return": (0, 448),
+    "flame_assault": (2, 448),
+    "formless_strength_3": (3, 448),
+    "crimson_blow": (4, 448),
+    "eruption_luck": (5, 448),
+    "spirit_fire_return": (1, 544),
+    "formless_fire_atk_4": (2, 544),
+    "double_inferno": (3, 544),
+    "formless_endurance_crimson_blow_2": (4, 544),
+    "formless_fire_atk_eruption_break_luck": (5, 544),
+    "formless_strength_spirit_fire_harvest": (6, 544),
+    "formless_strength_multi_flame_slash": (1, 640),
+    "formless_endurance_5": (3, 640),
+    "inferno": (4, 640),
+    "eruption_break_luck": (5, 640),
+    "multi_flame_slash": (0, 736),
+    "formless_lucky_soul": (2, 736),
+    "formless_endurance_6": (4, 736),
+    "formless_fire_atk_6": (5, 736),
+    "spirit_fire_harvest": (6, 736),
+    "formless_fire_atk_jakumetsu": (0, 832),
+    "formless_endurance_lucky_soul": (1, 832),
+    "flare_burst_inferno": (3, 832),
+    "formless_strength_formless_combo": (6, 832),
+    "formless_strength_soul": (1, 928),
+    "formless_strength_ending_flame": (2, 928),
+    "ending_flame": (3, 928),
+    "formless_strength_flare_burst": (4, 928),
+    "eruption_combo": (5, 928),
+    "formless_combo": (6, 928),
+    "jakumetsu_hellfire": (0, 1024),
+    "formless_endurance_strength_soul": (1, 1024),
+    "formless_endurance_ending_flame": (3, 1024),
+    "flare_burst_luck": (4, 1024),
+    "formless_endurance_9": (5, 1024),
+    "formless_endurance_eruption_lucky": (6, 1024),
+    "formless_strength_burn_attack": (0, 1120),
+    "supreme_battlefield": (1, 1120),
+    "formless_endurance_10": (2, 1120),
+    "eruption_flame": (4, 1120),
+    "eruption_lucky": (6, 1120),
+    "formless_strength_supreme": (1, 1216),
+    "lucky_blade": (2, 1216),
+    "hellfire_meteor": (3, 1216),
+    "formless_strength_11": (5, 1216),
+    "formless_fire_atk_starfire": (6, 1216),
+    "burn_attack": (0, 1312),
+    "burn_acceleration": (2, 1312),
+    "eruption_mastery": (4, 1312),
+    "starfire": (6, 1312),
+}
+
+# (配置, 列の数, 紋章の位置, 前半と後半の境の◇)
+ABILITY_LAYOUTS = (
+    (CRIMSON_ABILITY_LAYOUT, ABILITY_COLUMNS, ABILITY_EMBLEM, ABILITY_HALF_MARKERS),
+    (FORMLESS_ABILITY_LAYOUT, FORMLESS_ABILITY_COLUMNS, ABILITY_EMBLEM, ()),
+)
 
 
 def auto_ability_layout(pattern):
@@ -125,13 +196,13 @@ def auto_ability_layout(pattern):
 
 
 def ability_layout(pattern):
-    """`(配置 {node_id: (列, 縦)}, 列の数, ゲーム画面を写したか)`。"""
+    """`(配置 {node_id: (列, 縦)}, 列の数, 紋章の位置, 前半と後半の境の◇, ゲーム画面を写したか)`。"""
     ids = {node.id for node in pattern.nodes()}
-    for layout in ABILITY_LAYOUTS:
+    for layout, columns, emblem, half_markers in ABILITY_LAYOUTS:
         if ids <= set(layout):
-            return dict(layout), ABILITY_COLUMNS, True
+            return dict(layout), columns, emblem, half_markers, True
     layout, width = auto_ability_layout(pattern)
-    return layout, width, False
+    return layout, width, ABILITY_EMBLEM, (), False
 
 
 # ---- 祈願心相晶 -------------------------------------------------------------

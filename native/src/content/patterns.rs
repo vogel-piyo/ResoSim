@@ -28,7 +28,7 @@ pub struct Pat {
     // 累勢ブラスト
     pub sb_hits: f64, pub sb_max: f64, pub sb_stack_dur: f64, pub sb_burst_dur: f64, pub sb_stack_atk: f64,
     pub sb_burst_atk: f64, pub haste: f64, pub chant: (f64, f64), pub break_up: f64, pub quick_drive: f64,
-    pub engage: f64, pub surge: f64, pub double: f64, pub deep_store: (f64, f64), pub afterglow: f64,
+    pub engage: f64, pub engage_melee: f64, pub surge: f64, pub double: f64, pub deep_store: (f64, f64), pub afterglow: f64,
     pub finale: (f64, f64),
     // ステータスハーモニー
     pub es_per: f64, pub es_duration: f64, pub tempo: f64, pub power: f64, pub sustain: f64, pub reprise: f64,
@@ -363,7 +363,9 @@ impl<'a> Sim<'a> {
         let ch = self.ch; let p = &ch.content.pat;
         if Self::bursting(&s, now) { self.st.burst = s; return; }
         let required = p.sb_hits - if p.has("QuickDrive") { p.quick_drive } else { 0.0 };
-        s.hits += self.skills[ctx.skill].damage_weight;
+        let mut count = 1.0;
+        if self.skills[ctx.skill].d.is_melee && p.has("Engage") { count += p.engage_melee; }
+        s.hits += self.skills[ctx.skill].damage_weight * count;
         if s.hits < required { self.st.burst = s; return; }
         s.hits -= required;
         s.stacks += 1.0;

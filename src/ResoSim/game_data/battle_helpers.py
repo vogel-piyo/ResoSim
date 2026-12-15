@@ -181,6 +181,19 @@ def alive_targets(battle_state, skill=None, attack=None):
     return 1 if target is None else target.reach(skill, attack)
 
 
+# 双炎ランクをその戦闘で一度でも獲得したか（双炎型・虚蝕2部位の火属性攻撃力が、ゲームでは
+# ランクが消えた後も残り続けるため。equipment と job_passives の両方から読むのでここに置く）
+FORMLESS_RANK_EVER_GAINED = "_formless_rank_ever_gained"
+
+
+def formless_rank_ever_gained(battle_state):
+    return getattr(battle_state, FORMLESS_RANK_EVER_GAINED, False)
+
+
+def mark_formless_rank_gained(battle_state):
+    setattr(battle_state, FORMLESS_RANK_EVER_GAINED, True)
+
+
 def count_active(battle_state, modifier_type, match=None):
     """有効なバフのうち、その型のスタック数の合計（`stacks` を持たないバフは1つで1）。
 

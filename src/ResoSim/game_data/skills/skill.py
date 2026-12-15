@@ -159,6 +159,14 @@ class Skill(Modifier):
         """
         return True
 
+    def activation_length(self, simulator, timing):
+        """発動（Activity）の長さ＝発動の開始から `on_finish` まで。既定は発動時間（`timing.activation_time`）。
+
+        ヒットの位置（`Attack.at`）は発動時間に対する割合のまま。使用のたびに長さの変わるスキル（ブレイズスイングの段）が
+        上書きし、発動中は中止（`cancelable_by`）でまだ出ていないヒットを捨てられる。
+        """
+        return timing.activation_time
+
     def cancelable_by(self, simulator, activity, other):
         """発動中（継続なし）に別のスキル `other` を使ったとき、この発動を中止してそちらを出せるか。
 
@@ -176,6 +184,7 @@ class Skill(Modifier):
         """`derived_ready` の間に押されたとき、派生スキルを出して、元のスキルをもう一度押せる時刻を返す。
 
         `SkillUseEvent` は派生スキルを出した後、その時刻に元のスキルを押し直す（「押す」は出るまで押し続ける操作なので）。
+        None を返すと押し直さない（ボタンを1回押す操作。スパイラルブロウ → クリムゾンブロウ）。
         """
         raise NotImplementedError
 

@@ -545,7 +545,8 @@ class SettledRateTest(unittest.TestCase):
             final = self._final(x2, AxeSpiral(), buffs)
             base = self._final(crimson(stat=stat), AxeSpiral(), buffs)
             with self.subTest(highest=field):
-                self.assertAlmostEqual(final.dmg_genmou - base.dmg_genmou, 2 * final.luck + 2 * final.mastery)
+                # アクススパイラルも鬼火と同じ×2（実測に合わせた）
+                self.assertAlmostEqual(final.dmg_genmou - base.dmg_genmou, 2 * (final.luck + final.mastery))
 
     def test_crit_arrows(self):
         plain = crimson()

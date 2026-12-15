@@ -3,11 +3,12 @@
 第六感（`JOB`）X1〜X8・クラス防御（`JOB_STASIS`）X1〜X2・特異点（`SINGULARITY`）X1〜X4。本体の効果は
 グレードで変わらない（`phantom.py`）。
 
-**入れていないもの**（このシミュレーターに無いスキル・仕組みが相手）:
-- 第六感X2・X3（流星火）
+**入れていないもの**（このシミュレーターに無い仕組みが相手）:
 - クラス防御X1・X2（祈願ダメージ軽減）
-- 特異点X1 の「イラプションの発生確率2倍」（ラースアクスはイラプションを発生させない）、
-  特異点X2 の鬼火と範囲+2m
+- 特異点X2 の範囲+2m
+
+双炎型の仕組み（流星火・鬼火・ラースアクスのイラプション）に関わるもの（第六感X2・X3、特異点X1・X2）は
+双炎型（`job_passives/twin_striker_formless.py`・`skills/twin_striker_formless_effects.py`）が読む。
 
 **仮**:
 - 第六感X1 の「会心ダメージ180%で固定」は、イラプションの会心ダメージ（`dmg_crit`）を 0.8 に置く
@@ -18,12 +19,16 @@
   入れた後の値で見る
 - 特異点X2 の幸運・器用さも、バフの分まで入れた後の値で見る
 - 第六感X8 は発動したフレイムスピン（重なってダメージが出なかったものも含む）を数える
+- 第六感X2 の流星火のイラプションは、ほかの発動元と同じく流星火のヒットごとに抽選し、倍率は
+  流星火の倍率×(30%＋器用さ%)（双炎型のイラプションの式）
+- 特異点X1 の「発生確率2倍」は、ラースアクス（2〜4段目も）から出るイラプションの各段の確率を2倍にする
 """
 
 from game_data.battle_helpers import alive_targets, count_active, counter, equipped_skill
 from game_data.factors.factor_type import FactorType
 from game_data.factors.phantom import PhantomFactor, phantom_grades
 from game_data.skills.twin_striker_common import BurningGear
+from game_data.skills.twin_striker_formless_effects import summon_meteor
 from game_data.skills.twin_striker_crimson import (
     FinalStrike, FlameSpin, Ignition, try_trigger_flame_spin,
 )
@@ -67,13 +72,23 @@ class SixthSenseX1(_SixthSense):
 
 
 class SixthSenseX2(_SixthSense):
-    """流星火でイラプションが発生する（流星火が無いので効かない）"""
+    """流星火でイラプションが発生する（双炎型のイラプションの発動元に流星火が加わる。双炎型の `eruption_sources` が読む）"""
     BASE_NAME = "twin_striker_s4_sixth_x2"
+    ERUPTION_SOURCES = ("hellfire_meteor",)
 
 
 class SixthSenseX3(_SixthSense):
-    """ツインラッシュがメイン対象に命中すると流星火が発動する（流星火が無いので効かない）"""
+    """ツインラッシュがメイン対象に命中すると流星火が発動する（1ヒットにつき1つ）
+
+    S4双炎型3分320 で第六感X1 を X3 に替えた測定（エンカウンター48）で、X3 から出た流星火（敵に付く記録の
+    Hellfire Meteor・SourceConfigId 3060480）が68回で、ツインラッシュの68ヒット（34回の発動）と同じ数だった。
+    """
     BASE_NAME = "twin_striker_s4_sixth_x3"
+    TRIGGER_SKILL = "twin_rush"
+
+    def on_hit(self, context, result, simulator):
+        if context.skill.name == self.TRIGGER_SKILL:
+            summon_meteor(simulator)
 
 
 class SixthSenseX4(_SixthSense):
@@ -174,19 +189,38 @@ class SingularityX1(_Singularity):
     """ラースアクスによるイラプションの発生確率2倍、ラースアクスの祈願ダメージ+40%"""
     BASE_NAME = "twin_striker_s4_singularity_x1"
     DMG_GENMOU = 0.40
+    WRATH_AXE_ERUPTION_CHANCE_MULTIPLIER = 2      # 双炎型の `FormlessRank.on_hit` が読む
 
     def modify_final(self, context):
         _genmou_for(context, "wrath_axe", self.DMG_GENMOU)
 
 
 class SingularityX2(_Singularity):
-    """アクススパイラルのスタミナ消費-50%・範囲+2m、アクススパイラル（と鬼火）の祈願ダメージ+（幸運%×2＋器用さ%×2）"""
+    """アクススパイラルのスタミナ消費-50%・範囲+2m、アクススパイラル（と鬼火）の祈願ダメージ+（幸運%×2＋器用さ%×2）
+
+    S4双炎型の3分間の実測で、鬼火は×2で1ヒットが合う。アクススパイラルも、ブラックランドフォックス（器用さ+）の
+    有る回と無い回の1ヒットの比から×1.9 と出て、説明どおりの×2 とした。
+
+    **この因子を着けているとアクススパイラルの1ヒットが説明の倍率・固定値の `AXE_SPIRAL_HIT_SHARE`＝4/7 倍になる**（説明に無い。仮）。
+    S4双炎型の3分間の実測2つから: X2 を着けた測定では 4/7 で1ヒット（と、アクススパイラルから出たイラプション）が合い、
+    X2 を特異点X1 に替えたほかは同じビルドの測定では、1ヒットが説明どおり（4/7 の計算の 1.78倍＝ほかのスキルと同じ 約1.01 のずれ）だった。
+    1回の継続のヒットは X2 で18（スタミナ130×9回転）、無しで8（260×4回転）。4/7 の意味は分からない。
+    `damage_multiplier`（倍率・固定値の両方に掛けるのと同じ）で掛け、イラプションの倍率・固定値には双炎型の `FormlessRank.on_hit` が掛ける。
+    """
     BASE_NAME = "twin_striker_s4_singularity_x2"
     AXE_SPIRAL_STAMINA_RATE = 0.5
+    AXE_SPIRAL_PER_RATE = 2
+    ONI_BI_PER_RATE = 2
+    AXE_SPIRAL_HIT_SHARE = 4 / 7      # 双炎型の `FormlessRank.on_hit` も読む
 
     def modify_settled(self, context):
         stat = context.final_stat
-        _genmou_for(context, "axe_spiral", 2 * stat.luck + 2 * stat.mastery)
+        rates = stat.luck + stat.mastery
+        _genmou_for(context, "axe_spiral", self.AXE_SPIRAL_PER_RATE * rates)
+        _genmou_for(context, "oni_bi", self.ONI_BI_PER_RATE * rates)
+        name = context.skill.name
+        if name is not None and name.startswith("axe_spiral"):
+            stat.damage_multiplier *= self.AXE_SPIRAL_HIT_SHARE
 
 
 class SingularityX3(_Singularity):

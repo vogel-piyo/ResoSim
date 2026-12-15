@@ -1,0 +1,326 @@
+{
+ "template": "s4_twin_striker_formless_180@stacking_burst",
+ "abilities": [
+  "burn_acceleration",
+  "burn_attack",
+  "crimson_blow",
+  "ending_flame",
+  "eruption_break",
+  "eruption_break_luck",
+  "eruption_combo",
+  "eruption_flame",
+  "eruption_luck",
+  "eruption_mastery",
+  "flame_axe_pact",
+  "flame_wheel_return",
+  "formless_combo",
+  "formless_endurance_10",
+  "formless_endurance_9",
+  "formless_endurance_crimson_blow",
+  "formless_endurance_crimson_blow_2",
+  "formless_endurance_ending_flame",
+  "formless_endurance_eruption_break",
+  "formless_endurance_flame_axe_pact",
+  "formless_endurance_lucky_soul",
+  "formless_endurance_spirit_fire_return",
+  "formless_endurance_strength_soul",
+  "formless_fire_atk_4",
+  "formless_fire_atk_6",
+  "formless_fire_atk_eruption_luck",
+  "formless_lucky_soul",
+  "formless_strength_11",
+  "formless_strength_3",
+  "formless_strength_ending_flame",
+  "formless_strength_flame_wheel_return",
+  "formless_strength_formless_combo",
+  "formless_strength_soul",
+  "formless_strength_supreme",
+  "hellfire_meteor",
+  "inferno",
+  "lucky_blade",
+  "spirit_fire_return",
+  "supreme_battlefield"
+ ],
+ "skills": [
+  "muku_scout",
+  "blackland_fox",
+  "twin_rush:0",
+  "wrath_axe:0",
+  "axe_spiral:3",
+  "burning_gear"
+ ],
+ "factor_selections": [
+  2,
+  1,
+  1,
+  0,
+  0
+ ],
+ "oath_level": 65,
+ "removed_nodes": [],
+ "factors": [
+  "twin_striker_s4_sixth_x1_g2",
+  "twin_striker_s4_sixth_x2_g2",
+  "twin_striker_s4_singularity_x2_g2"
+ ],
+ "equipment": [
+  {
+   "slot": "weapon",
+   "level": 140,
+   "kind": "soukai",
+   "sub_stats": [],
+   "rare_stat": null,
+   "gem": null,
+   "gem_grade": null,
+   "series": null,
+   "completeness": 100,
+   "quality": "gold",
+   "mods": [
+    "mod_luck",
+    "mod_mastery",
+    "raid_luck_damage_up",
+    "mod_physical_amp"
+   ]
+  },
+  {
+   "slot": "head",
+   "level": 320,
+   "kind": "kyoku",
+   "sub_stats": [
+    "crit",
+    "fast",
+    "fast"
+   ],
+   "rare_stat": null,
+   "gem": "s4_fang_bowl",
+   "gem_grade": "normal",
+   "series": null,
+   "completeness": 100,
+   "quality": "gold",
+   "mods": []
+  },
+  {
+   "slot": "body",
+   "level": 320,
+   "kind": "kyoku",
+   "sub_stats": [
+    "fast",
+    "versatility",
+    "fast"
+   ],
+   "rare_stat": null,
+   "gem": "s4_fang_bowl",
+   "gem_grade": "normal",
+   "series": null,
+   "completeness": 100,
+   "quality": "gold",
+   "mods": []
+  },
+  {
+   "slot": "arms",
+   "level": 320,
+   "kind": "kyoku",
+   "sub_stats": [
+    "crit",
+    "mastery",
+    "crit"
+   ],
+   "rare_stat": "armor_attack_speed_up",
+   "gem": "s4_fang_bowl",
+   "gem_grade": "normal",
+   "series": null,
+   "completeness": 100,
+   "quality": "gold",
+   "mods": []
+  },
+  {
+   "slot": "legs",
+   "level": 320,
+   "kind": "kyoku",
+   "sub_stats": [
+    "crit",
+    "fast",
+    "fast"
+   ],
+   "rare_stat": null,
+   "gem": "s4_karizi_wildboar",
+   "gem_grade": "normal",
+   "series": null,
+   "completeness": 100,
+   "quality": "gold",
+   "mods": []
+  },
+  {
+   "slot": "earring",
+   "level": 320,
+   "kind": "kyoku",
+   "sub_stats": [
+    "crit",
+    "fast",
+    "fast"
+   ],
+   "rare_stat": "atk_up",
+   "gem": "s4_fire_kanikumo",
+   "gem_grade": "normal",
+   "series": null,
+   "completeness": 100,
+   "quality": "gold",
+   "mods": []
+  },
+  {
+   "slot": "necklace",
+   "level": 320,
+   "kind": "kyoku",
+   "sub_stats": [
+    "versatility",
+    "mastery",
+    "crit"
+   ],
+   "rare_stat": "boss_damage_up",
+   "gem": "s4_fire_kanikumo",
+   "gem_grade": "normal",
+   "series": null,
+   "completeness": 100,
+   "quality": "gold",
+   "mods": []
+  },
+  {
+   "slot": "ring",
+   "level": 320,
+   "kind": "kyoku",
+   "sub_stats": [
+    "crit",
+    "fast",
+    "mastery"
+   ],
+   "rare_stat": "atk_up",
+   "gem": "s4_fire_kanikumo",
+   "gem_grade": "normal",
+   "series": null,
+   "completeness": 100,
+   "quality": "gold",
+   "mods": []
+  },
+  {
+   "slot": "bracelet_left",
+   "level": 320,
+   "kind": "kyoku",
+   "sub_stats": [
+    "versatility",
+    "fast",
+    "fast"
+   ],
+   "rare_stat": null,
+   "gem": "s4_sand_fatman",
+   "gem_grade": "normal",
+   "series": null,
+   "completeness": 100,
+   "quality": "gold",
+   "mods": []
+  },
+  {
+   "slot": "bracelet_right",
+   "level": 320,
+   "kind": "kyoku",
+   "sub_stats": [
+    "fast",
+    "mastery",
+    "fast"
+   ],
+   "rare_stat": null,
+   "gem": "s4_sand_fatman",
+   "gem_grade": "normal",
+   "series": null,
+   "completeness": 100,
+   "quality": "gold",
+   "mods": []
+  },
+  {
+   "slot": "charm",
+   "level": 320,
+   "kind": "kyoku",
+   "sub_stats": [
+    "crit",
+    "fast",
+    "mastery"
+   ],
+   "rare_stat": "atk_up",
+   "gem": "s4_sand_fatman",
+   "gem_grade": "normal",
+   "series": null,
+   "completeness": 100,
+   "quality": "gold",
+   "mods": []
+  }
+ ],
+ "consumables": [],
+ "allies": [],
+ "imprints": [],
+ "rotation": {
+  "steps": [
+   [
+    "imagines"
+   ]
+  ],
+  "loop_from": 1
+ },
+ "modules": [
+  [
+   "crit_focus",
+   20
+  ],
+  [
+   "strength_boost",
+   21
+  ],
+  [
+   "attack_speed_focus",
+   16
+  ],
+  [
+   "elite_strike",
+   3
+  ],
+  [
+   "kiwami_damage_amp",
+   20
+  ],
+  [
+   "chant_focus",
+   3
+  ]
+ ],
+ "module_links": null,
+ "extra_imprint_circuits": 0,
+ "stat_overrides": [
+  [
+   "atk_refinement",
+   0.0
+  ],
+  [
+   "season_strength",
+   0.0
+  ],
+  [
+   "endurance",
+   40984.0
+  ]
+ ],
+ "battle": {
+  "duration": 180.0,
+  "target": "dummy"
+ },
+ "refinement": {
+  "weapon": 30,
+  "head": 30,
+  "body": 28,
+  "arms": 30,
+  "legs": 30,
+  "earring": 30,
+  "necklace": 30,
+  "ring": 30,
+  "bracelet_left": 29,
+  "bracelet_right": 25,
+  "charm": 30
+ }
+}

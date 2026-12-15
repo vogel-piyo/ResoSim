@@ -12,7 +12,8 @@ from game_data.equipment.sub_stat import SubStat
 from game_data.imagines.registry import IMAGINE_REGISTRY, split_refine
 from optimizer.ability_tree import AbilityTree
 from optimizer.spec import factor_capacities, ordered_abilities, refinement_of, template
-from scenarios.twin_striker_crimson import CONDITION_NAMES
+from scenarios.twin_striker_crimson import CONDITION_NAMES as CRIMSON_CONDITION_NAMES
+from scenarios.twin_striker_formless import CONDITION_NAMES as FORMLESS_CONDITION_NAMES
 from scenarios.rotation_script import format_step
 
 
@@ -29,7 +30,16 @@ SKILL_DISPLAY_NAMES = {
     "wrath_axe": "ラースアクス",
     "axe_spiral": "アクススパイラル",
     "burning_gear": "バーニングギア",
+    "spiral_blow": "スパイラルブロウ",
+    "crimson_blow": "クリムゾンブロウ",
+    "crimson_blow_2": "クリムゾンブロウ（2段目）",
+    "energy_reflux": "エネルギー回流",
+    "wrath_axe_2": "ラースアクス（2段目）",
+    "wrath_axe_3": "ラースアクス（3段目）",
+    "wrath_axe_4": "ラースアクス（4段目）",
 }
+# ジョブ固有の条件の表示名（炎舞・双炎型）
+CONDITION_NAMES = {**CRIMSON_CONDITION_NAMES, **FORMLESS_CONDITION_NAMES}
 GEM_GRADE_NAMES = {"normal": "通常", "sei": "精", "kiwami": "極"}
 
 

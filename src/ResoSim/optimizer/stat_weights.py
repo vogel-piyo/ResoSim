@@ -13,7 +13,8 @@
   評価では効き目が出ないので、実際にステータスを足した候補と比べる（騒がしいので、差が
   標準誤差の2倍に届かなければ 0 とみなす）。
 
-どちらに振り分けるかは `timing_fields` が戦闘開始時の `FinalStat` を比べて自動で決める。
+どちらに振り分けるかは `timing_fields` が戦闘開始時の `FinalStat` を比べて自動で決める（比べる項目は
+`simulated_outputs`。発動の時点でステータスを読んで追加の攻撃の倍率を決める効果は、その項目を宣言する）。
 
 武器改造の効果（擬似のフィールド `mod:<名前>`。`equipment_search.MOD_PREFIX`）は、影のキャラクターに
 その効果の `Modifier` を1つ足して測る（摂動量は 1＝効果1つ）。条件つき（「マスタリースキルの」
@@ -177,10 +178,29 @@ def inert_fields(spec, deltas):
     return result
 
 
+def simulated_outputs(character):
+    """`FinalStat` のうち、変わると影の評価では効き目が測れない項目。
+
+    速度・最大HP（`_TIMING_OUTPUTS`）に、キャラクターの Modifier が `SIMULATED_STATS` で宣言したものを足す。
+    宣言するのは、その項目を**発動の時点で読んで**追加の攻撃の倍率を決める効果や、スキルごとのリキャスト速度を
+    変える効果（双炎型のイラプションの「30%＋器用さ」・器用さによるリキャスト加速。`FormlessRank`）——影の評価は
+    発動元のヒットのダメージだけを影のキャラクターで計算し直すので、そこから出る攻撃の倍率は変わらない。
+    """
+    from engine.modifier_sources import character_modifiers
+
+    declared = []
+    for modifier in character_modifiers(character).modifiers:
+        for name in getattr(modifier, "SIMULATED_STATS", ()):
+            if name not in declared and name not in _TIMING_OUTPUTS:
+                declared.append(name)
+    return _TIMING_OUTPUTS + tuple(declared)
+
+
 def timing_fields(spec, deltas):
-    """摂動すると速度や最大HPが変わる（＝影の評価では測れない）フィールド。"""
+    """摂動すると速度や最大HPなど（`simulated_outputs`）が変わる（＝影の評価では測れない）フィールド。"""
     character = build_character(spec)
     base = _neutral_final(character)
+    outputs = simulated_outputs(character)
     result = set()
     for name, amount in deltas.items():
         if is_mod_field(name):
@@ -188,7 +208,7 @@ def timing_fields(spec, deltas):
         final = _neutral_final(perturbed(character, name, amount))
         if any(
             abs(getattr(final, out) - getattr(base, out)) > 1e-12
-            for out in _TIMING_OUTPUTS
+            for out in outputs
         ):
             result.add(name)
     return result

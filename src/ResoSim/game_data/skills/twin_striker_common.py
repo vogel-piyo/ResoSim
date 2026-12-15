@@ -44,6 +44,8 @@ class _ComboState:
     def __init__(self, length):
         self.length = length
         self.index = -1
+        # 今の段の最初のヒットの時刻（中止されたときに、ヒットが出ていたかを見る）
+        self.first_hit_time = float("inf")
 
     def advance(self):
         self.index = (self.index + 1) % self.length
@@ -95,8 +97,8 @@ class BlazingSwing(Skill):
     続けた2回目だけ2段目）。直前の手は `BattleState.last_pressed`（発動効果は数えない）。
 
     段と時間は実測（`_SWING_TIMELINE`。攻撃速度で縮む）: 2段目は2ヒット・3段目は3ヒットで、段ごとに長さが違う。
-    各ヒットのダメージも実測と一致する（双炎型の測定ビルド）。段ごとに発動時間を変える仕組みが無いので、
-    1段目の長さを発動時間にして、長い段は `on_use` が次の手を待たせる。段は次々に押せる（リキャストなし）。
+    各ヒットのダメージも実測と一致する（双炎型の測定ビルド）。1段目の長さを発動時間（ヒットの位置の基準）にして、
+    発動（Activity）は段の長さまで続く（`activation_length`）。長い段は `on_use` が次の手を待たせる。段は次々に押せる（リキャストなし）。
     炎魂は1ヒットごと。以前の炎舞の実測（使用→1ヒット目が基準0.33秒）とは少し違う（新しい測定では基準0.36秒）。
     """
 
@@ -134,27 +136,45 @@ class BlazingSwing(Skill):
             combo.index = -1
         combo.advance()
         # 段の長さまで次の手を待たせる（発動時間と同じ攻撃速度で縮める）
-        length, _ = self._stage(simulator)
+        length, attacks = self._stage(simulator)
         timing = simulator.timing.for_skill(simulator, self)
         state = simulator.state
         state.busy_until = max(state.busy_until, state.time + length * timing.activation_time / self.cast_time)
+        combo.first_hit_time = state.time + timing.use_delay + min(a.at for a in attacks) * timing.activation_time
 
     def attacks_for(self, simulator):
         return self._stage(simulator)[1]
 
+    def activation_length(self, simulator, timing):
+        # 発動は段の終わりまで（ヒットはすべて発動の中。中止すれば残りのヒットは出ない）。霊火+3 は段の終わり
+        length, _ = self._stage(simulator)
+        return length * timing.activation_time / self.cast_time
+
     def cancelable_by(self, simulator, activity, other):
-        """通常攻撃キャンセル: 押してから `CANCEL_MIN_GAP` 秒たち、その段の最初のヒットより前なら、
-        別のスキルを押すとスイングのモーション（ヒット・霊火+3・炎魂）は出ずにそのスキルが出る。
-        押したことにはなる（`on_use`/`on_cast` は済んでいる）ので、ステータスハーモニーの通常攻撃のスタックは付く。
+        """押してから `CANCEL_MIN_GAP` 秒たてば、段の途中でも別のスキルで中止でき、まだ出ていないヒットは出ない。
+
+        - 段の最初のヒットより前なら通常攻撃キャンセル: スイングのモーション（ヒット・霊火+3・炎魂）は出ずにそのスキルが出る。
+          押したことにはなる（`on_use`/`on_cast` は済んでいる）ので、ステータスハーモニーの通常攻撃のスタックは付く
+        - ヒットの後でも中止できる（S4双炎型3分320の実測: 2段目のヒットが1つだけでアクススパイラル、3段目のヒットが2つだけで
+          4段目）。スイング自身でも、段のヒットが出た後なら次の段へ移れる。霊火+3 はヒットが出ていれば入る（`on_cancel`。仮）
+        ローテーションの「押す」は段の終わりまで待つ（`on_use` の `busy_until`）ので、中止するのは interrupt の手だけ。
         """
         elapsed = simulator.state.time - activity.start_time
         if elapsed < self.CANCEL_MIN_GAP - 1e-9:
             return False
-        first = min(attack.at for attack in self._stage(simulator)[1])
-        return elapsed < first * (activity.end_time - activity.start_time) - 1e-9
+        if isinstance(other, BlazingSwing):
+            combo = _combo_state(simulator.state, len(self.STAGES))
+            return simulator.state.time >= combo.first_hit_time - 1e-9
+        return True
 
     def on_finish(self, simulator):
         gain_frame_energy(simulator, self.FRAME_ENERGY, self)
+
+    def on_cancel(self, simulator, reason):
+        # 段のヒットが出た後に中止されたときも霊火は入る（仮）
+        combo = _combo_state(simulator.state, len(self.STAGES))
+        if simulator.state.time >= combo.first_hit_time - 1e-9:
+            gain_frame_energy(simulator, self.FRAME_ENERGY, self)
 
 
 # ---------------------------------------------------------------------------
@@ -368,6 +388,7 @@ def wrath_axe_follow_up(battle_state):
 class _StaminaState:
     def __init__(self):
         self.regen_from = 0.0   # この時刻から回復が進む（最後の消費から STAMINA_REGEN_DELAY 後）
+        self.blocked = False    # アクススパイラルの使用から終わりまで回復しない
 
 
 def _stamina_state(battle_state):
@@ -379,9 +400,13 @@ def _stamina_state(battle_state):
 
 
 # スタミナの回復。ゲームのステータスの「戦闘時のスタミナ回復率 185」が1秒あたりの回復量と
-# 一致し、**最後の消費から0.30秒後**に回復が始まる（実測）。読むときに遅延で進める（イベントを足さない）。
+# 一致し、最後の消費から0.30秒後に回復が始まる（実測）。読むときに遅延で進める（イベントを足さない）。
+# アクススパイラルは使用から終わりまで回復を止め、終わりから `AXE_SPIRAL_REGEN_RESTART` 後に再開する（こちらが優先）。
 STAMINA_REGEN_PER_SECOND = 185
 STAMINA_REGEN_DELAY = 0.30
+# アクススパイラルを使ってから終わるまでは回復せず、終わってからこの秒数の後に回復が始まる（S4双炎型の3分間の実測。
+# Axe Wind Block Stamina Regen のバフが使用の時点から最後のヒットの0.08秒後（21回の中央値）まで付いている）
+AXE_SPIRAL_REGEN_RESTART = 0.08
 
 
 def stamina_regen_per_second(character):
@@ -393,6 +418,8 @@ def stamina_regen_per_second(character):
 def regenerate_stamina(simulator):
     """前回からの経過時間ぶんスタミナを回復する（スタミナを読む前に呼ぶ）。"""
     state = _stamina_state(simulator.state)
+    if state.blocked:
+        return
     now = simulator.state.time
     elapsed = now - state.regen_from
     if elapsed <= 0:
@@ -416,37 +443,45 @@ class AxeSpiral(GradedSkill, Skill):
     物理ダメージを与えるが、回転するたびスタミナを260pt消費する。スキル発動中に再タップすると
     発動を終了する（既定の SelfUsePolicy.CANCEL）。リキャスト5秒。
 
-    実測（最大スタミナ1200）: 発動から1ヒット目まで0.43秒、8ヒットが約0.115秒間隔
+    実測（最大スタミナ1200）: 発動から1ヒット目まで0.43秒（S4 の実測では基準0.567秒。`cast_time`）、8ヒットが約0.115秒間隔
     （ヒットの表示は0.0806秒刻みなので、間隔の揺れは表示のずれと見て等間隔にした）、
     スタミナの消費は4回で160余り、最後のヒットの時点で次のスキルを使えた。
+    ヒットの間隔の基準の長さは、S4双炎型の3分間の実測（14〜18ヒットの継続18回。攻撃速度はステータスの値と一致）から
+    0.1975秒（÷(1＋攻撃速度)）。8ヒットの測定から出した 0.2032秒は約3%長く、多くの継続で最後の1ヒットが出なかった。
     ここから**1回転＝2ヒット**で、**回転の1ヒット目で**260払う（使用時に払うと、1ヒット目までの
     0.43秒の間に回復が始まって余りが160にならない。回転の間隔0.23〜0.25秒は回復が始まる0.30秒より短い）。
     次の回転を払えるかは前の回転の2ヒット目で確かめ、払えなければそのヒットで継続が終わる。
     使えるのはスタミナが260以上あるとき（`can_use`）。
 
-    - 「ダメージ（1回）」の 307.99%+880 は1ヒットあたりとしている（仮）
+    - 1ヒットは説明の「ダメージ（1回）」（G6 307.99%+880・G3 264%+880）そのまま。S4双炎型の3分間の実測（G3・特異点X1。
+      会心でないもの103件）で、計算との比の中央値が 1.016（ほかのスキルと同じずれ）。**特異点X2 を着けていると 4/7 倍**
+      （`SingularityX2.AXE_SPIRAL_HIT_SHARE`。X2 を着けた測定の1ヒット237件とイラプションから。以前はここで常に 4/7 にしていた）
     - 1ヒット目までの時間・間隔は攻撃速度で縮む（仮。バーニングラッシュと同じく
       `channel_uses_attack_speed`）
-    - スタミナの回復は毎秒 `STAMINA_REGEN_PER_SECOND`、最後の消費から `STAMINA_REGEN_DELAY` 後に始まる
-      （回転の間隔がこれより長いと、回転の合間にも少し回復する）
+    - スタミナの回復は毎秒 `STAMINA_REGEN_PER_SECOND`。使用から終わりまでは回復せず、終わってから
+      `AXE_SPIRAL_REGEN_RESTART` 後に始まる（S4双炎型の3分間の実測。以前は最後の消費から `STAMINA_REGEN_DELAY` 後で、
+      終わりからは約0.2秒遅かった）
     """
 
     name = "axe_spiral"
     skill_type = "mastery"
     recast = 5
     is_melee = True
-    cast_time = 0.43 * MEASURED_AT_TWIN
+    # 使用→1ヒット目（基準時間）。S4双炎型の2つの3分間の実測（スタミナ回復停止のバフ Axe Wind Block Stamina Regen の付いた時刻を
+    # 使用とした35回）の中央値。実時間で 0.25〜0.37秒。以前の 0.43秒×1.7678 は約1.34倍長かった
+    cast_time = 0.567
 
     channel = True
-    channel_interval = 0.8046 / 7 * MEASURED_AT_TWIN
+    channel_interval = 0.1975
     channel_uses_attack_speed = True
     # 時間では切れない。払えなくなった時点で on_channel_tick が期限を今にする
 
+    # 1ヒット＝説明の倍率・固定値（G6 307.99%+880）。特異点X2 を着けていると 4/7 倍（因子の側で掛ける）
     attacks = (Attack(delay=0, ratio=3.0799, fixed=880),)
     channel_attacks = attacks
-    # G3（測定のビルド）: 264%
+    # G3（測定のビルド）: 説明は 264%+880（ゲーム内で確認）
     GRADES = {3: dict(
-        attacks=(Attack(delay=0, ratio=2.64, fixed=880),),           # G3 は 264%+880（ゲーム内で確認）
+        attacks=(Attack(delay=0, ratio=2.64, fixed=880),),
         channel_attacks=(Attack(delay=0, ratio=2.64, fixed=880),),
     )}
 
@@ -473,6 +508,32 @@ class AxeSpiral(GradedSkill, Skill):
         stamina = simulator.state.resources.get("stamina")
         return (self.stamina_cost(simulator) <= stamina.maximum
                 and stamina_regen_per_second(simulator.character) > 0)
+
+    def cancelable_by(self, simulator, activity, other):
+        """1ヒット目より前（発動中）でも、ほかのスキルを使えば中止してそちらを出せる。
+
+        ほかのスキルで中止でき、ヒットが無くても双炎ランクは獲得する（ゲーム内で確認）。S4双炎型の3分間の実測2つにも、
+        スタミナ回復停止のバフ（使用）が付いたのにヒットが1つも出ないアクススパイラルが計7回ある。使用は済んでいるので双炎ランクは獲得する（`FormlessRank.on_cast`）。
+        1ヒット目より前に止めればスタミナは払わない（払うのは `on_finish`。ゲーム内で確認）。同じスキルの再使用では中止しない。
+        ローテーションでは双炎型の手順 `("axe_tap",)`（`scenarios/twin_striker_formless.axe_tap`）が使う。
+        """
+        return not isinstance(other, AxeSpiral)
+
+    def on_use(self, simulator):
+        # 使用から終わりまでスタミナは回復しない（`AXE_SPIRAL_REGEN_RESTART`）
+        regenerate_stamina(simulator)
+        _stamina_state(simulator.state).blocked = True
+
+    def _restart_regen(self, simulator):
+        state = _stamina_state(simulator.state)
+        state.blocked = False
+        state.regen_from = simulator.state.time + AXE_SPIRAL_REGEN_RESTART
+
+    def on_cancel(self, simulator, reason):
+        self._restart_regen(simulator)
+
+    def on_channel_end(self, simulator):
+        self._restart_regen(simulator)
 
     def on_finish(self, simulator):
         # 1回転目の1ヒット目（can_use で払えることを確かめてあり、回復は減らさない）
@@ -507,6 +568,7 @@ class BurningGear(GradedSkill, Skill):
     - ファスト+9.8%(+520) はイグニッションの会心と同じ形で、生のファスト+520 と
       ファスト+9.8%（`fast_bonus`。換算の後に足され、攻撃/詠唱速度にも届く）
     - 発動時間はイグニッションと同じ（`BUFF_SKILL_CAST_TIME`。攻撃速度で縮む）
+    - バフは**発動の終わりに付く**（`on_finish`。以前は使用の時点で、実測より約0.4秒早く付いて早く切れていた）
     """
 
     name = "burning_gear"
@@ -537,6 +599,12 @@ class BurningGear(GradedSkill, Skill):
             if context.skill.skill_type not in (None, "imagine", "role"):
                 context.final_stat.recast_speed += self.recast_speed
 
-    def on_use(self, simulator):
-        # 重ならない（効果時間の更新）
+    def on_finish(self, simulator):
+        # バフは発動の終わりに付き、そこから効果時間（S4 の6つの3分間の実測で、Wasteland's End は発動の終わりから
+        # 炎舞 15.0秒・双炎型 20.5秒＝燃焼加速の延長込み）。重ならない（効果時間の更新）
         simulator.buff_manager.refresh(self.Buff(self), self.duration)
+        # 発動の終わりに起きるアビリティの効果（双炎型のクリムゾンブロウへの派生）
+        for ability in simulator.character.abilities or ():
+            hook = getattr(ability, "on_burning_gear_finish", None)
+            if hook is not None:
+                hook(simulator)

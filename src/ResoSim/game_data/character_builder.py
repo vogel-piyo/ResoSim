@@ -367,7 +367,7 @@ class CharacterBuilder:
             stat=stat,
             equipment=self._equipment,
             # セット効果は攻撃のたびに数え直さず、ここで1度だけ確定させる
-            equipment_modifiers=self._equipment.set_modifiers(),
+            equipment_modifiers=self._equipment.set_modifiers(self.job.id),
             stat_conversion=self._stat_conversion,
             skills=skills,
             abilities=self._abilities,

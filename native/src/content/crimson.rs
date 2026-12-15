@@ -50,7 +50,7 @@ impl<'a> Sim<'a> {
             SBeh::FlameSpin { genmou } => {
                 if ctx.skill == s { ctx.fs.dmg_genmou += genmou; }
             }
-            _ => {}
+            _ => self.fx_skill_final(s, ctx),
         }
     }
 
@@ -171,18 +171,38 @@ impl<'a> Sim<'a> {
         }
     }
 
-    pub fn skill_cancelable_by(&mut self, s: usize, act: usize, _other: usize) -> bool {
+    pub fn skill_cancelable_by(&mut self, s: usize, act: usize, other: usize) -> bool {
         match self.skills[s].beh {
             SBeh::BlazingSwing => {
+                // BlazingSwing.cancelable_by: 押してから最短の秒がたてば段の途中でも中止できる。スイング自身はヒットの後だけ
                 let a = self.activities[act];
                 let elapsed = self.time - a.start_time;
-                let sc = &self.cc().sc;
-                if elapsed < sc.swing_cancel_min_gap - 1e-9 { return false; }
-                let attacks = self.skill_attacks_for(s);
-                let first = attacks.get().iter().map(|x| x.at.unwrap()).fold(f64::INFINITY, |m, x| if x < m { x } else { m });
-                elapsed < first * (a.end_time.unwrap() - a.start_time) - 1e-9
+                if elapsed < self.cc().sc.swing_cancel_min_gap - 1e-9 { return false; }
+                if matches!(self.skills[other].beh, SBeh::BlazingSwing) {
+                    return self.swing_hit_landed();
+                }
+                true
             }
+            // AxeSpiral.cancelable_by: 1ヒット目より前でも、ほかのスキルなら中止できる
+            SBeh::AxeSpiral => !matches!(self.skills[other].beh, SBeh::AxeSpiral),
             _ => false,
+        }
+    }
+
+    fn swing_hit_landed(&self) -> bool {
+        self.st.swing_first_hit.map_or(false, |t| self.time >= t - 1e-9)
+    }
+
+    /// `Skill.activation_length`: 発動の長さ（ブレイズスイングは段の長さ）
+    pub fn skill_activation_length(&self, s: usize, timing: &SkillTiming) -> f64 {
+        match self.skills[s].beh {
+            SBeh::BlazingSwing => {
+                let index = self.st.combo_index.unwrap_or(-1);
+                let stages = &self.cc().sc.swing_stages;
+                let length = stages[index.rem_euclid(stages.len() as i32) as usize].0;
+                length * timing.activation_time / self.skills[s].d.cast_time
+            }
+            _ => timing.activation_time,
         }
     }
 
@@ -233,6 +253,10 @@ impl<'a> Sim<'a> {
 
     pub fn skill_on_use(&mut self, s: usize) {
         match self.skills[s].beh.clone() {
+            SBeh::AxeSpiral => {
+                self.regenerate_stamina();
+                self.st.stamina_regen_blocked = true;
+            }
             SBeh::BlazingSwing => {
                 let n = self.cc().sc.swing_stages.len() as i32;
                 let previous = self.last_pressed.map(|p| self.skills[p].d.name);
@@ -244,6 +268,9 @@ impl<'a> Sim<'a> {
                 let timing = self.for_skill(s);
                 let cast_time = self.skills[s].d.cast_time;
                 self.busy_until = pmax(self.busy_until, self.time + length * timing.activation_time / cast_time);
+                let first = self.cc().sc.swing_stages[index as usize].1.iter().map(|x| x.at.unwrap())
+                    .fold(f64::INFINITY, |m, x| if x < m { x } else { m });
+                self.st.swing_first_hit = Some(self.time + timing.use_delay + first * timing.activation_time);
             }
             SBeh::VortexImpact => {
                 let cls = self.cc().c.vortex_buff;
@@ -271,14 +298,6 @@ impl<'a> Sim<'a> {
                 }
                 if stage + 1 < 4 { self.st.wrath_pending = Some(stage + 1); }
             }
-            SBeh::BurningGear => {
-                let cls = self.cc().c.gear_buff;
-                let e = self.buff(Beh::GearBuff {
-                    recast_speed: self.skills[s].k.recast_speed, fast_raw: self.skills[s].k.fast_raw, fast: self.skills[s].k.fast,
-                }, cls, H_ARAW | H_AFINAL);
-                let duration = self.skills[s].k.duration;
-                self.refresh_buff(e, duration);
-            }
             SBeh::Imagine(d) => self.imagine_on_use(s, &d),
             _ => {}
         }
@@ -289,6 +308,16 @@ impl<'a> Sim<'a> {
     pub fn skill_on_finish(&mut self, s: usize) {
         match self.skills[s].beh.clone() {
             SBeh::BlazingSwing => { let fe = self.cc().sc.swing_frame_energy; self.gain_frame_energy(fe, s); }
+            SBeh::BurningGear => {
+                // バフは発動の終わりに付く（BurningGear.on_finish）
+                let cls = self.cc().c.gear_buff;
+                let e = self.buff(Beh::GearBuff {
+                    recast_speed: self.skills[s].k.recast_speed, fast_raw: self.skills[s].k.fast_raw, fast: self.skills[s].k.fast,
+                }, cls, H_ARAW | H_AFINAL);
+                let duration = self.skills[s].k.duration;
+                self.refresh_buff(e, duration);
+                self.fx_gear_finish();
+            }
             SBeh::LavaImpact | SBeh::CrimsonImpact | SBeh::TwinRush => {
                 let fe = self.skills[s].k.frame_energy;
                 self.gain_frame_energy(fe, s);
@@ -311,7 +340,7 @@ impl<'a> Sim<'a> {
                 self.spend_stamina(cost);
             }
             SBeh::Imagine(_) => self.imagine_on_finish(s),
-            _ => {}
+            _ => self.fx_skill_on_finish(s),
         }
     }
 
@@ -348,11 +377,29 @@ impl<'a> Sim<'a> {
     }
 
     pub fn skill_on_cancel(&mut self, s: usize) {
-        if let SBeh::BurningRush = self.skills[s].beh { self.rush_lock(s); }
+        match self.skills[s].beh {
+            SBeh::BlazingSwing => {
+                // 段のヒットが出た後に中止されたときも霊火は入る（BlazingSwing.on_cancel）
+                if self.swing_hit_landed() { let fe = self.cc().sc.swing_frame_energy; self.gain_frame_energy(fe, s); }
+            }
+            SBeh::BurningRush => self.rush_lock(s),
+            SBeh::AxeSpiral => self.restart_stamina_regen(),
+            _ => {}
+        }
     }
 
     pub fn skill_on_channel_end(&mut self, s: usize) {
-        if let SBeh::BurningRush = self.skills[s].beh { self.rush_lock(s); }
+        match self.skills[s].beh {
+            SBeh::BurningRush => self.rush_lock(s),
+            SBeh::AxeSpiral => self.restart_stamina_regen(),
+            _ => {}
+        }
+    }
+
+    /// アクススパイラルが終わった後の回復の再開（`AXE_SPIRAL_REGEN_RESTART`）
+    fn restart_stamina_regen(&mut self) {
+        self.st.stamina_regen_blocked = false;
+        self.st.stamina_regen_from = self.time + 0.08;
     }
 
     fn rush_lock(&mut self, s: usize) {
@@ -390,6 +437,7 @@ impl<'a> Sim<'a> {
 
     // ---------------------------------------------------------------- スタミナ
     pub fn regenerate_stamina(&mut self) {
+        if self.st.stamina_regen_blocked { return; }
         let now = self.time;
         let elapsed = now - self.st.stamina_regen_from;
         if elapsed <= 0.0 { return; }
@@ -449,13 +497,22 @@ impl<'a> Sim<'a> {
     }
 
     pub fn skill_derived_ready(&self, s: usize) -> bool {
-        matches!(self.skills[s].beh, SBeh::BurningRush) && self.final_strike_ready()
+        match self.skills[s].beh {
+            SBeh::BurningRush => self.final_strike_ready(),
+            SBeh::SpiralBlow => self.crimson_blow_ready(),
+            _ => false,
+        }
     }
 
-    /// 派生スキルを出し、元のスキルを押し直せる時刻を返す（`BurningRush.press_derived`）
-    pub fn skill_press_derived(&mut self, _s: usize) -> f64 {
+    /// 派生スキルを出し、元のスキルを押し直せる時刻を返す（`Skill.press_derived`。None なら押し直さない）
+    pub fn skill_press_derived(&mut self, s: usize) -> Option<f64> {
+        if let SBeh::SpiralBlow = self.skills[s].beh {
+            // SpiralBlow.press_derived: クリムゾンブロウ1段目を出し、押し直さない
+            self.use_crimson_blow();
+            return None;
+        }
         self.use_final_strike();
-        pmax(self.busy_until, self.st.rush_locked_until.unwrap_or(f64::NEG_INFINITY))
+        Some(pmax(self.busy_until, self.st.rush_locked_until.unwrap_or(f64::NEG_INFINITY)))
     }
 
     pub fn press_wrath_axe_follow_up(&mut self) {

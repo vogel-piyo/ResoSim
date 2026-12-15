@@ -90,7 +90,8 @@ impl<'a> Sim<'a> {
                 s.main_stat_rate_bonus += ts.main_stat_rate_bonus;
                 s.fast_to_attack_speed_up += ts.fast_to_attack_speed;
                 s.frame_energy_max_bonus += ts.frame_energy_max_bonus;
-                // 炎魂が最大のときの効果（炎舞は何もしない）
+                // 炎魂が最大のときの効果（炎舞は何もしない。双炎型は攻撃力+8%＝`TwinStrikerFormlessPassive.MAX_SOUL_ATK_UP`）
+                if self.cc().fx.enabled && self.resource_is_full(self.cc().r_frame_soul) { s.atk_up += 0.08; }
             }
             B::SoulFlame { thresholds, up } => {
                 let gauge = self.crimson_gauge_percent();
@@ -111,7 +112,7 @@ impl<'a> Sim<'a> {
             B::MeritMarksCore => self.merit_raw(ctx),
             B::StackingBurstCore => self.stacking_raw(ctx),
             B::ElementSymphonyCore => self.symphony_raw(ctx),
-            _ => {}
+            _ => self.fx_raw(m, ctx),
         }
     }
 
@@ -122,11 +123,15 @@ impl<'a> Sim<'a> {
             B::SixthSenseX1 { crit_damage } => {
                 if self.sname(ctx) == self.cc().n.eruption { ctx.fs.dmg_crit = *crit_damage; ctx.fs.crit_excess_dmg_crit = 0.0; }
             }
-            B::SingularityX2 => {
-                if self.name_starts_with(self.sname(ctx), "axe_spiral") {
+            B::SingularityX2 { axe_hit_share } => {
+                let name = self.sname(ctx);
+                let axe = self.name_starts_with(name, "axe_spiral");
+                if axe || self.name_starts_with(name, "oni_bi") {
                     let amount = 2.0 * ctx.fs.luck + 2.0 * ctx.fs.mastery;
                     ctx.fs.dmg_genmou += amount;
                 }
+                // 着けているとアクススパイラルの1ヒットは 4/7（`SingularityX2.AXE_SPIRAL_HIT_SHARE`）
+                if axe { ctx.fs.damage_multiplier *= axe_hit_share; }
             }
             B::SingularityX3 { crit_damage } => {
                 if let SBeh::FinalStrike { .. } = self.skills[ctx.skill].beh {
@@ -268,7 +273,7 @@ impl<'a> Sim<'a> {
                 ctx.fs.luck += rate;
                 ctx.fs.versatility += rate;
             }
-            _ => {}
+            _ => self.fx_final(m, ctx),
         }
     }
 
@@ -364,7 +369,7 @@ impl<'a> Sim<'a> {
             B::GoblinBuff { imagine, strength } => self.goblin_buff(*imagine, *strength, entry.cls, ctx, true),
             B::AllyMainBuff { amount } => self.ally_main_stat(ctx, *amount),
             B::AllyMasteryBuff { amount } => ctx.ws.mastery_bonus += amount,
-            _ => {}
+            _ => self.fx_active_raw(m, ctx),
         }
     }
 
@@ -410,7 +415,7 @@ impl<'a> Sim<'a> {
             }
             B::ErosionBuff => ctx.fs.dmg_genmou += self.cc().pat.erosion.1,
             B::BurstBuff { marks } => self.burst_buff_final(ctx, *marks),
-            _ => {}
+            _ => self.fx_active_final(m, ctx),
         }
     }
 
@@ -527,7 +532,8 @@ impl<'a> Sim<'a> {
                 let attack = ctx.attack.unwrap();
                 let ratio = attack.ratio * scale;
                 if ratio <= 0.0 { return; }
-                self.trigger_eruptions(ctx, ratio, attack.fixed);
+                let chances = self.eruption_chances();
+                self.trigger_eruptions_with(ctx, ratio, attack.fixed, chances, 3, "crimson_eruption");
             }
             B::FlameFlash { threshold } => {
                 if name != n.burning_rush { return; }
@@ -597,7 +603,7 @@ impl<'a> Sim<'a> {
             B::ImagineManifestCore => self.manifest_hit(ctx),
             B::StackingBurstCore => self.stacking_hit(ctx),
             B::ElementSymphonyCore => self.symphony_hit(),
-            _ => {}
+            _ => self.fx_hit(m, ctx, result),
         }
     }
 
@@ -614,7 +620,7 @@ impl<'a> Sim<'a> {
         self.add_buff_mod(m, duration);
     }
 
-    fn eruption_chances(&self) -> [f64; 3] {
+    pub fn eruption_chances(&self) -> [f64; 3] {
         let base = [0.20, 0.10, 0.05];
         let mut bonus = 0.0;
         for &f in &self.cc().eruption_bonus_factors {
@@ -626,13 +632,13 @@ impl<'a> Sim<'a> {
         [base[0] + bonus, base[1] + bonus, base[2] + bonus]
     }
 
-    fn trigger_eruptions(&mut self, ctx: &Ctx, ratio: f64, fixed: f64) {
+    /// `trigger_eruptions(simulator, context, ratio, fixed, chances, rng_key)`（`slot` は乱数の流れの番号を覚えておく場所）
+    pub fn trigger_eruptions_with(&mut self, ctx: &Ctx, ratio: f64, fixed: f64, chances: [f64; 3], slot: usize, key: &str) {
         let struck: Vec<Option<usize>> = match &self.target {
             Some(t) => t.struck_indices(&self.skills[ctx.skill], ctx.attack.as_ref()).into_iter().map(Some).collect(),
             None => vec![None],
         };
         if struck.is_empty() { return; }
-        let chances = self.eruption_chances();
         if self.accumulate {
             // 期待値の1本道: 抽選せず、期待段数を damage_weight に載せた1発を当たった全員に当てる
             let cls = self.cc().c.eruption;
@@ -653,7 +659,7 @@ impl<'a> Sim<'a> {
             self.trigger_skill(e, 0.0);
             return;
         }
-        let stream = self.stream_slot(3, "crimson_eruption");
+        let stream = self.stream_slot(slot, key);
         let mut groups: Vec<(usize, Vec<Option<usize>>)> = Vec::new();
         for index in struck {
             let roll = self.random_at(stream);
@@ -749,7 +755,7 @@ impl<'a> Sim<'a> {
             B::DreamArrowRainCore { icd, max, reset, special } => self.dream_arrow_rain(skill, icd, max, reset, special),
             B::ImagineManifestCore => self.manifest_cast(skill),
             B::ElementSymphonyCore => self.symphony_cast(skill),
-            _ => {}
+            _ => self.fx_cast(m, skill),
         }
     }
 

@@ -18,7 +18,7 @@
 | `("if_steps", 条件, (手順, ...))` | 条件が真のときだけ一連の手順をまとめて行う（判定は最初の手順の最初の行動の時刻に1回）。**最適化はこの手順を作らない**（候補が増えすぎるため。GUI・JSON で組む。組んだものは最適化でも消す・しきい値を動かすことはある） |
 | `("wait_seconds", 秒)` | 何も押さずに「秒」だけ次の手を待つ。この手順に来た時点（前の手を押した時点。発動中も数える）から数える。直前に押した発動の継続（ラッシュ）は押しっぱなしのまま続く |
 | `("wait_until", 条件)` | 条件が真になるまで次の手を待つ（最大 `WAIT_UNTIL_LIMIT` 秒）。直前のラッシュは押しっぱなし |
-| `("basic_cancel", スキル)` / `("basic_cancel", スキル, 秒)` | **通常攻撃キャンセル**: スキルが使えるようになるまで待って（「押す」と同じく出るまで待ち、待っても出なければ飛ばす）通常攻撃を押し、中止できるようになったらすぐ（秒を書けば通常攻撃から少なくともその秒だけ後に）スキルを押す。通常攻撃のモーションは出ないが押したことになる（`Skill.cancelable_by`）。中止できる間を過ぎていれば通常攻撃が終わってから押す |
+| `("basic_cancel", スキル)` / `("basic_cancel", スキル, 秒)` | **通常攻撃キャンセル**: スキルが使えるようになるまで待って（「押す」と同じく出るまで待ち、待っても出なければ飛ばす）通常攻撃を押し、中止できるようになったらすぐ（秒を書けば通常攻撃から少なくともその秒だけ後に）スキルを押す。通常攻撃のモーションは出ないが押したことになる（`Skill.cancelable_by`）。秒が段の最初のヒットより後なら、ヒットの後で中止して押す（まだ出ていないヒットは出ない） |
 | その他 | `compile_script(..., extra=...)` に渡したジョブ固有の手順（例: `("crimson",)`） |
 
 `steps[:loop_from]` が開幕、`steps[loop_from:]` が周回で、周回は戦闘時間の打ち切りまで
@@ -114,10 +114,15 @@ def imagine_expired(name):
 
 
 def usable(name):
-    """リキャストが明けていて、スキル固有の使用条件も満たしているか（コストは見ない）。"""
+    """リキャストが明けていて、スキル固有の使用条件も満たしているか（コストは見ない）。
+
+    ボタンが派生スキルに変わっていれば（`Skill.derived_ready`）押せるとみなす。
+    """
     def check(simulator):
         skill = simulator.character.skill(name)
         state = simulator.state
+        if skill.derived_ready(simulator):
+            return True
         return state.recasts.ready(skill, state.time) and skill.can_use(simulator)
     return check
 
@@ -166,6 +171,8 @@ def skip_reason(simulator, skill):
     state = simulator.state
     if state.busy_until > state.time + 1e-9:
         return None
+    if skill.derived_ready(simulator):
+        return None   # ボタンが派生スキルに変わっている（押せば派生スキルが出る）
     if not state.resources.can_pay(skill.costs_for(simulator)):
         return SKIP_COST
     if not skill.usable_by_waiting(simulator):
@@ -194,6 +201,8 @@ def ready_or_hopeless(name):
     def check(simulator):
         skill = simulator.character.skill(name)
         state = simulator.state
+        if skill.derived_ready(simulator):
+            return True
         if state.recasts.ready(skill, state.time) and skill.can_use(simulator):
             return True
         return skip_reason(simulator, skill) is not None
@@ -237,7 +246,7 @@ def cancel_ready(name, gap=0.0):
     """通常攻撃キャンセルで `name` を押してよいか（`basic_cancel` の手順）。
 
     発動中の通常攻撃を `name` で中止できる（`cancelable_by`。押してからの最短の秒はスキルが決める）か、
-    通常攻撃から `gap` 秒たっていないなら待つ。中止できる間を過ぎたら、通常攻撃が終わる（操作できる）のを待つ。
+    通常攻撃から `gap` 秒たっていないなら待つ。段のヒットの後に中止したときは、出たヒットはそのままで残りが出ない。
     """
     def check(simulator):
         state = simulator.state

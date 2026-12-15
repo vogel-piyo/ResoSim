@@ -12,7 +12,7 @@ import unittest
 
 import _bootstrap  # noqa: F401  (sys.path 設定)
 
-from engine.actions import Call, SkillAction, WaitAction
+from engine.actions import Call, SkillAction, WaitAction, WaitUntil
 from engine.rotation.rotation import Rotation
 from engine.simulator import Simulator
 from game_data.ability_patterns.twin_striker_crimson import TWIN_STRIKER_CRIMSON_ABILITY_TREE
@@ -91,20 +91,39 @@ class AxeSpiralTest(unittest.TestCase):
         # 最後のヒットの時点で継続が終わっている
         self.assertIsNone(sim.state.activity)
 
-    def test_stamina_recovers_after_the_last_spend(self):
+    def test_stamina_recovers_after_the_spin_ends(self):
         from game_data.skills.twin_striker_common import (
-            STAMINA_REGEN_DELAY, STAMINA_REGEN_PER_SECOND, regenerate_stamina,
+            AXE_SPIRAL_REGEN_RESTART, STAMINA_REGEN_PER_SECOND, regenerate_stamina,
         )
         sim = run([SkillAction("axe_spiral")])
         stamina = sim.state.resources.get("stamina")
         left = stamina.current
-        last_spend = sim.state._stamina_state.regen_from - STAMINA_REGEN_DELAY
-        sim.state.time = last_spend + STAMINA_REGEN_DELAY - 0.01
+        state = sim.state._stamina_state
+        self.assertFalse(state.blocked)
+        end = state.regen_from - AXE_SPIRAL_REGEN_RESTART
+        sim.state.time = end + AXE_SPIRAL_REGEN_RESTART - 0.01
         regenerate_stamina(sim)
         self.assertEqual(stamina.current, left)
-        sim.state.time = last_spend + STAMINA_REGEN_DELAY + 1.0
+        sim.state.time = end + AXE_SPIRAL_REGEN_RESTART + 1.0
         regenerate_stamina(sim)
         self.assertAlmostEqual(stamina.current, left + STAMINA_REGEN_PER_SECOND)
+
+    def test_stamina_does_not_recover_during_the_spin(self):
+        # 回転の合間が回復の遅れ（0.30秒）より長くても、継続中は回復しない
+        from game_data.skills.twin_striker_common import regenerate_stamina
+        seen = []
+
+        def check(simulator):
+            stamina = simulator.state.resources.get("stamina")
+            before = stamina.current
+            simulator.state.time += 0.5
+            regenerate_stamina(simulator)
+            simulator.state.time -= 0.5
+            seen.append((simulator.state._stamina_state.blocked, stamina.current - before,
+                         simulator.state.activity is not None))
+
+        run([SkillAction("axe_spiral"), WaitUntil(lambda s: s.state.time > 0.8), Call(check)])
+        self.assertEqual(seen, [(True, 0, True)])
 
     def test_retap_ends_the_spin(self):
         sim = run([SkillAction("axe_spiral"), WaitAction(0.1),

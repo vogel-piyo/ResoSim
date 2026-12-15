@@ -29,7 +29,9 @@ from game_data.equipment.rare_stat import (
     MOD_FORMLESS_LUCKY_AMP,
     MOD_FROSTBEAM_DOT_AMP,
     MOD_ICICLE_LUCKY_AMP,
+    MOD_LUCK,
     MOD_MAGIC_AMP,
+    MOD_MASTERY,
     MOD_PERMA_ICE_AMP,
     MOD_PHYSICAL_AMP,
     RAID_ATK_UP,
@@ -573,6 +575,9 @@ JOB_WEAPON_MOD4_CHOICES = {
 # 炎舞型は ①② 推奨ステータス（会心・ファスト）+6%・③ 会心ダメージ+15%・④ 物理増強+4%
 S2_SOUKAI_MODS = {
     "twin_striker_crimson": (MOD_CRIT, MOD_FAST, RAID_CRIT_DAMAGE_UP, MOD_PHYSICAL_AMP),
+    # 双炎型はゲーム内で確かめていない（仮）。炎舞型と同じ形で、①② 双炎型の推奨ステータス（幸運・器用さ）+6%・
+    # ③ 炎舞型の会心ダメージ+15% にあたる幸運の一撃倍率+20%（レイド武器の型ごとの候補の双炎型の分）・④ 物理増強+4%
+    "twin_striker_formless": (MOD_LUCK, MOD_MASTERY, RAID_LUCK_DAMAGE_UP, MOD_PHYSICAL_AMP),
 }
 
 # 武器改造の枠の数（①〜④）

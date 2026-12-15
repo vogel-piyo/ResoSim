@@ -14,7 +14,7 @@
 | `max_hp` | 敵の最大HP（敵1体あたり） |
 | `count` | 敵の数（1〜5） |
 | `adaptability` | 実戦での極・適応力の稼働率（0〜1。`allies.RealCombat`） |
-| `start_<リソース>` | 開始状態: そのリソースの上限に対する割合（0〜1。`START_RESOURCES`）。書いたものだけ、テンプレートの開始状態（`Template.setup`）の後に上書きする |
+| `start_<リソース>` | 開始状態: そのリソースの上限に対する割合（0〜1。`START_RESOURCES`）。書いたものだけ、テンプレートの開始状態（`Template.setup`）の後に上書きする。`start_formless_rank` は双炎ランク（0〜1 × 6。リソースではなくバフ。`set_start_rank`） |
 
 かかし（`dummy`/`dummy_attacking`/`dummies5`）は測定用の対象をそのまま使う。祈り強度の補正は掛からず
 （`Target.season_strength` が None）、かかし1体は精鋭・かかし5体はノーマル（どちらもボスではない。ゲーム内で確認）。
@@ -38,10 +38,16 @@ ENEMY_DEFAULTS = {
     "season_strength": 0.0, "past_season": 0.0, "max_hp": 100_000_000.0,
     "count": 1.0, "adaptability": 0.5,
 }
-# 開始状態に指定できるリソース（名前 → 表示名）。ジョブに無いリソースは何もしない
+# 開始状態に指定できるリソース（名前 → 表示名）。ジョブに無いリソースは何もしない。
+# 双炎ランク（formless_rank）はリソースではなくバフ（`FormlessRankBuff`）で、割合×6 の段で始める
 START_RESOURCES = {
-    "hp": "HP", "frame_energy": "霊火", "frame_soul": "炎魂", "crimson_gauge": "炎舞ゲージ", "stamina": "スタミナ",
+    "hp": "HP", "frame_energy": "霊火", "frame_soul": "炎魂", "crimson_gauge": "炎舞ゲージ",
+    "formless_rank": "双炎ランク", "stamina": "スタミナ",
 }
+# 型に固有の開始状態（名前 → その型のジョブの id）。双炎型も炎舞ゲージのリソースを持つが、何にも使わない
+START_JOB_ONLY = {"crimson_gauge": "twin_striker_crimson", "formless_rank": "twin_striker_formless"}
+# 個数で書く開始状態（名前 → 上限。画面とレポートは個数で出す）
+START_COUNTS = {"frame_soul": 5, "formless_rank": 6}
 START_KEYS = tuple(f"start_{name}" for name in START_RESOURCES)
 # 敵の種別（`Target.rank`）。既定はボス
 DEFAULT_RANK = "boss"
@@ -145,6 +151,15 @@ def start_ratios(spec):
     return {key[6:]: value for key, value in spec.battle if key in START_KEYS}
 
 
+def start_resources(job):
+    """そのジョブの開始状態に出す名前（`START_RESOURCES` の順。画面の選択肢）。"""
+    names = {d.name for d in job.resources}
+    return [
+        name for name in START_RESOURCES
+        if START_JOB_ONLY.get(name, job.id) == job.id and (name in names or name in START_JOB_ONLY)
+    ]
+
+
 def setup(spec, tpl):
     """その spec の開始状態を作る関数（`setup(simulator)`。何もしなければ None）。
 
@@ -160,12 +175,20 @@ def setup(spec, tpl):
             tpl.setup(simulator)
         resources = simulator.state.resources
         for name, ratio in ratios.items():
+            if name == "formless_rank":
+                _start_rank(simulator, ratio)
+                continue
             try:
                 resource = resources.get(name)
             except KeyError:
                 continue   # そのジョブに無いリソース
             resource.current = resource.maximum * ratio
     return apply
+
+
+def _start_rank(simulator, ratio):
+    from game_data.job_passives.twin_striker_formless import set_start_rank
+    set_start_rank(simulator, round(ratio * START_COUNTS["formless_rank"]))
 
 
 def condition(spec):
@@ -232,6 +255,9 @@ def describe(spec, tpl):
 
 
 def _start_text(name, ratio):
-    if name == "frame_soul":
-        return f"{ratio * 5:g}"   # 炎魂は個数（上限5）で書く
+    if name == "formless_rank":
+        rank = round(ratio * START_COUNTS[name])
+        return "S" if rank == START_COUNTS[name] else f"{rank}"
+    if name in START_COUNTS:
+        return f"{ratio * START_COUNTS[name]:g}"   # 炎魂は個数（上限5）で書く
     return f"{ratio * 100:g}%"

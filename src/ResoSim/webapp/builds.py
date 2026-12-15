@@ -23,13 +23,14 @@ from pathlib import Path
 from webapp.paths import read_text_retrying, write_text_atomic
 
 from webapp.layouts import (
-    ABILITY_EMBLEM, ABILITY_HALF_MARKERS, OATH_BRANCH_ANCHORS, OATH_LINKS, OATH_OPTION_OVERRIDES,
+    OATH_BRANCH_ANCHORS, OATH_LINKS, OATH_OPTION_OVERRIDES,
     OATH_STEPS, ability_layout,
 )
 from game_data.factor_patterns.oath import OATH_LEVEL_MAX, UNLOCK_LEVELS as OATH_UNLOCK_LEVELS
 from optimizer.battle import template_target_label
 from scenarios.rotation_effects import EFFECTS
-from scenarios.twin_striker_crimson import CONDITION_NAMES
+from scenarios.twin_striker_crimson import CONDITION_NAMES as CRIMSON_CONDITION_NAMES
+from scenarios.twin_striker_formless import CONDITION_NAMES as FORMLESS_CONDITION_NAMES
 
 
 SEASON_LABELS = {"s3": "S3", "s4": "S4"}
@@ -39,7 +40,9 @@ EXTRA_SKILL_NAMES = {
     "crimson_impact": "クリムゾンインパクト", "final_strike": "最後の一撃",
     "phantom_judgment": "幻夢の断罪", "phantom_judgment_echo": "幻夢の断罪（追加発動）",
     "dream_arrow_rain": "夢幻の矢", "dream_arrow": "夢幻の矢",
+    "oni_bi": "鬼火", "flare_burst": "フレアバースト", "hellfire_meteor": "流星火",
 }
+CONDITION_NAMES = {**CRIMSON_CONDITION_NAMES, **FORMLESS_CONDITION_NAMES}
 FACTOR_TYPE_LABELS = {
     "POLARITY": "極性", "STASIS": "恒常性", "JOB": "第六感", "REALITY": "実像",
     "JOB_STASIS": "クラス防御", "SINGULARITY": "特異点",
@@ -441,7 +444,7 @@ def _equipment_catalog(job):
 def _ability_catalog(pattern):
     from game_data.abilities.stat_node import StatNodeAbility
 
-    layout, columns, from_game = ability_layout(pattern)
+    layout, columns, emblem, half_markers, from_game = ability_layout(pattern)
     nodes = []
     for node in pattern.nodes():
         ability = node.ability
@@ -464,8 +467,8 @@ def _ability_catalog(pattern):
         "roots": [root.id for root in pattern.roots],
         "columns": columns,
         "from_game": from_game,
-        "emblem": ABILITY_EMBLEM,
-        "half_markers": ABILITY_HALF_MARKERS if from_game else [],
+        "emblem": emblem,
+        "half_markers": half_markers,
         "point_limit": pattern.point_limit,
         "fixed_points": pattern.fixed_first_half_points or 0,
         "second_half_unlock": pattern.second_half_unlock_points,
@@ -705,6 +708,7 @@ STEP_LABELS = {
     "press": "押す", "use": "即押し", "wait": "待つ", "wait_seconds": "秒数待つ", "basic_cancel": "通常攻撃キャンセル", "imagines": "イマジン入れ直し",
     "imagine": "イマジン1体入れ直し", "if": "もし〜なら", "if_steps": "もし〜なら（複数の手順）", "wait_until": "条件まで待つ",
     "crimson": "クリムゾンインパクト", "wrath_axe": "ラースアクスの続きの段", "final_strike": "最後の一撃", "crimson_blow": "クリムゾンブロウ",
+    "axe_tap": "アクススパイラルを1ヒット前に中止",
 }
 STANDARD_CONDITIONS = {
     "resource": ("resource", "op", "number"),
@@ -926,7 +930,7 @@ def catalog(template_name):
         "season_label": SEASON_LABELS.get(job.season.id, job.season.id),
         "duration": tpl.duration,
         "battle": {
-            **service_battle_options(),
+            **service_battle_options(job),
             "template_target": tpl.target is not None,
             "template_target_label": template_target_label(tpl),
             "start_label": tpl.start_label,

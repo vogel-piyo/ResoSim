@@ -85,7 +85,8 @@ def start_activation(simulator, skill, timing):
         if skill.execution is Execution.CHANT
         else ActivityKind.CAST
     )
-    end_time = state.time + timing.activation_time
+    # 発動の長さ（既定は発動時間。ブレイズスイングは段の長さ。`Skill.activation_length`）
+    end_time = state.time + skill.activation_length(simulator, timing)
     activity = simulator.activity_manager.start(skill, kind, end_time)
 
     skill.on_activate(simulator)
@@ -250,6 +251,8 @@ class SkillUseEvent(Event):
         again = self.skill.press_derived(simulator)
         if self.on_accepted is not None:
             self.on_accepted()
+        if again is None:
+            return
         state.busy_until = again
         simulator.schedule(SkillUseEvent(time=again, skill=self.skill))
 
@@ -288,8 +291,8 @@ class SkillUseEvent(Event):
             return True, False
 
         if activity.kind is ActivityKind.CAST:
-            if (type(activity.skill) is not type(self.skill)
-                    and activity.skill.cancelable_by(simulator, activity, self.skill)):
+            # 同じスキルでも、発動中のスキルが許せば中止して出す（ブレイズスイングの次の段）
+            if activity.skill.cancelable_by(simulator, activity, self.skill):
                 return True, True
             if simulator.debug_log is not None:
                 simulator.debug_log.log_skill_use_blocked(

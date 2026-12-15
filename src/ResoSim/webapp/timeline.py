@@ -13,6 +13,7 @@
 `Scenario.mean(seeds=[seed])` と一致することをテストで確かめている）。
 """
 
+import bisect
 import re
 
 from engine.debug_log import DebugLog
@@ -27,6 +28,7 @@ class TimelineLog(DebugLog):
         self.blocked = []       # (時刻, スキル, 理由)
         self.skipped = []       # (時刻, スキル, 理由, 待っている間に諦めたか)
         self.activities = []    # (時刻, start/switch/finish/cancel, スキル, 種類)
+        self.derived = []       # (時刻, 派生スキル, 次の操作を待たせる時刻)
         self.buffs = []         # (時刻, apply/expire, ActiveModifier)
         self.resources = []     # (時刻, 名前, 現在値, 上限)
         self.attacks = []       # (時刻, スキル, ダメージ, 会心, 幸運)
@@ -48,6 +50,9 @@ class TimelineLog(DebugLog):
 
     def log_activity(self, now, action, activity, reason=""):
         self.activities.append((now, action, activity.skill, activity.kind.value))
+
+    def log_derived_press(self, now, skill, until):
+        self.derived.append((now, skill, until))
 
     def log_buff_change(self, now, action, active_modifier):
         self.buffs.append((now, action, active_modifier))
@@ -72,6 +77,11 @@ BUFF_LABELS = {
     "SpecialHitStack": "特殊攻撃のスタック",
     "LifestealBuff": "HP吸収",
     "HpWaveStack": "極・HP変動",
+}
+
+# 段階を持つバフ（`属性` の値の推移をリソースと同じ折れ線で出す）: クラス名 → (名前, 表示名, 上限, 属性)
+LEVEL_BUFFS = {
+    "FormlessRankBuff": ("formless_rank", "双炎ランク（6=S）", 6, "rank"),
 }
 
 BLOCK_REASONS = {
@@ -117,6 +127,12 @@ def _buff_label(modifier, skill_names):
         head = re.split(r"[（(。、,:：\n]", doc, maxsplit=1)[0].strip()
         if 0 < len(head) <= 24:
             return head
+    if outer != cls.__name__:   # アビリティの内部クラスのバフ（`FormlessCombo.Stack`）はアビリティの名前
+        import sys
+        owner = getattr(sys.modules.get(cls.__module__), outer, None)
+        head = re.split(r"[（(。、,:：\n]", ((owner.__doc__ if owner else "") or "").strip(), maxsplit=1)[0].strip()
+        if 0 < len(head) <= 24:
+            return head
     return cls.__qualname__
 
 
@@ -135,6 +151,19 @@ def _intervals(events, end):
     if count > 0 and start is not None:
         result.append([round(start, 3), round(end, 3), peak])
     return result
+
+
+def _covered(spans):
+    """並べた区間 [(開始, 終了)] の和集合の長さ（重なりは1回だけ数える）。"""
+    total, cur = 0.0, None
+    for a, b in spans:
+        if cur is None or a > cur:
+            total += b - a
+            cur = b
+        elif b > cur:
+            total += b - cur
+            cur = b
+    return total
 
 
 def timeline(data, seed=0):
@@ -176,11 +205,16 @@ def timeline(data, seed=0):
     # ---- スキル：押した手・追加発動・実行の区間
     lanes = {}
 
+    # 押して出す派生スキル（クリムゾンインパクト・最後の一撃・クリムゾンブロウ）も押した手のレーンに出す。
+    # 発動の区間を持つ（＝追加発動ではなく押して出した）装備していないスキル（ラースアクスの2〜4段目）も押した手にする
+    derived = {_skill_label(skill)[0] for _, skill, _ in log.derived}
+    derived |= {_skill_label(skill)[0] for _, _, skill, _ in log.activities}
+
     def lane(skill):
         name, label = _skill_label(skill)
         if name not in lanes:
             lanes[name] = {
-                "name": name, "label": label, "pressed": name in equipped,
+                "name": name, "label": label, "pressed": name in equipped or name in derived,
                 "uses": [], "spans": [], "blocked": [], "skipped": [], "damage": 0.0, "hits": 0,
             }
         return lanes[name]
@@ -202,6 +236,13 @@ def timeline(data, seed=0):
             lane(skill)["spans"].append([round(start, 3), round(time, 3), old + ("" if action == "finish" else "-cancel")])
     for key, (start, kind) in open_spans.items():
         lanes[key]["spans"].append([round(start, 3), round(end, 3), kind])
+    # 派生スキルは Activity が立たないので、次の操作を待たせる時刻までを発動の区間にする
+    # （その前に別の手を押していればそこまで）
+    pressed_uses = sorted(t for t, skill in log.uses if _skill_label(skill)[0] in equipped | derived)
+    for time, skill, until in log.derived:
+        index = bisect.bisect_right(pressed_uses, time + 1e-9)
+        stop = min(until, pressed_uses[index]) if index < len(pressed_uses) else until
+        lane(skill)["spans"].append([round(time, 3), round(min(stop, end), 3), "cast"])
     for time, skill, reason in log.blocked:
         entry = lane(skill)
         if len(entry["blocked"]) < 400:
@@ -241,6 +282,19 @@ def timeline(data, seed=0):
         key = f"{cls.__module__}.{cls.__qualname__}"
         buff_labels.setdefault(key, _buff_label(active.modifier, skill_names))
         buff_events.setdefault(key, []).append((time, 1 if action == "apply" else -1))
+    levels = {}
+    for time, action, active in log.buffs:
+        spec = LEVEL_BUFFS.get(type(active.modifier).__name__)
+        if spec is None:
+            continue
+        name, label, maximum, attribute = spec
+        entry = levels.setdefault(name, {"name": name, "label": label, "maximum": maximum, "points": [[0.0, 0]]})
+        value = getattr(active.modifier, attribute) if action == "apply" else 0
+        points = entry["points"]
+        if points[-1][0] == round(time, 3):   # 付け直し（同じ時刻の失効と付与）は付与の値
+            points[-1][1] = value
+        else:
+            points.append([round(time, 3), value])
     buffs = [
         {"key": key, "label": buff_labels[key], "spans": _intervals(events, end)}
         for key, events in buff_events.items()
@@ -266,10 +320,11 @@ def timeline(data, seed=0):
         else:
             points.append([round(time, 3), current])
     resources = [s for s in series.values() if len(s["points"]) > 1]
+    resources += [s for s in levels.values() if len(s["points"]) > 1]
 
     pressed = sorted((l for l in lanes.values() if l["pressed"]), key=lambda l: l["uses"][0] if l["uses"] else 1e9)
     procs = sorted((l for l in lanes.values() if not l["pressed"]), key=lambda l: -l["damage"])
-    busy = sum(b - a for l in pressed for a, b, _ in l["spans"])
+    busy = _covered(sorted((a, b) for l in pressed for a, b, _ in l["spans"]))
     return {
         "seed": int(seed),
         "end": end, "first_hit": first_hit, "duration": scenario.duration,

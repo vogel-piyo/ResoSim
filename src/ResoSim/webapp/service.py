@@ -78,6 +78,7 @@ def _template_info(tpl):
         "template_target_label": template_target_label(tpl),
         "start_label": tpl.start_label,
         "uses_season_strength": bool(getattr(season, "uses_season_strength", False)),
+        "start_resources": battle_options(tpl.job)["start_resources"],
         "imagines": [
             {"name": n, "display_name": SKILL_DISPLAY_NAMES.get(n, n), "rarity": rarity(n)} for n in names
         ],
@@ -171,16 +172,22 @@ def battle_argument(battle):
     )
 
 
-def battle_options():
+def battle_options(job=None):
+    """戦闘の条件の選択肢。`job` を渡すと開始状態はそのジョブのものだけ（炎舞ゲージは炎舞・双炎ランクは双炎型）。"""
     from optimizer.battle import (
-        DEFAULT_RANK, ENEMY_DEFAULTS, MAX_DURATION, RANK_LABELS, RANKS, START_RESOURCES, TARGET_KINDS,
+        DEFAULT_RANK, ENEMY_DEFAULTS, MAX_DURATION, RANK_LABELS, RANKS, START_COUNTS, START_RESOURCES, TARGET_KINDS,
+        start_resources,
     )
+
+    names = list(START_RESOURCES) if job is None else start_resources(job)
 
     return {
         "targets": [{"name": n, "label": label} for n, label in TARGET_KINDS.items()],
         "ranks": [{"name": n, "label": RANK_LABELS[n]} for n in RANKS], "default_rank": DEFAULT_RANK,
         "enemy_defaults": ENEMY_DEFAULTS, "max_duration": MAX_DURATION,
-        "start_resources": [{"name": n, "label": label} for n, label in START_RESOURCES.items()],
+        "start_resources": [
+            {"name": n, "label": START_RESOURCES[n], "count": START_COUNTS.get(n)} for n in names
+        ],
     }
 
 

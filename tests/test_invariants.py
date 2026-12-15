@@ -105,6 +105,7 @@ from game_data.skills.twin_striker_crimson import (
     try_trigger_flame_spin,
 )
 from game_data.jobs.twin_striker_crimson import TWIN_STRIKER_CRIMSON
+from game_data.jobs.twin_striker_formless import TWIN_STRIKER_FORMLESS
 from game_data.factor_patterns.registry import NO_PSYCHOSCOPE
 from game_data.lookup import resolve
 from game_data.modules.module import (
@@ -123,13 +124,13 @@ from model.damage_context import NO_SKILL, DamageContext
 from model.final_stat import FinalStat
 from model.working_stat import WorkingStat
 from model.modifier import Modifier
-from scenarios import twin_striker_crimson, twin_striker_crimson_oath
+from scenarios import twin_striker_crimson, twin_striker_crimson_oath, twin_striker_formless
 from scenarios.base_stat import BARE_STAT, BASE_STAT
 from game_data.consumables import CONSUMABLE_REGISTRY, FOOD, POTION
 from game_data.skills.common import MukuScout
 
 
-ALL_JOBS = (TWIN_STRIKER_CRIMSON,)
+ALL_JOBS = (TWIN_STRIKER_CRIMSON, TWIN_STRIKER_FORMLESS)
 
 # 魔法・氷のジョブ（攻撃の種類・属性・メインステータスで行き先が変わることを確かめるための、炎舞を書き換えたもの）
 MAGIC_JOB = dataclasses.replace(
@@ -148,6 +149,7 @@ _JOB_ID_BY_MAIN_STAT = {
 ALL_SCENARIOS = (
     twin_striker_crimson.SCENARIO,
     twin_striker_crimson_oath.SCENARIO,
+    twin_striker_formless.SCENARIO,
 )
 
 
@@ -2436,23 +2438,54 @@ class TwinStrikerCrimsonSkillInvariantTest(unittest.TestCase):
         self.assertEqual(len(uses), 1)
         self.assertAlmostEqual(uses[0], gap, places=9)
 
-    def test_swing_cannot_be_cancelled_too_early_or_after_its_hit(self):
-        """押した直後（`CANCEL_MIN_GAP` より前）と最初のヒットの後は中止できず、別のスキルは出ない
-        （ヒット・霊火もいつもどおり出る）。"""
+    def test_swing_cannot_be_cancelled_too_early(self):
+        """押した直後（`CANCEL_MIN_GAP` より前）は中止できず、別のスキルは出ない（ヒット・霊火もいつもどおり出る）。"""
+        if BlazingSwing.CANCEL_MIN_GAP <= 0:
+            self.skipTest("最短の秒が0")
+        hits, uses, energy = self._swing_then(self._simulator(), BlazingSwing.CANCEL_MIN_GAP / 2)
+        self.assertEqual(hits, 1)
+        self.assertEqual(energy, BlazingSwing.FRAME_ENERGY)
+        self.assertEqual(uses, [])
+
+    def test_swing_cancelled_after_its_hit_keeps_the_hit(self):
+        """段のヒットの後に別のスキルを押すと、出たヒットと霊火はそのままで、そのスキルがすぐ出る。"""
         simulator = self._simulator()
         first_hit = (
             simulator.timing.for_skill(simulator, simulator.character.skill("blazing_swing")).activation_time
             * BlazingSwing.STAGES[0][0].at
         )
-        gaps = (first_hit + 0.01,)
-        if BlazingSwing.CANCEL_MIN_GAP > 0:
-            gaps = (BlazingSwing.CANCEL_MIN_GAP / 2,) + gaps
-        for gap in gaps:
-            with self.subTest(gap=gap):
-                hits, uses, energy = self._swing_then(self._simulator(), gap)
-                self.assertEqual(hits, 1)
-                self.assertEqual(energy, BlazingSwing.FRAME_ENERGY)
-                self.assertEqual(uses, [])
+        gap = max(first_hit, BlazingSwing.CANCEL_MIN_GAP) + 0.01
+        hits, uses, energy = self._swing_then(self._simulator(), gap)
+        self.assertEqual(hits, 1)
+        self.assertEqual(energy, BlazingSwing.FRAME_ENERGY)
+        self.assertEqual(len(uses), 1)
+        self.assertAlmostEqual(uses[0], gap, places=9)
+
+    def test_second_stage_cancelled_between_its_hits_drops_the_rest(self):
+        """2段目（2ヒット）の1ヒット目の後に別のスキルを押すと、2ヒット目は出ない。スイングの発動は段の終わりまで続く。"""
+        simulator = self._simulator()
+        timing = simulator.timing.for_skill(simulator, simulator.character.skill("blazing_swing"))
+        second = BlazingSwing.STAGES[1]
+        between = (second[0].at + second[1].at) / 2 * timing.activation_time
+        self.assertGreater(second[1].at, 1.0)   # 2ヒット目は発動時間（1段目の長さ）より後
+        hits, uses = [], []
+        original = simulator.attack_resolver.resolve
+
+        def spy(sim, used, attack):
+            if used.name == "blazing_swing":
+                hits.append(sim.state.time)
+            return original(sim, used, attack)
+
+        simulator.attack_resolver.resolve = spy
+        self._run(simulator, [
+            SkillAction("blazing_swing"),
+            SkillAction("blazing_swing"),
+            SkillAction("burning_cross", delay=between, interrupt=True,
+                        on_accepted=lambda: uses.append(simulator.state.time)),
+            WaitAction(3),
+        ])
+        self.assertEqual(len(hits), 2)   # 1段目の1ヒット＋2段目の1ヒット目
+        self.assertEqual(len(uses), 1)
 
     def _script_run(self, steps):
         from scenarios.rotation_script import RotationScript, compile_script

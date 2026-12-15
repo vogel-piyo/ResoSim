@@ -15,9 +15,14 @@ from optimizer.spec import (
     BuildSpec, PieceSpec, Template, factor_capacities, register_template, template,
 )
 from scenarios import twin_striker_crimson as crimson
+from scenarios import twin_striker_formless as formless
+from scenarios.rotation_script import RotationScript
 from game_data.ability_patterns.twin_striker_crimson import TWIN_STRIKER_CRIMSON_ABILITY_TREE
+from game_data.ability_patterns.twin_striker_formless import TWIN_STRIKER_FORMLESS_ABILITY_TREE
 from game_data.factor_patterns.dream_arrow_rain import DREAM_ARROW_RAIN
+from game_data.factor_patterns.element_symphony import ELEMENT_SYMPHONY
 from game_data.jobs.twin_striker_crimson import TWIN_STRIKER_CRIMSON as CRIMSON_JOB
+from game_data.jobs.twin_striker_formless import TWIN_STRIKER_FORMLESS as FORMLESS_JOB
 
 
 # 開始状態はすべてのリソースが100%（`crimson.setup`）。戦闘の条件の start_<リソース> で変えられる。
@@ -52,11 +57,43 @@ TWIN_STRIKER_CRIMSON_180 = register_template(replace(
 ))
 
 
+# 双炎型（`scenarios/twin_striker_formless.py`）。素のステータス・精錬・モジュールは炎舞と同じ。
+# 心相晶はステータスハーモニー（maxroll の S4 の推奨）
+TWIN_STRIKER_FORMLESS = register_template(Template(
+    name="s4_twin_striker_formless",
+    job=FORMLESS_JOB,
+    factor_pattern=ELEMENT_SYMPHONY,
+    ability_pattern=TWIN_STRIKER_FORMLESS_ABILITY_TREE,
+    stat=formless.STAT,
+    refinement=formless.REFINEMENT,
+    modules=formless.MODULES,
+    module_items=formless.MODULE_ITEMS,
+    rotation=formless.rotation,
+    rotation_script=formless.ROTATION,
+    rotation_moves=formless.ROTATION_MOVES,
+    rotation_wait_targets=formless.ROTATION_WAIT_TARGETS,
+    rotation_conditions=formless.ROTATION_CONDITIONS,
+    mastery_skills=formless.MASTERY_SKILLS,
+    mastery_moves=formless.MASTERY_MOVES,
+    rotation_step_skills=formless.ROTATION_STEP_SKILLS,
+    setup=formless.setup,
+    start_label=formless.SETUP_LABEL,
+    duration=60,
+    imagines=imagine_names(),
+))
+
+TWIN_STRIKER_FORMLESS_180 = register_template(replace(
+    TWIN_STRIKER_FORMLESS, name="s4_twin_striker_formless_180", duration=180,
+))
+
+
 # ---- 因子パターン（祈願心相晶）の差し替え ---------------------------------
 # テンプレートは因子パターンを1つ持つので、パターンごとのテンプレートを `<テンプレート>@<パターン>` の
 # 名前で作っておく（ワーカープロセスは名前で引くので、import の時点で全部登録する）。
 
-BASE_TEMPLATES = (TWIN_STRIKER_CRIMSON, TWIN_STRIKER_CRIMSON_180)
+BASE_TEMPLATES = (
+    TWIN_STRIKER_CRIMSON, TWIN_STRIKER_CRIMSON_180, TWIN_STRIKER_FORMLESS, TWIN_STRIKER_FORMLESS_180,
+)
 
 
 def pattern_template_name(base_name, pattern_id):
@@ -404,6 +441,100 @@ def crimson_start(template_name=TWIN_STRIKER_CRIMSON_180.name):
     )
 
 
+FORMLESS_PRESET = "s4_twin_striker_formless_320_3min"
+
+
+# 双炎型のプリセットの出発点: `scenarios/twin_striker_formless.py` のビルドから `optimize.py` で最適化した結果（料理・薬、装備、
+# 心相儀の分岐、因子、映痕、マスタリースキル（バーニングギア → イグニッション）、ローテーション。アビリティは元のまま）
+FORMLESS_START_SKILLS = ('wandering_traveler', 'heaven_sky', 'twin_rush', 'wrath_axe', 'axe_spiral', 'ignition', 'energy_reflux')
+FORMLESS_START_SELECTIONS = (1, 2, 0, 1, 0)
+FORMLESS_START_FACTORS = (
+    'twin_striker_s4_sixth_x1_g3',
+    'twin_striker_s4_sixth_x2_g3',
+    'twin_striker_s4_class_stasis_x2_g3',
+    'twin_striker_s4_singularity_x1_g3',
+    's4_stasis_x1_g3',
+)
+FORMLESS_START_CONSUMABLES = ('s4_food_atk_335', 's4_fire_strength_3200')
+FORMLESS_START_IMPRINTS = (
+    'element_atk_fire:132',
+    'element_atk_fire:132',
+    'element_atk_fire:132',
+    'element_atk_fire:132',
+    'element_atk_fire:132',
+    'element_atk_fire:132',
+    'season_damage:0.022',
+    'season_damage:0.022',
+    'season_damage:0.022',
+    'season_damage:0.022',
+    'ts_eruption:0.07',
+    'ts_eruption:0.07',
+    'ts_eruption:0.07',
+    'ts_eruption:0.07',
+    'ts_eruption:0.07',
+    'ts_eruption:0.07',
+    'ts_eruption:0.07',
+    'ts_eruption:0.07',
+    'ts_eruption:0.07',
+    'ts_eruption:0.07',
+)
+FORMLESS_START_EQUIPMENT = (
+    PieceSpec(slot='weapon', level=270, kind='raid', sub_stats=(), rare_stat='raid_fire_bonus', gem='s4_hajime', gem_grade='kiwami', series=None, completeness=100, quality='gold', mods=()),
+    PieceSpec(slot='head', level=270, kind='kyomou', sub_stats=('versatility',), rare_stat=None, gem='s4_clock_gazer', gem_grade='kiwami', series='kyoshoku', completeness=100, quality='gold', mods=()),
+    PieceSpec(slot='body', level=270, kind='kyomou', sub_stats=('luck',), rare_stat=None, gem='s4_clock_gazer', gem_grade='kiwami', series='kyoshoku', completeness=100, quality='gold', mods=()),
+    PieceSpec(slot='arms', level=320, kind='kyoku', sub_stats=('mastery', 'luck', 'luck'), rare_stat='armor_attack_speed_up', gem='s4_clock_gazer', gem_grade='kiwami', series=None, completeness=100, quality='gold', mods=()),
+    PieceSpec(slot='legs', level=320, kind='kyoku', sub_stats=('luck', 'versatility', 'mastery'), rare_stat='max_hp_up', gem='s4_clock_gazer', gem_grade='kiwami', series=None, completeness=100, quality='gold', mods=()),
+    PieceSpec(slot='earring', level=320, kind='kyoku', sub_stats=('luck', 'versatility', 'mastery'), rare_stat='boss_damage_up', gem='s4_hajime', gem_grade='kiwami', series=None, completeness=100, quality='gold', mods=()),
+    PieceSpec(slot='necklace', level=320, kind='kyoku', sub_stats=('mastery', 'luck', 'mastery'), rare_stat='boss_damage_up', gem='s4_hajime', gem_grade='kiwami', series=None, completeness=100, quality='gold', mods=()),
+    PieceSpec(slot='ring', level=320, kind='kyoku', sub_stats=('mastery', 'versatility', 'mastery'), rare_stat='boss_damage_up', gem='s4_hajime', gem_grade='kiwami', series=None, completeness=100, quality='gold', mods=()),
+    PieceSpec(slot='bracelet_left', level=320, kind='kyoku', sub_stats=('mastery', 'luck', 'mastery'), rare_stat='max_hp_up', gem='s4_providence_eye', gem_grade='kiwami', series=None, completeness=100, quality='gold', mods=()),
+    PieceSpec(slot='bracelet_right', level=320, kind='kyoku', sub_stats=('mastery', 'luck', 'mastery'), rare_stat='max_hp_up', gem='s4_providence_eye', gem_grade='kiwami', series=None, completeness=100, quality='gold', mods=()),
+    PieceSpec(slot='charm', level=320, kind='kyoku', sub_stats=('mastery', 'luck', 'mastery'), rare_stat='boss_damage_up', gem='s4_providence_eye', gem_grade='kiwami', series=None, completeness=100, quality='gold', mods=()),
+)
+FORMLESS_START_ROTATION = RotationScript(
+    steps=(
+        ('imagines',),
+        ('use', 'twin_rush'),
+        ('press', 'axe_spiral'),
+        ('wait_until', ('not', ('channeling', 'axe_spiral'))),
+        ('use', 'vortex_impact'),
+        ('press', 'axe_spiral'),
+        ('wait_until', ('not', ('channeling', 'axe_spiral'))),
+        ('use', 'vortex_impact'),
+        ('press', 'wrath_axe'),
+        ('use', 'ignition'),
+        ('crimson_blow',),
+        ('wrath_axe',),
+        ('press', 'spiral_blow'),
+        ('wrath_axe',),
+        ('imagines',),
+        ('wrath_axe',),
+        ('imagines',),
+        ('press', 'axe_spiral'),
+        ('wait_until', ('not', ('channeling', 'axe_spiral'))),
+    ),
+    loop_from=7,
+)
+
+
+def formless_start(template_name=TWIN_STRIKER_FORMLESS_180.name):
+    """双炎型のプリセットの出発点: `scenarios/twin_striker_formless.py` のビルドを最適化した結果（`FORMLESS_START_*`）。
+
+    アビリティ・精錬・モジュールはシナリオのビルドのまま。
+    """
+    return BuildSpec(
+        template=template_name,
+        abilities=frozenset(formless.ABILITIES),
+        skills=FORMLESS_START_SKILLS,
+        factor_selections=FORMLESS_START_SELECTIONS,
+        factors=FORMLESS_START_FACTORS,
+        imprints=FORMLESS_START_IMPRINTS,
+        equipment=FORMLESS_START_EQUIPMENT,
+        consumables=FORMLESS_START_CONSUMABLES,
+        rotation=FORMLESS_START_ROTATION,
+    )
+
+
 PRESETS = {
     PRESET: Preset(
         name=PRESET,
@@ -412,6 +543,15 @@ PRESETS = {
             "ラーヴァの代わりにバーニングギア"
         ),
         start=crimson_start(),
+        levels=LEVELS_320,
+    ),
+    FORMLESS_PRESET: Preset(
+        name=FORMLESS_PRESET,
+        description=(
+            "双炎型：極320（武器・頭部・胴部はレイド270）・3分間・流浪の旅人＋ヘヴンスカイ・ステータスハーモニー・"
+            "マスタリースキルはイグニッション（出発点は仮のビルドを最適化したもの）"
+        ),
+        start=formless_start(),
         levels=LEVELS_320,
     ),
 }

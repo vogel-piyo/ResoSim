@@ -414,6 +414,8 @@ def use_crimson_impact(simulator):
     skill = CrimsonImpact()
     timing = simulator.timing.for_skill(simulator, skill)
     state.busy_until = max(state.busy_until, state.time + timing.activation_time)
+    if simulator.debug_log is not None:
+        simulator.debug_log.log_derived_press(state.time, skill, state.time + timing.activation_time)
     state.last_pressed = skill   # 押して出す手（ブレイズスイングの段が1段目に戻る）
     simulator.trigger_skill(skill)
     return True
@@ -931,6 +933,8 @@ def fire_final_strike(simulator, crits):
     skill = FinalStrike(crits)
     timing = simulator.timing.for_skill(simulator, skill)
     state.busy_until = max(state.busy_until, state.time + timing.activation_time)
+    if simulator.debug_log is not None:
+        simulator.debug_log.log_derived_press(state.time, skill, state.time + timing.activation_time)
     state.last_pressed = skill
     simulator.trigger_skill(skill)
 

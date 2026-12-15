@@ -1,6 +1,6 @@
 """Rust の戦闘が Python とビット単位で同じ値を出すかを、色々な候補ビルドで確かめる。
 
-    python -m native_sim.verify [候補の数] [seed の数] [--kinds abilities,imagines,...] [--seed N] [--mode totals|detail|probe|shadow|expected]
+    python -m native_sim.verify [候補の数] [seed の数] [--kinds abilities,imagines,...] [--seed N] [--mode totals|detail|probe|shadow|expected] [--preset 名前]
 
 プリセットの出発点から、最適化が動かすもの（アビリティ・イマジン・マスタリースキル・心相晶の投影と分岐・因子・
 映痕・料理と薬・ローテーション・戦闘の条件）をランダムに変えた候補を作り、`run_seeds`（Python）と
@@ -24,7 +24,7 @@ KINDS = ("start", "abilities", "imagines", "mastery", "patterns", "factors", "ro
 def _optimizer():
     from optimizer import presets
     from optimizer.optimizer import Optimizer
-    preset = presets.PRESETS[presets.PRESET]
+    preset = presets.PRESETS[os.environ.get("RESOSIM_VERIFY_PRESET") or presets.PRESET]
     return Optimizer(preset, evaluator=None, log=lambda *a: None), preset
 
 
@@ -75,6 +75,7 @@ def make_candidates(count, kinds, rng):
              ("count", rng.randint(1, 5)), ("hp", rng.choice([1e6, 5e7, 3e8])), ("adaptability", 0.5)),
             (("duration", rng.choice([60, 120])),),
             (("start_crimson_gauge", rng.choice([0.0, 0.5, 0.95])), ("start_frame_energy", rng.choice([0.0, 1.0]))),
+            (("start_formless_rank", rng.choice([1 / 6, 0.5, 1.0])),),
         ]
         from optimizer.battle import normalize
         try:
@@ -280,8 +281,11 @@ def main(argv=None):
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--mode", default="totals", choices=("totals", "detail", "probe", "shadow", "expected"),
                         help="比べるもの: 合計・スキル別の内訳（GUI）・出た手・影の評価・期待値の1本道")
+    parser.add_argument("--preset", default=None, help="候補を作るプリセット（既定は presets.PRESET）")
     parser.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     args = parser.parse_args(argv)
+    if args.preset:
+        os.environ["RESOSIM_VERIFY_PRESET"] = args.preset
     rng = random.Random(args.seed)
     kinds = args.kinds.split(",")
     items = make_candidates(args.count, kinds, rng)

@@ -22,6 +22,11 @@ from scenarios import (
     twin_striker_crimson_320_purple,
     twin_striker_crimson_5dummies,
     twin_striker_crimson_oath,
+    twin_striker_formless,
+    twin_striker_formless_320,
+    twin_striker_formless_320_x1,
+    twin_striker_formless_320_x2_lv65,
+    twin_striker_formless_320_sixth_x3,
 )
 
 
@@ -30,12 +35,17 @@ SCENARIOS = {
     for scenario in (
         twin_striker_crimson.SCENARIO,
         twin_striker_crimson_oath.SCENARIO,
+        twin_striker_formless.SCENARIO,
         # 実測を再現するシナリオ
         twin_striker_crimson_320_purple.SCENARIO,
         twin_striker_crimson_5dummies.SCENARIO,
         twin_striker_crimson_320_final_strike.SCENARIO,
         twin_striker_crimson_320_gold.SCENARIO,
         twin_striker_crimson_320_gold_genmu.SCENARIO,
+        twin_striker_formless_320.SCENARIO,
+        twin_striker_formless_320_x1.SCENARIO,
+        twin_striker_formless_320_x2_lv65.SCENARIO,
+        twin_striker_formless_320_sixth_x3.SCENARIO,
     )
 }
 

@@ -5,7 +5,7 @@
   コマンドは軽い python に差し替える
 - サーバーの API（書き込みの独自ヘッダー・Host の確認・静的ファイル）
 - 最適化の条件（`webapp/conditions.py`）: 保存した条件が確かめられ、`optimize.py` の引数（`--levels` など）に直ること
-- ビルド編集（`webapp/builds.py`）: ビルドの JSON が全プリセットで往復すること、選択肢と配置（炎舞の木は
+- ビルド編集（`webapp/builds.py`）: ビルドの JSON が全プリセットで往復すること、選択肢と配置（炎舞・双炎型の木は
   ゲーム画面の配置が全ノードにあり重ならない）、組めるかの判定、シミュレーションが `Scenario.mean()` と同じこと、
   保存
 """
@@ -643,6 +643,22 @@ class BuildEditorTest(unittest.TestCase):
                     for c in n["children"]:
                         self.assertGreater(y[c], y[n["id"]], (n["id"], c))
 
+    def test_formless_trees_use_the_in_game_layout(self):
+        """双炎型の木もゲーム画面の配置（列0〜6）。子は親と同じ行か下にある（横につながるノードがある）。"""
+        for template in ("s4_twin_striker_formless", "s4_twin_striker_formless_180"):
+            with self.subTest(template=template):
+                tree = builds.catalog(template)["abilities"]
+                self.assertTrue(tree["from_game"])
+                self.assertEqual(tree["columns"], 7)
+                self.assertFalse(tree["half_markers"])
+                positions = [(n["x"], n["y"]) for n in tree["nodes"]]
+                self.assertEqual(len(set(positions)), len(positions))
+                self.assertTrue(all(0 <= x < 7 for x, _ in positions))
+                y = {n["id"]: n["y"] for n in tree["nodes"]}
+                for n in tree["nodes"]:
+                    for c in n["children"]:
+                        self.assertGreaterEqual(y[c], y[n["id"]], (n["id"], c))
+
     def test_oath_patterns_map_onto_the_skeleton(self):
         cat = builds.catalog("s4_twin_striker_crimson")
         steps = {s["step"]: s for s in cat["oath_layout"]["steps"]}
@@ -929,6 +945,101 @@ class BuildEditorTest(unittest.TestCase):
             marks = [label for _, label in lane["skipped"] if label == entry["reason"]]
             self.assertEqual(len(marks), entry["count"])
         self.assertIn(timeline.SKIP_REASONS["cost"], [entry["reason"] for entry in data["skipped"]])
+        json.dumps(data)
+
+    FORMLESS = "s4_twin_striker_formless_320_3min"
+
+    def test_timeline_shows_derived_presses_as_spans(self):
+        """押して出す派生スキル（クリムゾンブロウ）も押した手のレーンに出て、1回ごとに発動の区間を持つ。"""
+        spec = builds.preset_build(self.FORMLESS)["spec"]
+        data = timeline.timeline(spec, seed=0)
+        lanes = {lane["name"]: lane for lane in data["lanes"]}
+        for name in ("crimson_blow", "crimson_blow_2"):
+            lane = lanes[name]
+            self.assertTrue(lane["pressed"])
+            self.assertTrue(lane["uses"])
+            self.assertEqual(len(lane["spans"]), len(lane["uses"]))
+            for (a, b, kind), use in zip(sorted(lane["spans"]), lane["uses"]):
+                self.assertAlmostEqual(a, use, places=3)
+                self.assertGreater(b, a)
+                self.assertEqual(kind, "cast")
+        self.assertLessEqual(data["busy"], data["end"])
+
+    def test_timeline_counts_every_pressed_activity_as_busy(self):
+        """続きの段（ラースアクスの2〜4段目）も押した手で、「操作している時間」は全レーンの発動の区間の和集合。"""
+        spec = builds.preset_build(self.FORMLESS)["spec"]
+        data = timeline.timeline(spec, seed=0)
+        lanes = {lane["name"]: lane for lane in data["lanes"]}
+        for name in ("wrath_axe_2", "wrath_axe_3", "wrath_axe_4"):
+            self.assertTrue(lanes[name]["pressed"])
+        spans = sorted((a, b) for lane in data["lanes"] for a, b, _ in lane["spans"])
+        covered, cur = 0.0, 0.0
+        for a, b in spans:
+            covered += max(0.0, b - max(a, cur))
+            cur = max(cur, b)
+        self.assertAlmostEqual(data["busy"], covered, places=6)
+
+    def test_formless_preset_evaluates_and_simulates(self):
+        spec = builds.preset_build(self.FORMLESS)["spec"]
+        result = builds.evaluate(spec)
+        self.assertTrue(result["ok"], result["error"])
+        self.assertEqual(result["ability_points"]["used"], result["ability_points"]["limit"])
+        sim = builds.simulate(spec, runs=2)
+        names = {s["name"] for s in sim["skills"]}
+        self.assertTrue({"eruption", "oni_bi", "axe_spiral"} <= names)
+
+    def test_start_state_choices_follow_the_job(self):
+        """戦闘の条件の開始状態: 炎舞ゲージは炎舞だけ、双炎ランク（0〜6）は双炎型だけ（ビルド画面・最適化の条件）。"""
+        def names(catalog):
+            return {r["name"]: r for r in catalog["start_resources"]}
+        formless = names(builds.catalog("s4_twin_striker_formless")["battle"])
+        crimson = names(builds.catalog("s4_twin_striker_crimson")["battle"])
+        self.assertEqual(formless["formless_rank"]["count"], 6)
+        self.assertNotIn("crimson_gauge", formless)
+        self.assertIn("crimson_gauge", crimson)
+        self.assertNotIn("formless_rank", crimson)
+        scopes = {s["job_id"]: names(s) for s in service.options()["scopes"]}
+        self.assertIn("formless_rank", scopes["twin_striker_formless"])
+        self.assertNotIn("formless_rank", scopes["twin_striker_crimson"])
+
+    def test_formless_effects_are_offered_only_to_formless(self):
+        formless = {e["name"] for e in builds.catalog("s4_twin_striker_formless")["rotation"]["effects"]}
+        crimson = {e["name"] for e in builds.catalog("s4_twin_striker_crimson")["rotation"]["effects"]}
+        self.assertTrue({"formless_combo", "formless_starfire", "blaze", "formless_ending_flame"} <= formless)
+        self.assertNotIn("cross_rush", formless)
+        self.assertFalse({"formless_combo", "blaze"} & crimson)
+        spec = builds.preset_build(self.FORMLESS)["spec"]
+        script = spec["rotation"] or builds.catalog(spec["template"])["rotation"]["default"]
+        step = ["if", ["effect_stacks", "formless_combo", ">=", 3], ["press", "axe_spiral"]]
+        result = builds.evaluate(dict(spec, rotation={"steps": [*script["steps"], step], "loop_from": script["loop_from"]}))
+        self.assertTrue(result["ok"], result["error"])
+        self.assertIn("双炎[連撃]", result["rotation"]["steps"][-1]["text"])
+
+    def test_formless_effect_conditions_read_their_buffs(self):
+        """双炎型の効果の条件が、そのバフが付いたときに真になる（付かないなら待ち続けて何も出ない）。"""
+        from optimizer.spec import build_scenario
+        spec = builds.preset_build(self.FORMLESS)["spec"]
+        script = spec["rotation"] or builds.catalog(spec["template"])["rotation"]["default"]
+        for name in ("formless_combo", "blaze", "formless_ending_flame"):
+            with self.subTest(effect=name):
+                gated = dict(spec, rotation={"steps": [["wait_until", ["effect", name]], *script["steps"]], "loop_from": script["loop_from"] + 1})
+                plain = build_scenario(builds.spec_from_json(spec)).mean(seeds=[0]).total_damage
+                waited = build_scenario(builds.spec_from_json(gated)).mean(seeds=[0]).total_damage
+                self.assertGreater(waited, 0)
+                self.assertNotEqual(waited, plain)
+
+    def test_formless_timeline_names_buffs_and_shows_the_rank(self):
+        spec = builds.preset_build(self.FORMLESS)["spec"]
+        data = timeline.timeline(spec, seed=0)
+        labels = {b["label"] for b in data["buffs"]}
+        self.assertTrue({"双炎[連撃]", "終焉の焔", "灼炎", "双炎ランク"} <= labels, labels)
+        self.assertFalse([label for label in labels if "." in label])
+        rank = next(r for r in data["resources"] if r["name"] == "formless_rank")
+        self.assertEqual(rank["maximum"], 6)
+        values = [v for _, v in rank["points"]]
+        self.assertEqual(max(values), 6)
+        times = [t for t, _ in rank["points"]]
+        self.assertEqual(len(set(times)), len(times))   # 付け直しは1点にまとまる
         json.dumps(data)
 
     def test_inventory_keeps_only_readable_items(self):

@@ -12,6 +12,10 @@
 | `raging_flame_edge` | 怒炎狂鋭・一（スタック） | アビリティ |
 | `starfire` | 星火（スタック） | アビリティ |
 | `ending_flame` | 終焉の焔 | アビリティ |
+| `formless_combo` | 双炎[連撃]（スタック） | 双炎型のアビリティ |
+| `formless_starfire` | 星火（スタック） | 双炎型のアビリティ |
+| `blaze` | 灼炎（火属性ボーナス+10%） | 双炎型のアビリティ「クリムゾンブロウ」。クリムゾンブロウで付く |
+| `formless_ending_flame` | 終焉の焔 | 双炎型のアビリティ |
 | `arrow_rain_lingering` / `arrow_rain_gale` / `arrow_rain_specialist` | 余韻・疾風矢影・特化の矢（召喚後6秒） | 祈願心相晶「夢幻アローレイン」 |
 
 `jobs` はその効果が付きうるジョブの id の頭（None ならどのジョブでも）。GUI はビルドのジョブに合うものだけを
@@ -26,6 +30,9 @@ from dataclasses import dataclass
 
 from game_data.abilities.twin_striker_crimson import (
     CrossRushBuff, EndingFlameBuff, RagingFlameEdge1Stack, StarfireStack,
+)
+from game_data.abilities.twin_striker_formless import (
+    CrimsonBlowDerive, EndingFlame as FormlessEndingFlame, FormlessCombo, Starfire as FormlessStarfire,
 )
 from game_data.factor_patterns.dream_arrow_rain import GaleBuff, LingeringBuff, SpecialistBuff
 from game_data.skills.twin_striker_crimson import FlameAreaZone, LifestealBuff
@@ -43,6 +50,7 @@ class Effect:
 
 
 _CRIMSON = ("twin_striker_crimson",)
+_FORMLESS = ("twin_striker_formless",)
 
 EFFECTS = {
     "cross_rush": Effect("クロスラッシュ", CrossRushBuff, _CRIMSON),
@@ -51,6 +59,10 @@ EFFECTS = {
     "raging_flame_edge": Effect("怒炎狂鋭・一", RagingFlameEdge1Stack, _CRIMSON, stacks=True),
     "starfire": Effect("星火", StarfireStack, _CRIMSON, stacks=True),
     "ending_flame": Effect("終焉の焔", EndingFlameBuff, _CRIMSON),
+    "formless_combo": Effect("双炎[連撃]", FormlessCombo.Stack, _FORMLESS, stacks=True),
+    "formless_starfire": Effect("星火", FormlessStarfire.Stack, _FORMLESS, stacks=True),
+    "blaze": Effect("灼炎", CrimsonBlowDerive.Blaze, _FORMLESS),
+    "formless_ending_flame": Effect("終焉の焔", FormlessEndingFlame.Buff, _FORMLESS),
     "arrow_rain_lingering": Effect("余韻（夢幻アローレイン）", LingeringBuff),
     "arrow_rain_gale": Effect("疾風矢影（夢幻アローレイン）", GaleBuff),
     "arrow_rain_specialist": Effect("特化の矢（夢幻アローレイン）", SpecialistBuff),

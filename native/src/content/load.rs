@@ -60,9 +60,10 @@ fn expected_hooks(behaviour: &str) -> Option<&'static [&'static str]> {
         "InfiniteThoughtLateChant" | "BeatPerformerResonance" => &["modify_raw", "on_battle_start"],
         "BeatPerformerFinale" | "AllyImagine" => &["on_battle_start"],
         // スキル
-        "BlazingSwing" => &["attacks_for", "cancelable_by", "on_use", "on_finish"],
+        "BlazingSwing" => &["attacks_for", "cancelable_by", "activation_length", "on_use", "on_finish", "on_cancel"],
         "BlazeAxe" => &["on_hit"],
-        "VortexImpact" | "BurningGear" => &["on_use"],
+        "VortexImpact" => &["on_use"],
+        "BurningGear" => &["on_finish"],
         "BurningRush" => &["can_use", "on_use", "on_channel_tick", "on_cancel", "on_channel_end"],
         "BurningCross" => &["on_hit", "costs_for", "on_use"],
         "Ignition" | "TwinRush" => &["on_finish"],
@@ -75,7 +76,7 @@ fn expected_hooks(behaviour: &str) -> Option<&'static [&'static str]> {
         "FlameArea" => &["hit_is_live"],
         "WrathAxe" => &["on_use", "on_finish"],
         "WrathAxeStage" => &["attacks_for", "can_use", "on_use", "on_finish"],
-        "AxeSpiral" => &["can_use", "on_finish", "on_channel_tick"],
+        "AxeSpiral" => &["cancelable_by", "can_use", "on_use", "on_finish", "on_channel_tick", "on_cancel", "on_channel_end"],
         "Imagine" | "ElementBonusImagine" | "Denvel" | "GoblinKing" | "Dogolman" | "GoblinGuard"
         | "EclipseBloomShade" | "PhantomBloomWreck" => &["modify_raw", "modify_final", "on_use"],
         "Predator" => &["modify_raw", "modify_final", "modify_settled", "on_hit", "on_use"],
@@ -94,12 +95,49 @@ fn expected_hooks(behaviour: &str) -> Option<&'static [&'static str]> {
         "ValleyHunter" => &["modify_raw", "modify_final", "on_cast", "can_use", "on_use"],
         "ImagineProc" | "TonatiuhEcho" => &[],
         "MoonCurse" => &["modify_settled"],
+        // 双炎型（`formless.rs`）
+        "FormlessRank" => &["modify_raw", "modify_final", "on_hit", "on_cast"],
+        "TwinStrikerFormlessPassive" => &["modify_raw", "modify_final", "modify_settled", "on_hit", "on_cast", "on_resource_gain", "adjust_target_damages"],
+        "FormlessRankBuff" | "CrimsonBlowDerive.Blaze" | "FormlessEndingFlame.Buff" | "FormlessCombo.Stack"
+        | "FormlessGenmuTwoPiece.Stack" | "FormlessGenmuFourPiece.Buff" => &["modify_active_final"],
+        "FormlessStarfire.Stack" | "S4FormlessTwoPiece.Buff" => &["modify_active_raw"],
+        "FlameAxePact" => &["modify_final", "on_cast"],
+        "FlameWheelReturn" => &["on_formless_rank_gain"],
+        "SpiritFireReturn" | "HellfireMeteor" | "FormlessEndingFlame" | "S4FormlessTwoPiece" => &["on_cast"],
+        "CrimsonBlowDerive" => &["on_cast", "on_formless_rank_gain", "on_burning_gear_finish"],
+        "EruptionBreakLuck" | "JakumetsuHellfire" | "SupremeBattlefield" | "LuckyBlade" | "EruptionFlame"
+        | "EruptionCombo" | "EruptionLucky" | "FormlessKyoshokuTwoPiece" => &["modify_final"],
+        "EruptionLuck" => &["modify_final", "eruption_luck_bonus"],
+        "FormlessStrengthSoul" | "FormlessKyoshokuFourPiece" => &["modify_raw"],
+        "FlameAssault" | "Inferno" | "FormlessCombo" | "FormlessStarfire" | "FormlessGenmuTwoPiece" | "FormlessGenmuFourPiece" => &["on_hit"],
+        "DoubleInferno" => &["on_hit", "on_cast"],
+        "SixthSenseX3" => &["on_hit"],
+        "FlareBurstInferno" => &["on_oni_bi_applied"],
+        "BurnAcceleration" | "S4FormlessFourPiece" => &["on_cast", "on_formless_rank_gain"],
+        "SpiralBlow" => &["on_finish"],
+        "CrimsonBlow" | "CrimsonBlowStage2" | "EnergyReflux" => &["on_finish"],
+        "OniBi" => &[],
+        "FlareBurst" => &["modify_final", "on_finish"],
+        "HellfireMeteorStrike" => &["modify_final"],
         _ => return None,
     })
 }
 
+/// 双炎型のアビリティのうち、炎舞のアビリティと短い名前が同じもの
+fn formless_behaviour(full: &str, behaviour: &str) -> String {
+    if full.contains("twin_striker_formless") {
+        for name in ["Starfire", "EndingFlame"] {
+            if behaviour == name || behaviour.starts_with(&format!("{name}.")) { return format!("Formless{behaviour}"); }
+        }
+    }
+    behaviour.to_string()
+}
+
+/// ビットを持たないフックのうち、それだけでも振る舞いが要るもの
+const FORMLESS_ONLY_HOOKS: &[&str] = &["on_formless_rank_gain", "on_burning_gear_finish", "on_oni_bi_applied", "eruption_luck_bonus"];
+
 fn check_hooks(info: &ClassInfo) -> Res<String> {
-    let behaviour = short(&info.behaviour).to_string();
+    let behaviour = formless_behaviour(&info.behaviour, short(&info.behaviour));
     let Some(expected) = expected_hooks(&behaviour) else {
         return unsupported(format!("未対応のクラス: {} ({})", info.name, info.behaviour));
     };
@@ -224,6 +262,12 @@ impl<'j> Loader<'j> {
             "ImagineProc" => SBeh::ImagineProc { source: NO_NAME },
             "MoonCurse" => SBeh::MoonCurse { source: NO_NAME },
             "TonatiuhEcho" => SBeh::Plain,
+            "SpiralBlow" => SBeh::SpiralBlow,
+            "CrimsonBlow" | "CrimsonBlowStage2" => SBeh::CrimsonBlow,
+            "EnergyReflux" => SBeh::EnergyReflux,
+            "OniBi" => SBeh::OniBi,
+            "FlareBurst" => SBeh::FlareBurst { damage_up: 0.0 },
+            "HellfireMeteorStrike" => SBeh::HellfireMeteorStrike { genmou: 0.0 },
             b if IMAGINE_BEHAVIOURS.contains(&b) => self.imagine_beh(b, info)?,
             _ => return unsupported(format!("未対応のスキル: {behaviour}")),
         })
@@ -495,7 +539,7 @@ impl<'j> Loader<'j> {
             "SixthSenseX7" => Beh::SixthSenseX7 { per: p.f("PER_EXTRA_TARGET"), max: p.f("MAX_BONUS") },
             "SixthSenseX8" => Beh::SixthSenseX8 { spins: p.f("SPINS"), reduction: p.f("REDUCTION") },
             "SingularityX1" => Beh::SingularityX1 { v: p.f("DMG_GENMOU") },
-            "SingularityX2" => Beh::SingularityX2,
+            "SingularityX2" => Beh::SingularityX2 { axe_hit_share: p.f("AXE_SPIRAL_HIT_SHARE") },
             "SingularityX3" => Beh::SingularityX3 { crit_damage: p.f("CRIT_DAMAGE_PER_RATE") },
             "SingularityX4" => Beh::SingularityX4 { v: p.f("DMG_GENMOU") },
             "LinkBonds" => Beh::LinkBonds,
@@ -508,6 +552,38 @@ impl<'j> Loader<'j> {
                     Beh::ImprintSkill { prefix, value: p.f("value") }
                 } else { Beh::Inert }
             }
+            // 双炎型
+            "FormlessRank" => Beh::FormlessRank,
+            "TwinStrikerFormlessPassive" => Beh::TwinStrikerPassive,
+            "FlameAxePact" => Beh::FlameAxePact,
+            "FlameWheelReturn" => Beh::FlameWheelReturn,
+            "SpiritFireReturn" => Beh::SpiritFireReturn,
+            "CrimsonBlowDerive" => Beh::CrimsonBlowDerive,
+            "EruptionBreakLuck" => Beh::EruptionBreakLuck,
+            "EruptionLuck" => Beh::EruptionLuck,
+            "FormlessStrengthSoul" => Beh::FormlessStrengthSoul,
+            "FlameAssault" => Beh::FlameAssault,
+            "DoubleInferno" => Beh::DoubleInferno,
+            "FlareBurstInferno" => Beh::FlareBurstInferno,
+            "Inferno" => Beh::Inferno,
+            "JakumetsuHellfire" => Beh::JakumetsuHellfire,
+            "SupremeBattlefield" => Beh::SupremeBattlefield,
+            "BurnAcceleration" => Beh::BurnAcceleration,
+            "LuckyBlade" => Beh::LuckyBlade,
+            "FormlessEndingFlame" => Beh::FormlessEndingFlame,
+            "HellfireMeteor" => Beh::HellfireMeteor { per_stage: p.list("METEORS_PER_STAGE").iter().map(vnum).collect() },
+            "EruptionFlame" => Beh::EruptionFlame,
+            "FormlessCombo" => Beh::FormlessCombo,
+            "EruptionCombo" => Beh::EruptionCombo,
+            "EruptionLucky" => Beh::EruptionLucky,
+            "FormlessStarfire" => Beh::FormlessStarfire,
+            "SixthSenseX3" => Beh::SixthSenseX3,
+            "FormlessKyoshokuTwoPiece" => Beh::FormlessKyoshokuTwoPiece,
+            "FormlessKyoshokuFourPiece" => Beh::FormlessKyoshokuFourPiece,
+            "FormlessGenmuTwoPiece" => Beh::FormlessGenmuTwoPiece,
+            "FormlessGenmuFourPiece" => Beh::FormlessGenmuFourPiece,
+            "S4FormlessTwoPiece" => Beh::S4FormlessTwoPiece,
+            "S4FormlessFourPiece" => Beh::S4FormlessFourPiece,
             _ => return unsupported(format!("未対応の Modifier: {behaviour}")),
         })
     }
@@ -546,7 +622,11 @@ pub fn load(text: &str) -> Res<Character> {
     let j = &v["job"];
     let conv = &v["conversion"];
     let season = &v["season"];
-    if j["id"].as_str() != Some("twin_striker_crimson") { return unsupported("ジョブ"); }
+    let formless = match j["id"].as_str() {
+        Some("twin_striker_crimson") => false,
+        Some("twin_striker_formless") => true,
+        _ => return unsupported("ジョブ"),
+    };
     let main_stat = match j["main_stat"].as_str() {
         Some("strength") => Some(MainStat::Strength), Some("agility") => Some(MainStat::Agility),
         Some("intellect") => Some(MainStat::Intellect), None => None, Some(x) => return unsupported(format!("main_stat {x}")),
@@ -650,8 +730,9 @@ pub fn load(text: &str) -> Res<Character> {
         let beh = match skill_of_mod[i] {
             Some(s) => Beh::Skill(s),
             None => {
-                let live = hooks & !0; // フックが無ければ振る舞いは要らない
-                if live == 0 {
+                // フックが無ければ振る舞いは要らない（双炎型の `on_formless_rank_gain` などはビットを持たないので名前で見る）
+                let other = info.hooks.iter().any(|h| FORMLESS_ONLY_HOOKS.contains(&h.as_str()));
+                if hooks == 0 && !other {
                     Beh::Inert
                 } else {
                     let behaviour = check_hooks(info)?;
@@ -836,6 +917,7 @@ pub fn load(text: &str) -> Res<Character> {
         p.sb_burst_dur = core("BURST_DURATION"); p.sb_stack_atk = core("STACK_ATK"); p.sb_burst_atk = core("BURST_ATK");
         p.haste = np("Haste", "CHANT_SPEED"); p.chant = (np("Chant", "PER_STACK"), np("Chant", "BURST"));
         p.break_up = np("Break", "ATK_UP"); p.quick_drive = np("QuickDrive", "REDUCTION"); p.engage = np("Engage", "EXTENSION");
+        p.engage_melee = np("Engage", "MELEE_COUNT");
         p.surge = np("Surge", "MULTIPLIER"); p.double = np("Double", "MULTIPLIER");
         p.deep_store = (np("DeepStore", "EXTRA"), np("DeepStore", "BURST_ATK")); p.afterglow = np("Afterglow", "STACKS");
         p.finale = (np("Finale", "PER_STACK"), np("Finale", "BURST"));
@@ -899,7 +981,9 @@ pub fn load(text: &str) -> Res<Character> {
     // 常在効果の数
     let tsp = mods.iter().position(|m| matches!(m.beh, Beh::TwinStrikerPassive)).map(|i| mods_json[i]["props"].as_object().unwrap().clone());
     let cgc = mods.iter().position(|m| matches!(m.beh, Beh::CrimsonGaugeConversion)).map(|i| mods_json[i]["props"].as_object().unwrap().clone());
-    let (Some(tsp), Some(cgc)) = (tsp, cgc) else { return unsupported("ジョブの常在効果") };
+    let Some(tsp) = tsp else { return unsupported("ジョブの常在効果") };
+    // 双炎型は炎舞型（炎舞ゲージへの変換）を持たない
+    let cgc = match cgc { Some(c) => c, None if formless => Props::new(), None => return unsupported("ジョブの常在効果") };
     if !cgc.list("EXCLUDED_SKILLS").is_empty() { return unsupported("EXCLUDED_SKILLS"); }
     cc.ts = TsConsts {
         fire_element_atk: tsp.f("FIRE_ELEMENT_ATK"), strength: tsp.f("STRENGTH"), main_stat_rate_bonus: tsp.f("MAIN_STAT_RATE_BONUS"),
@@ -910,14 +994,81 @@ pub fn load(text: &str) -> Res<Character> {
         special_stack_duration: tsp.f("SPECIAL_STACK_DURATION"), special_stack_cap: tsp.f("SPECIAL_STACK_CAP"),
         hp_advantage_damage: tsp.f("HP_ADVANTAGE_DAMAGE"), hp_advantage_soul_boost: tsp.f("HP_ADVANTAGE_SOUL_BOOST"),
         frame_energy_max_bonus: tsp.f("FRAME_ENERGY_MAX_BONUS"), frame_energy_per_soul: tsp.f("FRAME_ENERGY_PER_SOUL"),
-        gauge_rate: cgc.f("RATE"), boiling_final_dmg: cgc.f("BOILING_FINAL_DMG"), boiling_drain: cgc.f("BOILING_DRAIN"),
-        boiling_tick: cgc.f("BOILING_TICK"),
+        gauge_rate: cgc.fd("RATE", 0.0), boiling_final_dmg: cgc.fd("BOILING_FINAL_DMG", 0.0), boiling_drain: cgc.fd("BOILING_DRAIN", 0.0),
+        boiling_tick: cgc.fd("BOILING_TICK", 0.0),
     };
     let spp = ld.classes.find("SpecialHitStack").map(|id| ld.classes.info[&id].props.clone()).ok_or_else(|| Unsupported("SpecialHitStack".into()))?;
     cc.special = SpecialConsts {
         base: spp.f("BASE_DAMAGE_UP"), below: spp.f("ENHANCE_BELOW_HP_RATIO"), min: spp.f("ENHANCE_MIN"),
         max: spp.f("ENHANCE_MAX"), full_at: spp.f("ENHANCE_FULL_AT_HP_RATIO"),
     };
+    // 双炎型の数（`formless.rs`）
+    if formless {
+        let props_of = |i: usize| -> Props { match mods_json[i].get("props") { Some(Value::Object(p)) => p.clone(), _ => Props::new() } };
+        let has_hook = |i: usize, h: &str| mod_infos[i].hooks.iter().any(|x| x == h);
+        let mut fx = super::formless::FormlessConsts { enabled: true, wrath_chance_mult: 1.0, axe_hit_share: 1.0, ..Default::default() };
+        fx.rank_mod = mods.iter().position(|m| matches!(m.beh, Beh::FormlessRank));
+        if fx.rank_mod.is_none() { return unsupported("双炎型"); }
+        let mut sources: Vec<String> = Vec::new();
+        for &i in abilities.iter().chain(factors.iter()) {
+            for x in props_of(i).list("ERUPTION_SOURCES") { sources.push(x.as_str().unwrap().to_string()); }
+        }
+        fx.eruption_sources = sources.iter().map(|n| ld.names.intern(n)).collect();
+        let mut flare_first = true;
+        for &i in &abilities {
+            let p = props_of(i);
+            if p.b("ERUPTION_CAN_BE_LUCKY") { fx.eruption_can_be_lucky = true; }
+            if p.b("ONI_BI_CAN_BE_LUCKY") { fx.oni_bi_can_be_lucky = true; }
+            let x = p.fd("FLARE_BURST_DMG_PER_ONI_BI", 0.0);
+            fx.flare_per_oni_bi = if flare_first { 0.0 + x } else { fx.flare_per_oni_bi + x };
+            flare_first = false;
+            if has_hook(i, "on_burning_gear_finish") { fx.gear_finish_hooks.push(i); }
+            if has_hook(i, "on_oni_bi_applied") { fx.oni_applied_hooks.push(i); }
+            if has_hook(i, "eruption_luck_bonus") {
+                if !matches!(mods[i].beh, Beh::EruptionLuck) { return unsupported("eruption_luck_bonus"); }
+                fx.luck_bonus_hooks.push(i);
+            }
+        }
+        for &i in abilities.iter().chain(equipment_modifiers.iter()) {
+            if has_hook(i, "on_formless_rank_gain") { fx.rank_gain_hooks.push(i); }
+        }
+        let mut genmou_first = true;
+        for &i in &factors {
+            let p = props_of(i);
+            if p.b("METEOR_CAN_BE_LUCKY") { fx.meteor_can_be_lucky = true; }
+            let g = p.fd("METEOR_GENMOU", 0.0);
+            fx.meteor_genmou = if genmou_first { 0.0 + g } else { fx.meteor_genmou + g };
+            genmou_first = false;
+            if let Some(x) = p.fo("WRATH_AXE_ERUPTION_CHANCE_MULTIPLIER") { fx.wrath_chance_mult *= x; }
+            if let Some(x) = p.fo("AXE_SPIRAL_HIT_SHARE") { fx.axe_hit_share *= x; }
+        }
+        let nm = &mut ld.names;
+        fx.n = super::formless::FormlessNames {
+            twin_rush: nm.intern("twin_rush"), wrath_axe: nm.intern("wrath_axe"), axe_spiral: nm.intern("axe_spiral"),
+            spiral_blow: nm.intern("spiral_blow"), crimson_blow: nm.intern("crimson_blow"), crimson_blow_2: nm.intern("crimson_blow_2"),
+            burning_gear: nm.intern("burning_gear"), blazing_swing: nm.intern("blazing_swing"), energy_reflux: nm.intern("energy_reflux"),
+        };
+        let exact = |ld: &mut Loader, name: &str| -> u32 { match ld.classes.id(name) { Some(id) => id, None => ld.classes.intern(&format!("?{name}")) } };
+        fx.rank_buff = exact(&mut ld, "game_data.job_passives.twin_striker_formless.FormlessRankBuff");
+        fx.blaze = exact(&mut ld, "game_data.abilities.twin_striker_formless.CrimsonBlowDerive.Blaze");
+        fx.combo_stack = exact(&mut ld, "game_data.abilities.twin_striker_formless.FormlessCombo.Stack");
+        fx.starfire_stack = exact(&mut ld, "game_data.abilities.twin_striker_formless.Starfire.Stack");
+        fx.ending_buff = exact(&mut ld, "game_data.abilities.twin_striker_formless.EndingFlame.Buff");
+        fx.genmu2_stack = exact(&mut ld, "game_data.equipment.equipment_series.FormlessGenmuTwoPiece.Stack");
+        fx.genmu4_buff = exact(&mut ld, "game_data.equipment.equipment_series.FormlessGenmuFourPiece.Buff");
+        fx.s4_two_buff = exact(&mut ld, "game_data.equipment.equipment_series.S4FormlessTwoPiece.Buff");
+        for (name, slot) in [("game_data.skills.twin_striker_formless.CrimsonBlow", 0), ("game_data.skills.twin_striker_formless.CrimsonBlowStage2", 1),
+                             ("game_data.skills.twin_striker_formless_effects.OniBi", 2), ("game_data.skills.twin_striker_formless_effects.FlareBurst", 3),
+                             ("game_data.skills.twin_striker_formless_effects.HellfireMeteorStrike", 4)] {
+            let Some(id) = ld.classes.id(name) else { return unsupported(format!("ひな形が無い: {name}")) };
+            let Some(info) = ld.classes.info.get(&id).cloned() else { return unsupported(format!("ひな形が無い: {name}")) };
+            let props = (*info.props).clone();
+            let t = ld.make_skill(&info, &props, false)?;
+            cc.templates.insert(id, t);
+            match slot { 0 => fx.crimson_blow = id, 1 => fx.crimson_blow_2 = id, 2 => fx.oni_bi = id, 3 => fx.flare_burst = id, _ => fx.meteor = id }
+        }
+        cc.fx = fx;
+    }
     // 味方・戦闘の状況（`keeps_hp_changing`）と、レイド装備の4部位（`on_crimson_boiling`）
     cc.hp_always_changing = false;
     for &a in &indices("allies") {
@@ -1040,6 +1191,7 @@ pub fn load(text: &str) -> Res<Character> {
         resource_names: ld.resource_names, resources, target,
         duration: vnum(&v["duration"]),
         clock_from_first_hit: v["clock_from_first_hit"].as_bool().unwrap_or(true),
+        start_formless_rank: v["start_formless_rank"].as_f64().unwrap_or(0.0),
         rotation: Vec::new(), rotation_steps: v["rotation"]["steps"].as_array().map_or(0, |x| x.len()), imagine_names, content: cc, isa: Vec::new(), isa_words: 0, ancestors,
     };
     {
@@ -1054,6 +1206,18 @@ pub fn load(text: &str) -> Res<Character> {
     }
     let rot = &v["rotation"];
     ch.rotation = compile_rotation(&mut ch, rot["steps"].as_array().unwrap(), rot["loop_from"].as_u64().unwrap() as usize)?;
+    if ch.content.fx.enabled {
+        // `base_skill_name`（ラースアクスの続きの段・クリムゾンブロウの2段目）と `rank_skill_name`（クリムゾンブロウ→スパイラルブロウ）
+        let n = ch.content.fx.n;
+        let names = &ch.names.names;
+        let base: Vec<u32> = (0..names.len() as u32).map(|i| {
+            let s = &names[i as usize];
+            if s.starts_with("wrath_axe_") { n.wrath_axe } else if s == "crimson_blow_2" { n.crimson_blow } else { i }
+        }).collect();
+        let rank: Vec<u32> = base.iter().map(|&b| if b == n.crimson_blow { n.spiral_blow } else { b }).collect();
+        ch.content.fx.base_name = base;
+        ch.content.fx.rank_name = rank;
+    }
     Ok(ch)
 }
 
@@ -1081,6 +1245,14 @@ fn effect_classes(ch: &Character, name: &str) -> Res<Vec<u32>> {
         "cross_rush" => "CrossRushBuff", "lifesteal" => "LifestealBuff", "flame_area" => "FlameAreaZone",
         "raging_flame_edge" => "RagingFlameEdge1Stack", "starfire" => "StarfireStack", "ending_flame" => "EndingFlameBuff",
         "arrow_rain_lingering" => "LingeringBuff", "arrow_rain_gale" => "GaleBuff", "arrow_rain_specialist" => "SpecialistBuff",
+        // 双炎型（短い名前が炎舞と同じものがあるので、クラスの名前で引く）
+        "formless_combo" | "formless_starfire" | "blaze" | "formless_ending_flame" if ch.content.fx.enabled => {
+            let fx = &ch.content.fx;
+            return Ok(vec![match name {
+                "formless_combo" => fx.combo_stack, "formless_starfire" => fx.starfire_stack,
+                "blaze" => fx.blaze, _ => fx.ending_buff,
+            }]);
+        }
         _ => return unsupported(format!("効果: {name}")),
     };
     Ok(ch.classes.find(suffix).into_iter().collect())
@@ -1091,9 +1263,12 @@ fn compile_condition(ch: &mut Character, c: &Value) -> Res<Cond> {
     let kind = parts[0].as_str().unwrap();
     let arg = |i: usize| -> &Value { &parts[i] };
     let f = |i: usize| -> f64 { vnum(&parts[i]) };
+    let formless = ch.content.fx.enabled;
     Ok(match kind {
-        "boiling" => Cond::Boiling,
-        "final_strike_ready" => Cond::FinalStrikeReady,
+        "formless_rank_s" if formless => Cond::FormlessRankS,
+        "crimson_blow_ready" if formless => Cond::CrimsonBlowReady,
+        "boiling" if !formless => Cond::Boiling,
+        "final_strike_ready" if !formless => Cond::FinalStrikeReady,
         "not" => Cond::Not(Box::new(compile_condition(ch, arg(1))?)),
         "and" | "or" => {
             let inner = parts[1..].iter().map(|x| compile_condition(ch, x)).collect::<Res<Vec<_>>>()?;
@@ -1120,7 +1295,9 @@ fn compile_condition(ch: &mut Character, c: &Value) -> Res<Cond> {
             let name = arg(1).as_str().unwrap();
             let r = ch.resource_names.iter().position(|x| x == name).ok_or_else(|| Unsupported(format!("リソース {name}")))?;
             let op = op_of(arg(2).as_str().unwrap())?;
-            if kind == "resource" { Cond::Resource(r, op, f(3)) } else { Cond::ResourcePct(r, op, f(3)) }
+            let cond = if kind == "resource" { Cond::Resource(r, op, f(3)) } else { Cond::ResourcePct(r, op, f(3)) };
+            // 双炎型はスタミナを回復させてから読む（`scenarios/twin_striker_formless._stamina_aware`）
+            if formless && name == "stamina" { Cond::Regen(Box::new(cond)) } else { cond }
         }
         "remaining" | "charges" | "charge_remaining" | "buff" | "uses" => {
             let s = resolve_skill(ch, arg(1).as_str().unwrap())?;
@@ -1145,16 +1322,19 @@ fn compile_step(ch: &mut Character, step: &Value) -> Res<Vec<Action>> {
     let parts = step.as_array().ok_or_else(|| Unsupported("手順".into()))?;
     let kind = parts[0].as_str().unwrap();
     let use_ = |skill: usize, interrupt: bool| Action::SkillUse { skill, interrupt, counted: true, probe: None };
+    let formless = ch.content.fx.enabled;
     Ok(match kind {
-        "crimson" => vec![Action::Call(CallKind::Crimson)],
+        "crimson" if !formless => vec![Action::Call(CallKind::Crimson)],
         "wrath_axe" => vec![Action::Call(CallKind::WrathAxe)],
-        "final_strike" => vec![Action::Call(CallKind::FinalStrike)],
+        "final_strike" if !formless => vec![Action::Call(CallKind::FinalStrike)],
+        "crimson_blow" if formless => vec![Action::Call(CallKind::CrimsonBlow)],
+        "axe_tap" if formless => vec![Action::Call(CallKind::AxeTap)],
         "press" => {
             let s = resolve_skill(ch, parts[1].as_str().unwrap())?;
             vec![
-                // 出るまで待って押す。待っても出なければ飛ばす（`rotation_script.press`）
+                // 出るまで待って押す。待っても出なければ飛ばす（`rotation_script.press`。双炎型は待つ間につなぎを撃つ）
                 Action::Guard { cond: Cond::Waitable(s), count: 3, waits_for_idle: false },
-                Action::WaitUntil { cond: Cond::ReadyOrHopeless(s), timeout: None, poll: 0.05 },
+                Action::WaitUntil { cond: Cond::ReadyOrHopeless(s), timeout: None, poll: 0.05, fill: formless },
                 Action::Guard { cond: Cond::Waitable(s), count: 1, waits_for_idle: false },
                 use_(s, false),
             ]
@@ -1162,12 +1342,13 @@ fn compile_step(ch: &mut Character, step: &Value) -> Res<Vec<Action>> {
         "use" => vec![use_(resolve_skill(ch, parts[1].as_str().unwrap())?, false)],
         "wait" => {
             let s = resolve_skill(ch, parts[1].as_str().unwrap())?;
-            vec![Action::WaitUntil { cond: Cond::WaitRemaining(s, vnum(&parts[2])), timeout: None, poll: 0.05 }]
+            let timeout = if formless { Some(WAIT_UNTIL_LIMIT) } else { None };
+            vec![Action::WaitUntil { cond: Cond::WaitRemaining(s, vnum(&parts[2])), timeout, poll: 0.05, fill: formless }]
         }
         "wait_seconds" => {
             // 何も押さずに秒数だけ待つ（`scenarios/rotation_script.wait_seconds` と同じ形: 1回のイベントで待つ）
             let seconds = vnum(&parts[1]);
-            vec![Action::WaitUntil { cond: Cond::Const(false), timeout: Some(seconds - WAIT_SECONDS_EPSILON), poll: seconds }]
+            vec![Action::WaitUntil { cond: Cond::Const(false), timeout: Some(seconds - WAIT_SECONDS_EPSILON), poll: seconds, fill: false }]
         }
         "basic_cancel" => {
             let s = resolve_skill(ch, parts[1].as_str().unwrap())?;
@@ -1175,11 +1356,11 @@ fn compile_step(ch: &mut Character, step: &Value) -> Res<Vec<Action>> {
             let basic = basic_skill(ch)?;
             vec![
                 Action::Guard { cond: Cond::Waitable(s), count: 5, waits_for_idle: false },
-                Action::WaitUntil { cond: Cond::ReadyOrHopeless(s), timeout: None, poll: 0.05 },
+                Action::WaitUntil { cond: Cond::ReadyOrHopeless(s), timeout: None, poll: 0.05, fill: false },
                 // 待っても出ない（コスト不足など）なら通常攻撃も押さない（Python の `basic_cancel` と同じ）
                 Action::Guard { cond: Cond::Waitable(s), count: 3, waits_for_idle: true },
                 use_(basic, false),
-                Action::WaitUntil { cond: Cond::CancelReady(s, gap), timeout: Some(CANCEL_WAIT_LIMIT), poll: 0.01 },
+                Action::WaitUntil { cond: Cond::CancelReady(s, gap), timeout: Some(CANCEL_WAIT_LIMIT), poll: 0.01, fill: false },
                 use_(s, true),
             ]
         }
@@ -1212,7 +1393,7 @@ fn compile_step(ch: &mut Character, step: &Value) -> Res<Vec<Action>> {
             out.extend(actions);
             out
         }
-        "wait_until" => vec![Action::WaitUntil { cond: compile_condition(ch, &parts[1])?, timeout: Some(WAIT_UNTIL_LIMIT), poll: 0.05 }],
+        "wait_until" => vec![Action::WaitUntil { cond: compile_condition(ch, &parts[1])?, timeout: Some(WAIT_UNTIL_LIMIT), poll: 0.05, fill: formless }],
         _ => return unsupported(format!("手順: {kind}")),
     })
 }

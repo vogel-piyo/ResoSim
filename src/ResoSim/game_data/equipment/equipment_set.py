@@ -51,13 +51,14 @@ class EquipmentSet:
     # セット効果
     # ----------------------------------------------------------------
 
-    def set_modifiers(self):
+    def set_modifiers(self, job_id=None):
         """揃っている部位数で発動するセット効果と、武器改造の効果（`Equipment.mod_modifiers`）の `Modifier` を返す。
 
         セット効果は「スキルXのダメージ+Y%」のような条件付きの効果なので、
         下の `contributions`（純粋な足し算）には混ぜられない。`CharacterBuilder.build`
         がこれを1度だけ評価して `Character.equipment_modifiers` へ入れ、
         `gather_modifiers` が拾う（攻撃のたびに数え直さないため）。
+        `job_id` を渡すと、セット効果はそのジョブ（型）で働くものだけ（`SetBonus.job`）。
         """
         counts = {}
         for piece in self.pieces:
@@ -66,7 +67,7 @@ class EquipmentSet:
 
         modifiers = []
         for series, count in counts.items():
-            modifiers.extend(series.active_bonuses(count))
+            modifiers.extend(series.active_bonuses(count, job_id))
         # 蒼海・暁光の武器改造の効果（率・条件つき）も同じ経路で流す
         for piece in self.pieces:
             modifiers.extend(piece.mod_modifiers())

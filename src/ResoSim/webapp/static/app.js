@@ -61,7 +61,7 @@ function fmtDuration(seconds) {
 // value は {duration, target, rank, season_strength, past_season, max_hp, count, adaptability}。
 // rank は敵の種別（normal ノーマル / elite 精鋭 / boss ボス）。以前の elite（1/0）が残っていればボス／ノーマルと読む。
 // 空の項目はテンプレートの既定。onchange は新しい値を受け取る（呼んだ側が描き直す）。
-function battleEditor(value, onchange, { options, defaultDuration, templateTargetLabel, usesSeasonStrength, startLabel }) {
+function battleEditor(value, onchange, { options, defaultDuration, templateTargetLabel, usesSeasonStrength, startLabel, startResources }) {
   const v = { ...(value || {}) };
   const set = (changes) => {
     const next = { ...v, ...changes };
@@ -117,12 +117,16 @@ function battleEditor(value, onchange, { options, defaultDuration, templateTarge
       + (kind === "dummies5" ? "かかし5体はノーマルです（精鋭打撃・焚攻・料理の「精鋭以上へ」も「対ボスダメージ」も乗らない）。" : "かかし1体は精鋭です（「対ボスダメージ」は乗らない）。")
       + (kind === "dummy_attacking" ? "攻撃してくるので極・HP変動は常時発動・極・適応力は付きません。" : "")));
   }
-  // 開始状態（リソースの上限に対する割合。炎魂は個数）。空欄はテンプレートの開始状態のまま
+  // 開始状態（リソースの上限に対する割合。炎魂・双炎ランクは個数・段）。空欄はテンプレートの開始状態のまま。
+  // 出すのはそのジョブのものだけ（startResources。炎舞ゲージは炎舞、双炎ランクは双炎型）
   box.append(el("p", { class: "note" }, `開始状態（空欄はテンプレートの既定: ${startLabel || "既定の値"}）`));
-  for (const r of options.start_resources || []) {
-    const soul = r.name === "frame_soul";
-    box.append(row(soul ? `${r.label}（個）` : `${r.label}（%）`,
-      num(`start_${r.name}`, { min: "0", max: soul ? "5" : "100", step: soul ? "1" : "any" }, soul ? 5 : 100)));
+  for (const r of startResources || options.start_resources || []) {
+    const count = r.count;
+    const rank = r.name === "formless_rank";
+    const unit = rank ? "（0〜6。6=S）" : count ? "（個）" : "（%）";
+    box.append(row(`${r.label}${unit}`,
+      num(`start_${r.name}`, { min: "0", max: String(count || 100), step: count ? "1" : "any" }, count || 100),
+      rank ? "付いてから10秒で消える（最初の特殊攻撃・マスタリースキルで1段上がる）" : ""));
   }
   return box;
 }
@@ -534,7 +538,7 @@ function renderBattle() {
   }, {
     options: state.options.battle, defaultDuration: preset.duration,
     templateTargetLabel: preset.template_target_label, usesSeasonStrength: preset.uses_season_strength,
-    startLabel: preset.start_label,
+    startLabel: preset.start_label, startResources: preset.start_resources,
   }));
 }
 

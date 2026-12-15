@@ -20,7 +20,9 @@
 
 from dataclasses import dataclass
 
-from game_data.battle_helpers import equipped_skill, target_state
+from game_data.battle_helpers import (
+    add_stacks, equipped_skill, formless_rank_ever_gained, state_of, target_state,
+)
 from model.modifier import Modifier
 
 
@@ -117,7 +119,7 @@ class KyoshokuFourPiece(Modifier):
 # 2部位: Wildfire Dance（迷狂炎舞＝バーニングラッシュ）と Great Crimson Lotus（大紅蓮丸＝フレイムスピン）が防御30%無視。
 # 4部位: Bloodboil（熱き戦意）の発動時に Endless Hellfire（無盡之炎魔＝イグニッション）の効果時間を 5秒×(1+ファスト%) 延長。
 #        イグニッションがリキャスト中なら代わりにリキャストを短縮する。
-# 双炎型の効果は双炎型のジョブが無いので入れていない。
+# 双炎型の効果は下の「双炎型のセット効果」。
 # ---------------------------------------------------------------------------
 
 class S4CrimsonTwoPiece(Modifier):
@@ -164,15 +166,209 @@ class S4CrimsonFourPiece(Modifier):
 
 
 # ---------------------------------------------------------------------------
+# 双炎型のセット効果
+#
+# S3（幻夢・虚蝕）: maxroll の S3 の双炎型ガイドとゲーム内の表示。幻夢の2/4部位はアクススパイラルの2つ（ゲーム内で確認）、
+# 虚蝕の2/4部位は双炎ランクで火属性攻撃力。過去のシーズンのレイド装備なので S4 でも働く（炎舞の幻夢・虚蝕と同じ扱い）。
+# S4（`s4_raid`）: maxroll の S4 の双炎型ガイド（グローバル版の英語の説明。仮）。
+# セット効果は型ごとに違うので、`SetBonus.job` でその型のジョブにだけ働かせる（炎舞の効果は双炎型で働かない）。
+# ---------------------------------------------------------------------------
+
+CRIMSON_JOB_ID = "twin_striker_crimson"
+FORMLESS_JOB_ID = "twin_striker_formless"
+
+
+def _formless_rank(battle_state):
+    # equipment から job_passives を import しないよう、双炎ランクのバフを型の名前で探す
+    for active in battle_state.active_modifiers:
+        if type(active.modifier).__name__ == "FormlessRankBuff":
+            return active.modifier.rank
+    return 0
+
+
+def _gear_buff(battle_state):
+    # equipment から skills を import しないよう、バーニングギアのバフを型の名前で探す
+    for active in battle_state.active_modifiers:
+        if type(active.modifier).__qualname__ == "BurningGear.Buff":
+            return active
+    return None
+
+
+class FormlessKyoshokuTwoPiece(Modifier):
+    """双炎型・虚蝕2部位: 双炎ランクの効果中、筋力32につき火属性攻撃力+1。
+
+    **ゲームでは一度ランクを獲得すると、ランクが消えた後も戦闘中ずっと残る**（S3 の実測: 筋力6000で
+    火属性攻撃力 25 → 212 のまま。実際の挙動に合わせた）。
+
+    筋力は「筋力+X%」を掛けた後の値。火属性攻撃力は変換後の値へ足すので、火属性攻撃力+% を掛けてから足す。
+    """
+
+    affects_recast_speed = False
+    STRENGTH_PER_FIRE_ATK = 32
+
+    def modify_final(self, context):
+        if not formless_rank_ever_gained(context.battle_state):
+            return
+        s = context.working_stat
+        strength = s.strength * (1 + s.strength_up + s.main_stat_up)
+        bonus = (strength // self.STRENGTH_PER_FIRE_ATK) * (1 + s.atk_fire_element_up)
+        context.final_stat.atk_fire_element += bonus
+
+
+class FormlessKyoshokuFourPiece(Modifier):
+    """双炎型・虚蝕4部位: 双炎ランク1段階につき火属性攻撃力+10%（そのときのランクの段数で。仮）。"""
+
+    FIRE_ATK_UP_PER_RANK = 0.10
+
+    def modify_raw(self, context):
+        context.working_stat.atk_fire_element_up += (
+            self.FIRE_ATK_UP_PER_RANK * _formless_rank(context.battle_state)
+        )
+
+
+class FormlessGenmuTwoPiece(Modifier):
+    """双炎型・幻夢2部位: アクススパイラルでダメージを与えると、10秒間ラースアクスのダメージ+7%（3スタックまで）。
+
+    タイマーはスタック全体で1つで、付くたびに（上限でも）10秒へ戻る（ゲームの仕様）。「ダメージ+7%」は `skill_dmg_bonus`。
+    """
+
+    DURATION = 10
+    MAX_STACKS = 3
+    DAMAGE_UP = 0.07
+
+    class Stack(Modifier):
+        affects_recast_speed = False
+
+        def __init__(self, stacks=1):
+            self.stacks = stacks
+
+        def modify_active_final(self, context):
+            name = context.skill.name or ""
+            if name == "wrath_axe" or name.startswith("wrath_axe_"):
+                context.final_stat.skill_dmg_bonus += FormlessGenmuTwoPiece.DAMAGE_UP * self.stacks
+
+    def on_hit(self, context, result, simulator):
+        if context.skill.name != "axe_spiral":
+            return
+        add_stacks(simulator, self.Stack, self.Stack, 1, self.MAX_STACKS, self.DURATION)
+
+
+class FormlessGenmuFourPiece(Modifier):
+    """双炎型・幻夢4部位: アクススパイラルがダメージを与えてから15秒間、イラプションのダメージ+13%。
+
+    重ならず付け直す（`refresh`）。「ダメージ+13%」は `skill_dmg_bonus`。
+    """
+
+    DURATION = 15
+    DAMAGE_UP = 0.13
+
+    class Buff(Modifier):
+        affects_recast_speed = False
+
+        def modify_active_final(self, context):
+            if context.skill.name == "eruption":
+                context.final_stat.skill_dmg_bonus += FormlessGenmuFourPiece.DAMAGE_UP
+
+    def on_hit(self, context, result, simulator):
+        if context.skill.name != "axe_spiral":
+            return
+        simulator.buff_manager.refresh(self.Buff(), self.DURATION)
+
+
+class S4FormlessTwoPiece(Modifier):
+    """S4 レイド・双炎型2部位: 究極スキルを使うと、直ちに双炎ランクSになり、15秒間攻撃力+12%。
+
+    **仮**: ランクSにするのは双炎型の常在機構（`FormlessRank.grant_rank_s`）で、獲得1回と数える。
+    「攻撃力+12%」は攻撃力+%（`atk_up`）。重ならず付け直す。
+    """
+
+    DURATION = 15
+
+    class Buff(Modifier):
+        ATK_UP = 0.12
+
+        def modify_active_raw(self, context):
+            context.working_stat.atk_up += self.ATK_UP
+
+    def on_cast(self, skill, simulator):
+        if skill.skill_type != "ultimate":
+            return
+        for passive in simulator.character.job.passives:
+            grant = getattr(passive, "grant_rank_s", None)
+            if grant is not None:
+                grant(simulator)
+        simulator.buff_manager.refresh(self.Buff(), self.DURATION)
+
+
+class _GearCut:
+    def __init__(self):
+        self.pending = 0.0
+        self.waiting = False
+
+
+class S4FormlessFourPiece(Modifier):
+    """S4 レイド・双炎型4部位: バーニングギアの効果中、双炎ランクを1つ獲得するごとにバーニングギアのリキャスト-1.5秒
+    （最大10秒）。短縮はバーニングギアの効果が終わった後に適用する。
+
+    **仮**: 最大10秒は1回の効果ごと（バーニングギアを使うと数え直す）。短縮は基準時間の秒（`RecastManager.reduce`）。
+    効果の終わりは、効果が切れた後の最初の確認（効果の期限の直後、延長されていれば0.1秒ごと）で見る。
+    """
+
+    TARGET_SKILL = "burning_gear"
+    STEP = 1.5
+    MAX_CUT = 10.0
+    POLL = 0.1
+
+    @staticmethod
+    def _state(battle_state):
+        return state_of(battle_state, "_s4_formless_four_piece", _GearCut)
+
+    def on_cast(self, skill, simulator):
+        if skill.name == self.TARGET_SKILL:
+            state = self._state(simulator.state)
+            if not state.waiting:
+                state.pending = 0.0
+
+    def on_formless_rank_gain(self, rank, simulator):
+        battle_state = simulator.state
+        active = _gear_buff(battle_state)
+        if active is None:
+            return
+        state = self._state(battle_state)
+        state.pending = min(self.MAX_CUT, state.pending + self.STEP)
+        if state.waiting:
+            return
+        state.waiting = True
+
+        def apply(sim):
+            if _gear_buff(sim.state) is not None:
+                return True                   # まだ効果中（延長された）
+            gear = equipped_skill(sim.character, self.TARGET_SKILL)
+            if gear is not None and state.pending > 0:
+                sim.state.recasts.reduce(gear, state.pending, sim.state.time)
+            state.pending = 0.0
+            state.waiting = False
+            return False
+
+        simulator.schedule_periodic(
+            self.POLL, apply, delay=max(active.expire_time - battle_state.time, 0.0) + 1e-6,
+        )
+
+
+# ---------------------------------------------------------------------------
 # カタログ
 # ---------------------------------------------------------------------------
 
 @dataclass(frozen=True)
 class SetBonus:
-    """「そのシリーズを `pieces` 部位以上着けていれば `modifier` が働く」1件。"""
+    """「そのシリーズを `pieces` 部位以上着けていれば `modifier` が働く」1件。
+
+    `job` はその効果が働くジョブ（型）の id（None ならどのジョブでも）。セット効果は型ごとに違う。
+    """
 
     pieces: int
     modifier: Modifier
+    job: str | None = None
 
 
 @dataclass(frozen=True)
@@ -186,9 +382,15 @@ class EquipmentSeries:
     # このシリーズが付く装備のシーズン（`tables.LevelValues.season`）。S3 の幻夢・虚蝕は S4 のレベルの装備に付かない
     season: str = "s3"
 
-    def active_bonuses(self, count):
-        """`count` 部位着けているときに働く Modifier を返す。"""
-        return tuple(b.modifier for b in self.bonuses if count >= b.pieces)
+    def active_bonuses(self, count, job_id=None):
+        """`count` 部位着けているときに働く Modifier を返す。
+
+        `job_id` を渡すと、そのジョブで働くもの（`SetBonus.job` が None か同じ）だけ。省略するとすべて。
+        """
+        return tuple(
+            b.modifier for b in self.bonuses
+            if count >= b.pieces and (job_id is None or b.job is None or b.job == job_id)
+        )
 
 
 GENMU = EquipmentSeries(
@@ -196,8 +398,10 @@ GENMU = EquipmentSeries(
     display_name="幻夢",
     kind="kyomou",
     bonuses=(
-        SetBonus(2, GenmuTwoPiece()),
-        SetBonus(4, GenmuFourPiece()),
+        SetBonus(2, GenmuTwoPiece(), CRIMSON_JOB_ID),
+        SetBonus(4, GenmuFourPiece(), CRIMSON_JOB_ID),
+        SetBonus(2, FormlessGenmuTwoPiece(), FORMLESS_JOB_ID),
+        SetBonus(4, FormlessGenmuFourPiece(), FORMLESS_JOB_ID),
     ),
 )
 
@@ -206,8 +410,10 @@ KYOSHOKU = EquipmentSeries(
     display_name="虚蝕",
     kind="kyomou",
     bonuses=(
-        SetBonus(2, KyoshokuTwoPiece()),
-        SetBonus(4, KyoshokuFourPiece()),
+        SetBonus(2, KyoshokuTwoPiece(), CRIMSON_JOB_ID),
+        SetBonus(4, KyoshokuFourPiece(), CRIMSON_JOB_ID),
+        SetBonus(2, FormlessKyoshokuTwoPiece(), FORMLESS_JOB_ID),
+        SetBonus(4, FormlessKyoshokuFourPiece(), FORMLESS_JOB_ID),
     ),
 )
 
@@ -218,8 +424,10 @@ S4_RAID = EquipmentSeries(
     display_name="S4 レイド（仮称）",
     kind="kyomou",
     bonuses=(
-        SetBonus(2, S4CrimsonTwoPiece()),
-        SetBonus(4, S4CrimsonFourPiece()),
+        SetBonus(2, S4CrimsonTwoPiece(), CRIMSON_JOB_ID),
+        SetBonus(4, S4CrimsonFourPiece(), CRIMSON_JOB_ID),
+        SetBonus(2, S4FormlessTwoPiece(), FORMLESS_JOB_ID),
+        SetBonus(4, S4FormlessFourPiece(), FORMLESS_JOB_ID),
     ),
     season="s4",
 )

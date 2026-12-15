@@ -6,6 +6,7 @@
 
 pub mod allies;
 pub mod crimson;
+pub mod formless;
 pub mod imagine;
 pub mod load;
 pub mod misc;
@@ -94,7 +95,7 @@ pub enum Beh {
     SixthSenseX7 { per: f64, max: f64 },
     SixthSenseX8 { spins: f64, reduction: f64 },
     SingularityX1 { v: f64 },
-    SingularityX2,
+    SingularityX2 { axe_hit_share: f64 },
     SingularityX3 { crit_damage: f64 },
     SingularityX4 { v: f64 },
     // ---- 心相晶
@@ -124,6 +125,45 @@ pub enum Beh {
     AmpBonus { physical: bool, amount: f64, cond: AmpCond },
     LuckyAmpBonus { physical: bool, amount: f64 },
     VerdantOracle { rate: f64 },
+    // ---- 双炎型（`formless.rs`）
+    FormlessRank,
+    FormlessRankBuff { rank: f64 },
+    FlameAxePact,
+    FlameWheelReturn,
+    SpiritFireReturn,
+    CrimsonBlowDerive,
+    BlazeBuff,
+    EruptionBreakLuck,
+    EruptionLuck,
+    FormlessStrengthSoul,
+    FlameAssault,
+    DoubleInferno,
+    FlareBurstInferno,
+    Inferno,
+    JakumetsuHellfire,
+    SupremeBattlefield,
+    BurnAcceleration,
+    LuckyBlade,
+    FormlessEndingFlame,
+    FormlessEndingBuff,
+    HellfireMeteor { per_stage: Vec<f64> },
+    EruptionFlame,
+    FormlessCombo,
+    FormlessComboStack,
+    EruptionCombo,
+    EruptionLucky,
+    FormlessStarfire,
+    FormlessStarfireStack,
+    SixthSenseX3,
+    FormlessKyoshokuTwoPiece,
+    FormlessKyoshokuFourPiece,
+    FormlessGenmuTwoPiece,
+    FormlessGenmuTwoStack,
+    FormlessGenmuFourPiece,
+    FormlessGenmuFourBuff,
+    S4FormlessTwoPiece,
+    S4FormlessTwoBuff,
+    S4FormlessFourPiece,
 }
 
 /// 武器改造の増強の条件
@@ -157,6 +197,13 @@ pub enum SBeh {
     TenfoldRoar,
     IllusionImpact,
     MoonCurse { source: u32 },
+    // ---- 双炎型
+    SpiralBlow,
+    CrimsonBlow,
+    EnergyReflux,
+    OniBi,
+    FlareBurst { damage_up: f64 },
+    HellfireMeteorStrike { genmou: f64 },
 }
 
 /// 周期の効果（`schedule_periodic` に渡す関数）
@@ -172,6 +219,8 @@ pub enum Periodic {
     AllyEvery { m: usize, act: u8, slot: usize },
     AllyLater { m: usize, act: u8 },
     PartyShareLater { skill: usize, strength: f64, until: f64 },
+    OniBiTick,
+    S4FormlessFourApply,
 }
 
 /// 1回の戦闘の中の状態（Python では `BattleState` の動的属性）
@@ -194,6 +243,8 @@ pub struct St {
     pub bloodline: f64,
     pub rush_locked_until: Option<f64>,
     pub combo_index: Option<i32>,
+    /// 今のブレイズスイングの段の最初のヒットの時刻（`_ComboState.first_hit_time`。None は無限大）
+    pub swing_first_hit: Option<f64>,
     pub current_flame_area: Option<usize>,
     pub flame_spin_until: f64,
     /// 存在しているフレイムスピンの発動の時刻（Python の `_flame_spins`）
@@ -203,6 +254,8 @@ pub struct St {
     pub wrath_deadline: Option<f64>,
     pub wrath_stage_from: Option<usize>,
     pub stamina_regen_from: f64,
+    /// アクススパイラルの使用から終わりまでスタミナは回復しない
+    pub stamina_regen_blocked: bool,
     pub rain: Option<RainState>,
     pub imagine: FxMap<usize, ImagineState>,
     pub scout_hits: FxMap<usize, Vec<f64>>,
@@ -225,6 +278,7 @@ pub struct St {
     pub marks: f64,
     pub burst: patterns::BurstState,
     pub symphony: Option<patterns::SymphonyState>,
+    pub formless: formless::FormlessSt,
 }
 
 #[derive(Clone, Copy)]
@@ -291,6 +345,8 @@ pub struct CharContent {
     pub ending_flame_v: f64,
     pub cross_rush_up: f64,
     pub rage1_crit: f64,
+    /// 双炎型の数（双炎型でなければ `enabled` が偽）
+    pub fx: formless::FormlessConsts,
 }
 
 /// ゴブリンキングが付けるバフの効果（`_GoblinBuff.EFFECTS` と、上書きした効果）
@@ -432,6 +488,8 @@ impl<'a> Sim<'a> {
             CallKind::Crimson => { self.use_crimson_impact(); }
             CallKind::WrathAxe => self.press_wrath_axe_follow_up(),
             CallKind::FinalStrike => { self.use_final_strike(); }
+            CallKind::CrimsonBlow => { self.use_crimson_blow(); }
+            CallKind::AxeTap => self.axe_tap(),
         }
     }
     pub fn run_periodic(&mut self, kind: &Periodic) -> bool {
@@ -446,6 +504,8 @@ impl<'a> Sim<'a> {
             Periodic::AllyEvery { m, act, slot } => self.ally_every_tick(*m, *act, *slot),
             Periodic::AllyLater { m, act } => self.ally_later_tick(*m, *act),
             Periodic::PartyShareLater { skill, strength, until } => self.party_share_later(*skill, *strength, *until),
+            Periodic::OniBiTick => self.oni_bi_tick(),
+            Periodic::S4FormlessFourApply => self.s4_formless_four_apply(),
         }
     }
 

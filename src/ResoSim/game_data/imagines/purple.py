@@ -710,7 +710,13 @@ class BlacklandFox(Imagine):
     rarity = PURPLE
     RECAST = RECAST_120
     DURATION = 20
-    HITS = (Hit(grow(7.5, STEP_DAMAGE), 74, break_value=100),)
+    # 1回の発動で2ヒット（S4双炎型の3分間の実測）。押してから1ヒット目まで1.01秒・2ヒット目はその2.05秒後、
+    # 値は 7:3（会心でない 91.3k と 39.1k、125.9k と 54.0k）。合計の倍率・固定値をこの比で分ける
+    HITS = tuple(
+        Hit(tuple(r * share for r in grow(7.5, STEP_DAMAGE)), 74 * share,
+            break_value=100 * share, at=measured_at(IMAGINE_CAST_TIME, 1.01 + offset))
+        for share, offset in ((0.7, 0.0), (0.3, 2.05))
+    )
     ACTIVE = (("mastery_bonus", grow(0.065, STEP_ACTIVE)),)
     PASSIVE = (("mastery_raw", grow(20160, STEP_PASSIVE)),)
 

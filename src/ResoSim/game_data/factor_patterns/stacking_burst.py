@@ -9,8 +9,9 @@
 **仮**:
 - シーズンレベルは最大とし、力溜め+112・ブラスト+700（深層累積で+840）
 - 力溜めの8秒はスタックを得るたびに全部が更新される
-- 接敵の「近接ダメージのカウント+7」は意味が取れないので入れていない。静止は常に成り立つので、
-  ブラストは最大の5秒延びる（13秒）
+- 接敵の「近接ダメージのカウント+7」は、近接の攻撃（`Skill.is_melee`）の1ヒットを1＋7＝8回と数えるものとした
+  （双炎型の3分間の実測で、通常攻撃・特殊攻撃の約2ヒットで力溜めが1つ付き、力溜め7つ＝ブラストが13ヒットごとだった。
+  この数え方では14ヒットになり、1ヒット遅い）。静止は常に成り立つので、ブラストは最大の5秒延びる（13秒。実測も13秒）
 - 激動・二重の倍率は攻撃力の加算分に掛ける（A の効果には掛けない）
 """
 
@@ -82,7 +83,10 @@ class StackingBurstCore(Modifier):
         required = self.HITS_PER_STACK - (
             QuickDrive.REDUCTION if has_node_modifier(character, QuickDrive) else 0
         )
-        state.hits += context.skill.damage_weight
+        count = 1
+        if context.skill.is_melee and has_node_modifier(character, Engage):
+            count += Engage.MELEE_COUNT
+        state.hits += context.skill.damage_weight * count
         if state.hits < required:
             return
         state.hits -= required
@@ -155,8 +159,12 @@ class QuickDrive(Modifier):
 
 
 class Engage(Modifier):
-    """接敵: 静止中1秒ごとにブラストを0.5秒延長（最大5秒）。常に静止しているので5秒延びる。"""
+    """接敵: 近接ダメージのカウント+7、静止中1秒ごとにブラストを0.5秒延長（最大5秒）。
 
+    近接の攻撃の1ヒットを1＋7回と数える（仮）。常に静止しているので5秒延びる。
+    """
+
+    MELEE_COUNT = 7
     EXTENSION = 5.0
 
 

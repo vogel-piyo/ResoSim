@@ -500,16 +500,23 @@ pub enum Cond {
     CancelReady(usize, f64),
     /// そのスキルのコストを今払えるか（`basic_cancel` が通常攻撃を押す前に見る）
     Affordable(usize),
+    /// 双炎ランクS（双炎型の `formless_rank_s`）
+    FormlessRankS,
+    /// クリムゾンブロウに派生しているか（`crimson_blow_ready`）
+    CrimsonBlowReady,
+    /// スタミナを回復させてから判定する（双炎型の `_stamina_aware`）
+    Regen(Box<Cond>),
 }
 
 #[derive(Clone, Copy, Debug)]
-pub enum CallKind { Crimson, WrathAxe, FinalStrike }
+pub enum CallKind { Crimson, WrathAxe, FinalStrike, CrimsonBlow, AxeTap }
 
 #[derive(Clone, Debug)]
 pub enum Action {
     /// skill: 押すスキル（None なら装備している通常攻撃）
     SkillUse { skill: usize, interrupt: bool, counted: bool, probe: Option<usize> },
-    WaitUntil { cond: Cond, timeout: Option<f64>, poll: f64 },
+    /// `fill`: 待つ間につなぎのスキルを撃つ（双炎型の `FillUntil`）
+    WaitUntil { cond: Cond, timeout: Option<f64>, poll: f64, fill: bool },
     When { cond: Cond, action: Box<Action> },
     Guard { cond: Cond, count: usize, waits_for_idle: bool },
     Call(CallKind),
@@ -628,6 +635,8 @@ pub struct Character {
     pub target: Option<TargetDef>,
     pub duration: f64,
     pub clock_from_first_hit: bool,
+    /// 開始状態の双炎ランク（戦闘の条件の `start_formless_rank`。0 なら無し。`optimizer.battle.setup`）
+    pub start_formless_rank: f64,
     pub rotation: Vec<Action>,
     /// ローテーションの手順の数（一度も出ない手を数える `Sim.probed` の長さ）
     pub rotation_steps: usize,
@@ -1254,6 +1263,8 @@ impl<'a> Sim<'a> {
     pub fn press_waitable(&mut self, s: usize) -> bool {
         // 前の手の発動中は判定しない（rotation_script.skip_reason）
         if self.busy_until > self.time + 1e-9 { return true; }
+        // ボタンが派生スキルに変わっている（押せば派生スキルが出る）
+        if self.skill_derived_ready(s) { return true; }
         if !self.skill_costs(s).iter().all(|&(r, amount)| self.resources[r].current >= amount) { return false; }
         if !self.skill_usable_by_waiting(s) { return false; }
         self.displayed_remaining(s) != INF
@@ -1677,7 +1688,7 @@ impl<'a> Sim<'a> {
 
     fn start_activation(&mut self, skill: usize, timing: &SkillTiming) {
         let kind = if self.skills[skill].d.chant { ActivityKind::Chant } else { ActivityKind::Cast };
-        let end_time = self.time + timing.activation_time;
+        let end_time = self.time + self.skill_activation_length(skill, timing);
         let act = self.start_activity(skill, kind, Some(end_time));
         self.skill_on_activate(skill);
         if self.skills[skill].uses_hit_fractions() {
@@ -1738,6 +1749,8 @@ impl<'a> Sim<'a> {
         }
         let again = self.skill_press_derived(skill);
         self.count_accepted(skill, accepted);
+        // None: 押し直さない（スパイラルブロウ → クリムゾンブロウ）
+        let Some(again) = again else { return };
         self.busy_until = again;
         let mut ev = Event::new(again, EvType::SkillUse);
         ev.skill = skill;
@@ -1768,7 +1781,8 @@ impl<'a> Sim<'a> {
             Some(a) => {
                 let act = self.activities[a];
                 if act.kind == ActivityKind::Cast {
-                    if self.skills[act.skill].cls != self.skills[skill].cls && self.skill_cancelable_by(act.skill, a, skill) {
+                    // 同じスキルでも、発動中のスキルが許せば中止して出す（ブレイズスイングの次の段）
+                    if self.skill_cancelable_by(act.skill, a, skill) {
                         interrupts = true;
                     } else {
                         return;
@@ -1850,9 +1864,10 @@ impl<'a> Sim<'a> {
     // ---- ローテーション
     pub fn test(&mut self, cond: &Cond) -> bool {
         match cond {
-            Cond::Ready(s) => self.recast_ready(*s) && self.skill_can_use(*s),
+            Cond::Ready(s) => self.skill_derived_ready(*s) || (self.recast_ready(*s) && self.skill_can_use(*s)),
             Cond::Waitable(s) => self.press_waitable(*s),
-            Cond::ReadyOrHopeless(s) => (self.recast_ready(*s) && self.skill_can_use(*s)) || !self.press_waitable(*s),
+            Cond::ReadyOrHopeless(s) => self.skill_derived_ready(*s)
+                || (self.recast_ready(*s) && self.skill_can_use(*s)) || !self.press_waitable(*s),
             Cond::Active(s) => match self.skill_buff_class(*s) { Some(b) => self.count_active(b) > 0.0, None => false },
             Cond::ImagineExpired(s) => {
                 let expired = !self.imagine_effect_active(*s);
@@ -1898,6 +1913,9 @@ impl<'a> Sim<'a> {
             Cond::Boiling => self.st.boiling,
             Cond::FinalStrikeReady => self.final_strike_ready(),
             Cond::WaitRemaining(s, seconds) => self.displayed_remaining(*s) <= *seconds,
+            Cond::FormlessRankS => self.formless_rank() >= 6.0,
+            Cond::CrimsonBlowReady => self.crimson_blow_ready(),
+            Cond::Regen(c) => { self.regenerate_stamina(); self.test(c) }
             Cond::Affordable(s) => self.skill_costs(*s).iter().all(|&(r, amount)| self.resources[r].current >= amount),
             Cond::CancelReady(s, gap) => {
                 match self.activity {
@@ -1956,11 +1974,12 @@ impl<'a> Sim<'a> {
             return;
         }
         let action = &actions[index];
-        if let Action::WaitUntil { cond, timeout, poll } = action {
+        if let Action::WaitUntil { cond, timeout, poll, fill } = action {
             let since = match e.since { Some(s) if index == e.index => s, _ => self.time };
             let waited = self.time - since;
             let ready = match timeout { Some(t) if waited >= *t => true, _ => self.test(cond) };
             if !ready {
+                if *fill { self.formless_fill(); }
                 let mut ev = Event::new(self.time + poll, EvType::RotationStep);
                 ev.index = index;
                 ev.since = Some(since);
@@ -2024,6 +2043,8 @@ impl<'a> Sim<'a> {
         // on_battle_start（gather_modifiers(character, NO_SKILL, state) の順）
         let list = self.hook_list(&self.ch.bstart, None, H_BSTART);
         for m in list { self.mod_on_battle_start(m); }
+        // 戦闘の条件の開始状態（Python では Simulator を作った後・ローテーションの前に setup が呼ぶ）
+        if self.ch.start_formless_rank > 0.0 { self.set_start_rank(self.ch.start_formless_rank); }
         // ローテーション
         if !self.ch.rotation.is_empty() {
             let ev = Event::new(self.time, EvType::RotationStep);

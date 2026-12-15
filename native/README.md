@@ -1,7 +1,7 @@
 # resosim_native（Rust の戦闘）
 
 最適化の評価（`optimizer.evaluator.run_seeds`）と GUI のシミュレーションを速くするための、戦闘シミュレーションの Rust 版。
-Python の戦闘（`src/ResoSim/engine/` と `game_data/` の炎舞のコンテンツ）を写したもので、**同じビルド・同じ seed なら
+Python の戦闘（`src/ResoSim/engine/` と `game_data/` の炎舞・双炎型のコンテンツ）を写したもので、**同じビルド・同じ seed なら
 合計ダメージがビット単位で同じ**になる（1本あたり Python の約60倍速い）。無くても ResoSim はそのまま動く（Python で回る）。
 
 ## ビルド
@@ -70,4 +70,4 @@ python -m native_sim.verify 60 2 --mode shadow     # 合計の代わりに内訳
 | `src/rng.rs` | Python の `random.Random(str)` と同じ乱数 |
 | `src/data.rs` | JSON の読み出し・クラスの一覧 |
 | `src/fields.rs` | `WorkingStat`/`FinalStat`（`gen_fields.py` が作る） |
-| `src/content/` | 炎舞のコンテンツの振る舞い（`load.rs` が読み込みと振る舞いの対応表、`misc.rs`・`crimson.rs`・`patterns.rs`・`imagine.rs`・`allies.rs`） |
+| `src/content/` | 炎舞・双炎型のコンテンツの振る舞い（`load.rs` が読み込みと振る舞いの対応表、`misc.rs`・`crimson.rs`・`formless.rs`（双炎型）・`patterns.rs`・`imagine.rs`・`allies.rs`） |

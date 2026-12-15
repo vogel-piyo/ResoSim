@@ -103,6 +103,40 @@ class BattleSettingsTest(unittest.TestCase):
         self.assertNotEqual(run_seeds(spec, [0]), run_seeds(custom, [0]))
         self.assertEqual(build_scenario(custom).duration, tpl.duration)
 
+    def test_start_resources_follow_the_job(self):
+        """炎舞ゲージは炎舞だけ、双炎ランクは双炎型だけが開始状態の選択肢に出る。"""
+        crimson = template("s4_twin_striker_crimson").job
+        formless = template("s4_twin_striker_formless").job
+        self.assertIn("crimson_gauge", battle.start_resources(crimson))
+        self.assertNotIn("formless_rank", battle.start_resources(crimson))
+        self.assertIn("formless_rank", battle.start_resources(formless))
+        self.assertNotIn("crimson_gauge", battle.start_resources(formless))
+        self.assertIn("hp", battle.start_resources(formless))
+
+    def test_start_formless_rank(self):
+        """開始状態の双炎ランク: そのランクのバフが10秒付き、「獲得した際」の効果は呼ばない。炎舞では何もしない。"""
+        from engine.simulator import Simulator
+        from game_data.battle_helpers import formless_rank_ever_gained
+        from game_data.job_passives.twin_striker_formless import FormlessRankBuff, formless_rank
+
+        spec = preset_spec("s4_twin_striker_formless_320_3min")
+        tpl = template(spec.template)
+        custom = spec.with_(battle=battle.normalize({"start_formless_rank": 0.5}))
+        sim = Simulator(build_character(custom))
+        battle.setup(custom, tpl)(sim)
+        self.assertEqual(formless_rank(sim.state), 3)
+        self.assertTrue(formless_rank_ever_gained(sim.state))
+        expiry = [a.expire_time for a in sim.state.active_modifiers if isinstance(a.modifier, FormlessRankBuff)]
+        self.assertEqual(expiry, [10])
+        self.assertIn("開始: 双炎ランク3", battle.describe(custom, tpl))
+        full = spec.with_(battle=battle.normalize({"start_formless_rank": 1}))
+        self.assertIn("双炎ランクS", battle.describe(full, tpl))
+        self.assertNotEqual(run_seeds(spec, [0]), run_seeds(full, [0]))
+
+        crimson = preset_spec()
+        ignored = crimson.with_(battle=battle.normalize({"start_formless_rank": 1}))
+        self.assertEqual(run_seeds(crimson, [0]), run_seeds(ignored, [0]))
+
     def test_starts_with_every_resource_full(self):
         from engine.simulator import Simulator
         spec = preset_spec("s4_twin_striker_crimson_320_3min")
