@@ -169,7 +169,7 @@ def formless_with_steps(extra):
 
 @unittest.skipIf(runner.library() is None, "Rust の DLL が無い")
 class NativeFormlessTest(unittest.TestCase):
-    """双炎型（双炎ランク・クリムゾンブロウ・鬼火・つなぎのスキル・ジョブ固有の条件と手順）。"""
+    """双炎型（双炎ランク・クリムゾンブロウ・鬼火・オートアシスト・ジョブ固有の条件と手順）。"""
 
     def assert_same(self, spec):
         native = runner.run_seeds_native(spec, SEEDS)
@@ -202,7 +202,7 @@ class NativeFormlessTest(unittest.TestCase):
             (("wait_until", ("resource", "stamina", ">=", 1000)), ("press", "axe_spiral")),
             (("if", ("effect", "blaze"), ("press", "twin_rush")),
              ("if", ("effect_stacks", "formless_combo", ">=", 2), ("press", "energy_reflux")),
-             ("if", ("effect_remaining", "formless_ending_flame", "<=", 3.0), ("press", "ignition")),
+             ("if", ("effect_remaining", "formless_ending_flame", "<=", 3.0), ("press", "burning_gear")),
              ("wait_until", ("effect_stacks", "formless_starfire", ">=", 1))),
             # ヒットの無いアクススパイラル・派生中のスパイラルブロウのボタン（クリムゾンブロウ）
             (("axe_tap",), ("press", "spiral_blow"), ("axe_tap",), ("use", "spiral_blow"),
@@ -210,6 +210,25 @@ class NativeFormlessTest(unittest.TestCase):
         ):
             with self.subTest(extra=extra):
                 self.assert_same(formless_with_steps(extra))
+
+    def test_auto_assist(self):
+        """オートアシスト（入れる・切る・有効なスキルの組・手で書いた手と一緒に。イグニッションを装備したビルドも）。"""
+        from scenarios.formless_auto_assist import AUTO_SKILLS
+        from scenarios.rotation_script import RotationScript
+        some = ("crimson_blow", "twin_rush", "@imagine2", "wrath_axe", "blazing_swing")
+        ignition = tuple("ignition" if s == "burning_gear" else s for s in formless_spec().skills)
+        for skills in (formless_spec().skills, ignition):
+            for steps, loop_from in (
+                ((("auto_assist", AUTO_SKILLS),), 1),
+                ((("auto_assist", tuple(s for s in AUTO_SKILLS if s != "axe_spiral")),), 1),
+                ((("auto_assist", some), ("press", "axe_spiral")), 1),
+                ((("auto_assist", AUTO_SKILLS), ("wait_seconds", 5.0), ("auto_assist", ()), ("press", "wrath_axe"),
+                  ("wrath_axe",), ("auto_assist", AUTO_SKILLS), ("wait_seconds", 7.0)), 0),
+                ((("auto_assist", AUTO_SKILLS), ("if", ("formless_rank_s",), ("auto_assist", ("burning_gear", "wrath_axe"))),
+                  ("axe_tap",), ("wait_until", ("formless_rank_s",))), 1),
+            ):
+                with self.subTest(skills=skills, steps=steps):
+                    self.assert_same(formless_spec().with_(skills=skills, rotation=RotationScript(steps, loop_from)))
 
     def test_breakdown_probe_shadow_expected(self):
         from optimizer.evaluator import fired_steps, mean_result

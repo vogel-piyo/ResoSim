@@ -70,13 +70,28 @@ def _run_job(kind, argv):
 
 
 def _running_instance(port):
-    """`port` で ResoSim の GUI がもう動いているか。"""
+    """`port` で動いている ResoSim の GUI のバージョン。動いていなければ None、バージョンが分からなければ ""。"""
+    import json
     import urllib.request
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=1) as response:
-            return b"ResoSim" in response.read(4096)
+            if b"ResoSim" not in response.read(4096):
+                return None
     except (OSError, ValueError):
-        return False
+        return None
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/options", timeout=30) as response:
+            return str(json.load(response).get("version") or "")
+    except (OSError, ValueError):
+        return ""
+
+
+OTHER_VERSION_MESSAGE = (
+    "別の版の ResoSim（{running}）が動いています。この ResoSim は v{version} です。\n\n"
+    "同じポートでは1つしか動かせないので、このまま開くと {running} の画面になります。"
+    "動いている ResoSim のウィンドウを閉じる（見つからなければタスクマネージャーで ResoSim.exe を終了する）か、"
+    "ブラウザで開いていたなら、それを起動したコンソールで止めてから、開き直してください。"
+)
 
 
 WINDOW_FAILED_MESSAGE = (
@@ -140,9 +155,18 @@ def main(argv):
     # exe はコンソールが無いので、既定はウィンドウ（閉じれば止まる）
     window = "--window" in args or (is_frozen() and browser and "--browser" not in args)
 
-    if port and _running_instance(port):
+    running = _running_instance(port) if port else None
+    if running is not None:
         # もう起動している（同じ results/ を2つのサーバーで見張ると、走っているジョブを中断扱いにしてしまう）
         url = f"http://127.0.0.1:{port}/"
+        from version import VERSION
+        if running != VERSION:
+            # 別の版（古い版を閉じ忘れた）なら開かずに知らせる。開くと古い版の画面になる
+            message = OTHER_VERSION_MESSAGE.format(running=f"v{running}" if running else "版の分からないもの", version=VERSION)
+            print(message, file=sys.stderr, flush=True)
+            if is_frozen() and sys.platform == "win32":
+                _show_message(message)
+            return 1
         print(f"ResoSim GUI はもう起動しています: {url}", flush=True)
         if not (window and _open_window(url)) and browser:
             import webbrowser

@@ -1,7 +1,7 @@
 //! 双炎型（Twin Striker Formless）: 双炎ランクとイラプション（`job_passives/twin_striker_formless.py`）、
 //! スキル（`skills/twin_striker_formless.py`）、鬼火・狂炎・フレアバースト・流星火（`skills/twin_striker_formless_effects.py`）、
 //! アビリティ（`abilities/twin_striker_formless.py`）、装備のセット効果（`equipment/equipment_series.py` の双炎型の分）、
-//! 第六感X3、ローテーションの「待つ間につなぎを撃つ」（`scenarios/twin_striker_formless.fill`）。
+//! 第六感X3、ローテーションのオートアシスト（`scenarios/formless_auto_assist.py`）。
 
 use super::*;
 use crate::content::Beh as B;
@@ -20,7 +20,27 @@ const KYOUEN_DURATION: f64 = 10.0;
 const KYOUEN_TRIGGER_STACKS: f64 = 12.0;
 const FLARE_BURST_COOLDOWN: f64 = 1.5;
 const FLARE_BURST_FRAME_ENERGY: f64 = 10.0;
-const FILL_EPSILON: f64 = 1e-9;
+// オートアシスト（`scenarios/formless_auto_assist.py`）
+const AUTO_POLL: f64 = 0.05;
+const K_CRIMSON: usize = 0;
+const K_SPECIAL: usize = 2;
+const K_SPIRAL: usize = 5;
+const K_WRATH: usize = 7;
+const K_BASIC: usize = 9;
+/// 優先順位（`AUTO_SKILLS` の番号。`PRIORITY_BELOW_S` / `PRIORITY_S`）
+const AUTO_BELOW_S: [usize; 8] = [0, 1, 2, 3, 4, 5, 6, 9];
+const AUTO_S: [usize; 10] = [6, 7, 3, 4, 8, 0, 1, 2, 5, 9];
+const AUTO_CHECK: usize = 0;
+const AUTO_PRESS: usize = 1;
+const AUTO_SETTLE: usize = 2;
+
+/// オートアシストが選んだ手（`_choice`）。中の番号は中止できるかを確かめるスキル
+#[derive(Clone, Copy)]
+enum AutoPick { Crimson(usize), WrathStage(usize), Skill(usize) }
+
+impl AutoPick {
+    fn check(&self) -> usize { match *self { AutoPick::Crimson(s) | AutoPick::WrathStage(s) | AutoPick::Skill(s) => s } }
+}
 
 /// よく使う名前の番号
 #[derive(Clone, Copy, Debug, Default)]
@@ -101,6 +121,9 @@ pub struct FormlessSt {
     pub gear_extended: f64,
     pub s4_pending: f64,
     pub s4_waiting: bool,
+    /// オートアシストの有効なスキル（None ならオフ）と、判定のイベントが積まれているか
+    pub auto: Option<AutoAssistSkills>,
+    pub auto_running: bool,
 }
 
 impl Default for FormlessSt {
@@ -110,7 +133,7 @@ impl Default for FormlessSt {
             blow_armed: false, blow_armed_until: f64::INFINITY, blow_deadline: f64::NEG_INFINITY, pact_armed: false, pact_applied: FxMap::default(),
             axe_hits: 0.0, combo_hits: 0.0, oni_stacks: 0.0, oni_expire: f64::NEG_INFINITY, oni_ticking: false,
             kyouen_stacks: 0.0, kyouen_expire: f64::NEG_INFINITY, kyouen_cooldown: f64::NEG_INFINITY,
-            gear_extended: 0.0, s4_pending: 0.0, s4_waiting: false,
+            gear_extended: 0.0, s4_pending: 0.0, s4_waiting: false, auto: None, auto_running: false,
         }
     }
 }
@@ -660,7 +683,7 @@ impl<'a> Sim<'a> {
         }
     }
 
-    // ---------------------------------------------------------------- 待つ間のつなぎ（`fill`）
+    // ---------------------------------------------------------------- 今出せるか・押す（`axe_tap`・オートアシスト）
     fn fill_usable(&mut self, s: usize) -> bool {
         self.recast_ready(s) && self.skill_can_use(s)
             && self.skill_costs(s).iter().all(|&(r, amount)| self.resources[r].current >= amount)
@@ -672,42 +695,115 @@ impl<'a> Sim<'a> {
         self.schedule(e);
     }
 
-    pub fn formless_fill(&mut self) {
-        if self.busy_until > self.time + FILL_EPSILON { return; }
-        let n = self.fx().n;
-        if let Some(a) = self.activity {
-            if self.skills[self.activities[a].skill].d.name == n.axe_spiral { return; }
-        }
-        self.regenerate_stamina();
-        if let Some(spiral) = self.ch.equipped_skill(n.axe_spiral) {
-            let r = self.cc().r_stamina;
-            if self.resource_is_full(r) && self.fill_usable(spiral) { self.fill_use(spiral); return; }
-        }
-        if self.st.wrath_next.is_some() && self.time <= self.st.wrath_deadline.unwrap_or(f64::NEG_INFINITY) + EPS {
-            self.press_wrath_axe_follow_up();
-            return;
-        }
-        if self.crimson_blow_follow_up_ready() || self.crimson_blow_ready() {
-            self.use_crimson_blow();
-            return;
-        }
-        for name in [n.twin_rush, n.spiral_blow, n.blazing_swing] {
-            if name == n.blazing_swing && self.fill_reflux() { return; }
-            if let Some(s) = self.ch.equipped_skill(name) {
-                if self.fill_usable(s) { self.fill_use(s); return; }
+    // ---------------------------------------------------------------- オートアシスト（`scenarios/formless_auto_assist.py`）
+    /// `AutoAssistToggle.schedule`
+    pub fn auto_assist_toggle(&mut self, skills: &Option<AutoAssistSkills>) {
+        match skills {
+            None => self.st.formless.auto = None,
+            Some(list) => {
+                self.st.formless.auto = Some(*list);
+                if !self.st.formless.auto_running {
+                    self.st.formless.auto_running = true;
+                    self.schedule(Event::new(self.time, EvType::AutoAssist));
+                }
             }
         }
     }
 
-    fn fill_reflux(&mut self) -> bool {
-        let n = self.fx().n;
-        let Some(s) = self.ch.equipped_skill(n.energy_reflux) else { return false };
-        if !self.fill_usable(s) { return false; }
-        let r = self.cc().r_stamina;
-        let stamina = self.resources[r];
-        let rate = self.skills[s].props.fd("STAMINA_RATE", 0.5);
-        if stamina.current > stamina.maximum * (1.0 - rate) { return false; }
-        self.fill_use(s);
-        true
+    /// `_choice`
+    fn auto_choice(&mut self, key: usize, skill: Option<usize>) -> Option<AutoPick> {
+        if key == K_CRIMSON {
+            let special = skill?;
+            if self.crimson_blow_follow_up_ready() || self.crimson_blow_ready() { return Some(AutoPick::Crimson(special)); }
+            return None;
+        }
+        if key == K_WRATH {
+            let stage = self.st.wrath_next.is_some() && self.time <= self.st.wrath_deadline.unwrap_or(f64::NEG_INFINITY) + EPS;
+            if let (true, Some(wrath)) = (stage, skill) { return Some(AutoPick::WrathStage(wrath)); }
+        }
+        if key == K_SPECIAL && self.crimson_blow_ready() { return None; }
+        let s = skill?;
+        if self.fill_usable(s) { Some(AutoPick::Skill(s)) } else { None }
+    }
+
+    /// `_candidate`
+    fn auto_candidate(&mut self, skills: &AutoAssistSkills, below: Option<usize>) -> Option<AutoPick> {
+        let rank_s = self.formless_rank() >= RANK_S;
+        let order: &[usize] = if rank_s { &AUTO_S } else { &AUTO_BELOW_S };
+        let order = match below { Some(b) => &order[..order.iter().position(|&k| k == b).unwrap()], None => order };
+        for &key in order {
+            let Some(s) = skills[key] else {
+                // 有効でも装備していないものは飛ばす（クリムゾンブロウは有効なら必ずスパイラルブロウがある）
+                continue;
+            };
+            if let Some(pick) = self.auto_choice(key, Some(s)) { return Some(pick); }
+        }
+        None
+    }
+
+    /// `_interruptible`
+    fn auto_interruptible(&self) -> Option<usize> {
+        let a = self.activity?;
+        let act = self.activities[a];
+        if self.skills[act.skill].d.name == self.fx().n.axe_spiral { return Some(K_SPIRAL); }
+        if act.kind == ActivityKind::Cast && self.skills[act.skill].d.stype == SkillType::Basic { return Some(K_BASIC); }
+        None
+    }
+
+    /// `_decide`
+    fn auto_decide(&mut self, skills: &AutoAssistSkills) -> Option<AutoPick> {
+        self.regenerate_stamina();
+        let activity = self.activity;
+        if let Some(stop) = self.auto_interruptible() {
+            let pick = self.auto_candidate(skills, Some(stop))?;
+            let a = activity.unwrap();
+            let act = self.activities[a];
+            if act.kind == ActivityKind::Cast && !self.skill_cancelable_by(act.skill, a, pick.check()) { return None; }
+            return Some(pick);
+        }
+        if self.busy_until > self.time + EPS || activity.is_some() { return None; }
+        self.auto_candidate(skills, None)
+    }
+
+    /// `_next_check`
+    fn auto_next_check(&self) -> f64 {
+        let now = self.time;
+        if self.busy_until > now + EPS {
+            if self.auto_interruptible().is_some() { return pmin(now + AUTO_POLL, self.busy_until); }
+            return self.busy_until;
+        }
+        now + AUTO_POLL
+    }
+
+    fn auto_schedule(&mut self, time: f64, stage: usize) {
+        let mut e = Event::new(time, EvType::AutoAssist);
+        e.index = stage;
+        self.schedule(e);
+    }
+
+    /// `AutoAssistEvent.execute`
+    pub fn auto_assist_event(&mut self, e: &Event) {
+        let Some(skills) = self.st.formless.auto else {
+            self.st.formless.auto_running = false;
+            return;
+        };
+        let now = self.time;
+        if e.index == AUTO_SETTLE {
+            let t = self.auto_next_check();
+            self.auto_schedule(t, AUTO_CHECK);
+            return;
+        }
+        match self.auto_decide(&skills) {
+            None => { let t = self.auto_next_check(); self.auto_schedule(t, AUTO_CHECK); }
+            Some(_) if e.index == AUTO_CHECK => self.auto_schedule(now, AUTO_PRESS),
+            Some(pick) => {
+                match pick {
+                    AutoPick::Crimson(_) => { self.use_crimson_blow(); }
+                    AutoPick::WrathStage(_) => self.press_wrath_axe_follow_up(),
+                    AutoPick::Skill(s) => self.fill_use(s),
+                }
+                self.auto_schedule(now, AUTO_SETTLE);
+            }
+        }
     }
 }

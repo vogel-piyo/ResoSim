@@ -382,7 +382,7 @@ impl TargetState {
 // ---------------------------------------------------------------- イベント
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum EvType { Attack, SkillUse, ActStart, ActFinish, ChannelTick, BuffExpire, Periodic, RotationStep }
+pub enum EvType { Attack, SkillUse, ActStart, ActFinish, ChannelTick, BuffExpire, Periodic, RotationStep, AutoAssist }
 
 /// キューに積むイベント（ヒープで何度も動かすので小さく持つ。攻撃・周期の効果は番号で指す）
 #[derive(Clone)]
@@ -508,6 +508,16 @@ pub enum Cond {
     Regen(Box<Cond>),
 }
 
+/// 双炎型のオートアシストの優先順位で使う番号（`scenarios/formless_auto_assist` の `PRIORITY_*` の名前）。
+/// crimson_blow は手順には書かず、spiral_blow（特殊攻撃）を有効にすると一緒に入る
+pub const AUTO_SKILLS: [&str; AUTO_KEYS] = [
+    "crimson_blow", "twin_rush", "spiral_blow", "@imagine1", "@imagine2", "axe_spiral", "burning_gear",
+    "wrath_axe", "vortex_impact", "blazing_swing",
+];
+pub const AUTO_KEYS: usize = 10;
+/// 有効なスキルごとの装備しているスキル（無効・装備していないものは None。クリムゾンブロウはスパイラルブロウ）
+pub type AutoAssistSkills = [Option<usize>; AUTO_KEYS];
+
 #[derive(Clone, Copy, Debug)]
 pub enum CallKind { Crimson, WrathAxe, FinalStrike, CrimsonBlow, AxeTap }
 
@@ -515,11 +525,12 @@ pub enum CallKind { Crimson, WrathAxe, FinalStrike, CrimsonBlow, AxeTap }
 pub enum Action {
     /// skill: 押すスキル（None なら装備している通常攻撃）
     SkillUse { skill: usize, interrupt: bool, counted: bool, probe: Option<usize> },
-    /// `fill`: 待つ間につなぎのスキルを撃つ（双炎型の `FillUntil`）
-    WaitUntil { cond: Cond, timeout: Option<f64>, poll: f64, fill: bool },
+    WaitUntil { cond: Cond, timeout: Option<f64>, poll: f64 },
     When { cond: Cond, action: Box<Action> },
     Guard { cond: Cond, count: usize, waits_for_idle: bool },
     Call(CallKind),
+    /// 双炎型のオートアシストを入れる（有効なスキル）/切る（None）。`scenarios/formless_auto_assist.AutoAssistToggle`
+    AutoAssist(Option<AutoAssistSkills>),
 }
 
 impl Action {
@@ -530,6 +541,7 @@ impl Action {
             Action::WaitUntil { .. } => false,
             Action::Guard { waits_for_idle, .. } => *waits_for_idle,
             Action::Call(_) => true,
+            Action::AutoAssist(_) => false,
         }
     }
 }
@@ -1946,6 +1958,7 @@ impl<'a> Sim<'a> {
                 self.schedule_action(action, now)
             }
             Action::Call(kind) => { self.rotation_call(*kind); now }
+            Action::AutoAssist(skills) => { self.auto_assist_toggle(skills); now }
         }
     }
 
@@ -1974,12 +1987,11 @@ impl<'a> Sim<'a> {
             return;
         }
         let action = &actions[index];
-        if let Action::WaitUntil { cond, timeout, poll, fill } = action {
+        if let Action::WaitUntil { cond, timeout, poll } = action {
             let since = match e.since { Some(s) if index == e.index => s, _ => self.time };
             let waited = self.time - since;
             let ready = match timeout { Some(t) if waited >= *t => true, _ => self.test(cond) };
             if !ready {
-                if *fill { self.formless_fill(); }
                 let mut ev = Event::new(self.time + poll, EvType::RotationStep);
                 ev.index = index;
                 ev.since = Some(since);
@@ -2036,6 +2048,7 @@ impl<'a> Sim<'a> {
             EvType::BuffExpire => self.buff_expire(e),
             EvType::Periodic => self.periodic(e),
             EvType::RotationStep => self.rotation_step(e),
+            EvType::AutoAssist => self.auto_assist_event(e),
         }
     }
 

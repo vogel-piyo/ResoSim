@@ -416,6 +416,9 @@ def format_step(step, names=None):
         return f"もし {format_condition(args[0], names)} なら: {inner}"
     if kind == "wait_until":
         return f"待つ（{format_condition(args[0], names)} まで）"
+    if kind == "auto_assist":
+        from scenarios.formless_auto_assist import format_auto_assist   # 双炎型の手順（循環 import を避ける）
+        return format_auto_assist(args[0] if args else ())
     if (kind,) == step and kind in names:
         return names[kind]
     return " ".join(str(part) for part in step)

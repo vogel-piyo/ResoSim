@@ -8,7 +8,7 @@
 アクススパイラル・バーニングギア）。この4つはランクを選べる（`skill_grades.GradedSkill`。既定は G6。
 `.skill("twin_rush:0")`）。G6 以外の値は双炎型の測定のもの（ツインラッシュ・ラースアクス・
 バーニングギアの G0、アクススパイラルの G3）。**固定値はランクで変わらない**（アクススパイラルの G3 は
-264%+880 で、G6 の 307.99%+880 と同じ固定値。ゲーム内で確認）。ほかのスキルも同じとした（仮）。
+264%+880 で、G6 の 307.99%+880 と同じ固定値。ゲーム内で確認）。ほかのスキルも同じ（ツインラッシュ・ラースアクスの G0 も、攻撃力を変えた実測で固定値が G6 と同じ）。
 """
 
 from game_data.battle_helpers import factor_product
@@ -224,7 +224,7 @@ class TwinRush(GradedSkill, Skill):
     is_melee = True
     cast_time, _HITS = measured_twin(0.68, 0.19, 0.19)
     attacks = _split(7.00, 2000, _HITS)
-    GRADES = {0: dict(attacks=_split(5.00, 2000, _HITS))}   # 固定値は G6 と同じ（仮）
+    GRADES = {0: dict(attacks=_split(5.00, 2000, _HITS))}   # 固定値は G6 と同じ（実測）
 
     FRAME_ENERGY = 10
 
@@ -244,7 +244,7 @@ _WRATH_AXE_TIMELINE = (
 )
 # 段ごとの合計（G6）
 _WRATH_AXE_DAMAGE = ((10.08, 2880), (12.5998, 3600), (12.5998, 3600), (15.12, 4320))
-# G0（測定のビルド）: 720% / 900% / 900% / 1080%。固定値は G6 と同じ（仮）
+# G0（測定のビルド）: 720% / 900% / 900% / 1080%。固定値は G6 と同じ（実測）
 _WRATH_AXE_DAMAGE_G0 = tuple(
     (ratio, fixed) for ratio, (_, fixed) in zip((7.20, 9.00, 9.00, 10.80), _WRATH_AXE_DAMAGE)
 )

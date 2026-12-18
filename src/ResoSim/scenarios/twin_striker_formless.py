@@ -17,23 +17,19 @@
 - イマジンは maxroll の「中盤」の組（流浪の旅人＋ヘヴンスカイ）
 - 開始状態はすべてのリソースが100%（炎舞の土台と同じ。`setup`）
 
-**ローテーション**は maxroll の S4 の回し（究極スキル → イマジン → バーニングギア → ラースアクス4段 → アクススパイラル →
-スパイラルブロウ・ツインラッシュ・通常攻撃でつなぐ → クリムゾンブロウが出たら押す）を手順の列（`RotationScript`）にしたもの。
-双炎型は特殊攻撃（スパイラルブロウ）・クリムゾンブロウ・ツインラッシュ・通常攻撃でリキャストの合間を埋めるので、
-**待っている間はつなぎのスキルを撃つ**（`FillUntil`）。「押す」「待つ」「条件で待つ」を、条件が成り立つまでつなぎを撃つ手順に
-差し替えてある（`compile_script` の `extra`。手順の形は同じなので、最適化が秒数・しきい値を動かせる）。
-つなぎの優先順位は S3 の実測のオートアシストと同じ（多段の続き → クリムゾンブロウ → ツインラッシュ → 特殊 → 通常）で、
-スタミナが満タンならアクススパイラルを撃つ。アクススパイラルの継続中は何もしない（回し続ける）。
-エネルギー回流は maxroll の「撃てるスキルが無く、スタミナが満タンでなければ」を、通常攻撃の前・スタミナが半分以下のときとした（仮）。
+**ローテーション**はゲームのオートアシスト（`scenarios/formless_auto_assist.py`）をすべてのスキルで有効にして入れるだけ
+（優先順位はゲーム内で確認したもの。双炎ランクS未満は クリムゾンブロウ → ツインラッシュ → 特殊 → イマジン → アクススパイラル →
+ギア → 通常、ランクSは ギア → ラースアクス → イマジン → 究極 → クリムゾンブロウ → ツインラッシュ → 特殊 → アクススパイラル → 通常）。
+手順の `("auto_assist", (スキル, ...))` でオン、`("auto_assist", ())` でオフ。オートアシストがオフの間は、書いた手だけを押す
+（以前は「押す」「待つ」で待つ間につなぎのスキルを自動で撃っていた。2026-12-17 に外した）。
 派生中のスパイラルブロウはクリムゾンブロウ1段目として出る（`SpiralBlow.derived_ready`）。
-ジョブ固有の手順 `("axe_tap",)` は、アクススパイラルを押してすぐ（1ヒット目より前に）つなぎで中止する
-（スタミナを払わずに双炎ランクを得る。実測の立ち回り。`axe_tap`）。
+ジョブ固有の手順 `("axe_tap",)` は、アクススパイラルを押してすぐ（1ヒット目より前に）派生中のクリムゾンブロウ・スパイラルブロウ・
+ツインラッシュで中止する（スタミナを払わずに双炎ランクを得る。実測の立ち回り。`axe_tap`）。
 """
 
 
-from engine.actions import Call, SkillAction, WaitUntil
+from engine.actions import Call, SkillAction
 from game_data.ability_patterns.twin_striker_formless import TWIN_STRIKER_FORMLESS_ABILITY_TREE
-from game_data.battle_helpers import resource_is_full
 from game_data.character_builder import CharacterBuilder
 from game_data.equipment.equipment import make_equipment
 from game_data.equipment.equipment_set import equipment_set
@@ -42,15 +38,11 @@ from game_data.factors.factor_build import FactorBuild
 from game_data.job_passives.twin_striker_formless import FormlessRank, formless_rank
 from game_data.jobs.twin_striker_formless import TWIN_STRIKER_FORMLESS
 from game_data.skills.twin_striker_common import regenerate_stamina, wrath_axe_follow_up
-from game_data.skills.twin_striker_formless import (
-    EnergyReflux, crimson_blow_follow_up_ready, crimson_blow_ready, use_crimson_blow,
-)
+from game_data.skills.twin_striker_formless import crimson_blow_ready, use_crimson_blow
 from scenarios import twin_striker_crimson as crimson
+from scenarios.formless_auto_assist import AUTO_SKILLS, auto_assist_step
 from scenarios.rotation_conditions import compile_condition
-from scenarios.rotation_script import (
-    WAIT_UNTIL_LIMIT, CountedSkillAction, Guard, RotationScript, compile_script, ready_or_hopeless,
-    remaining, waitable,
-)
+from scenarios.rotation_script import RotationScript, compile_script
 from scenarios.scenario import Scenario
 
 
@@ -150,9 +142,6 @@ def build_character():
 
 EPSILON = 1e-9
 
-# つなぎに使うスキル（優先順。多段の続きとクリムゾンブロウは常に先）
-FILLERS = ("twin_rush", "spiral_blow", "blazing_swing")
-
 
 def _usable(simulator, skill):
     state = simulator.state
@@ -168,80 +157,6 @@ def _equipped(character, name):
         return character.skill(name)
     except (KeyError, ValueError):
         return None
-
-
-def fill(simulator):
-    """操作できる状態なら、つなぎのスキルを1つ撃つ（撃てるものが無ければ何もしない）。"""
-    state = simulator.state
-    if state.busy_until > state.time + EPSILON:
-        return
-    activity = state.activity
-    if activity is not None and activity.skill.name == "axe_spiral":
-        return   # スタミナが切れるまで回し続ける
-    character = simulator.character
-
-    regenerate_stamina(simulator)
-    spiral = _equipped(character, "axe_spiral")
-    if spiral is not None and resource_is_full(state, "stamina") and _usable(simulator, spiral):
-        SkillAction("axe_spiral").schedule(simulator, state.time)
-        return
-    stage = wrath_axe_follow_up(state)
-    if stage is not None:
-        SkillAction(stage).schedule(simulator, state.time)
-        return
-    if crimson_blow_follow_up_ready(state) or crimson_blow_ready(state):
-        use_crimson_blow(simulator)
-        return
-    for name in FILLERS:
-        if name == "blazing_swing" and _reflux(simulator):
-            return
-        skill = _equipped(character, name)
-        if skill is not None and _usable(simulator, skill):
-            SkillAction(name).schedule(simulator, state.time)
-            return
-
-
-def _reflux(simulator):
-    """ほかに撃てるスキルが無く、スタミナが半分以下ならエネルギー回流を撃つ（回復が溢れないように。仮）。"""
-    state = simulator.state
-    skill = _equipped(simulator.character, "energy_reflux")
-    if skill is None or not _usable(simulator, skill):
-        return False
-    stamina = state.resources.get("stamina")
-    if stamina.current > stamina.maximum * (1 - EnergyReflux.STAMINA_RATE):
-        return False
-    SkillAction("energy_reflux").schedule(simulator, state.time)
-    return True
-
-
-class FillUntil(WaitUntil):
-    """条件が成り立つまで、操作できるたびにつなぎのスキルを撃つ（`WaitUntil` と同じく poll 秒ごとに判定）。
-
-    つなぎのブレイズスイングは段の終わりまで出す（本命の手で中止しない）。中止すると段の残りのヒットと、そこから出る
-    イラプション（イラプション［破攻］）を失う: 最適化のビルドで、押す手が使えるようになったら段のヒットの後に中止する形は
-    3分間で −2.6% だった（2026-12-15）。
-    """
-
-    def ready(self, simulator, waited):
-        if super().ready(simulator, waited):
-            return True
-        fill(simulator)
-        return False
-
-
-def _press(name):
-    """「押す」（`rotation_script.press` と同じ判定で、待つ間はつなぎを撃つ）。"""
-    return [
-        Guard(waitable(name), 3),
-        FillUntil(ready_or_hopeless(name)),
-        Guard(waitable(name, waited=True), 1),
-        CountedSkillAction(name),
-    ]
-
-
-def _wait(name, seconds):
-    left = remaining(name)
-    return [FillUntil(lambda s: left(s) <= seconds, timeout=WAIT_UNTIL_LIMIT)]
 
 
 def _stamina_aware(kind):
@@ -308,14 +223,9 @@ def axe_tap(simulator):
 
 
 def _extra(imagines):
-    def wait_until(condition):
-        predicate = compile_condition(condition, imagines, CONDITIONS)
-        return [FillUntil(predicate, timeout=WAIT_UNTIL_LIMIT)]
-
     return {
-        "press": _press,
-        "wait": _wait,
-        "wait_until": wait_until,
+        # オートアシストのオン・オフ（`scenarios/formless_auto_assist.py`）
+        "auto_assist": auto_assist_step(imagines),
         # ラースアクスの続きの段・クリムゾンブロウ（派生していれば1段目、押せる間は2段目）を押す
         "wrath_axe": lambda: [Call(press_wrath_axe_follow_up)],
         "crimson_blow": lambda: [Call(use_crimson_blow)],
@@ -325,30 +235,18 @@ def _extra(imagines):
 
 SPIRAL_DONE = ("not", ("channeling", "axe_spiral"))
 
-ROTATION = RotationScript(
-    steps=(
-        # 開幕
-        ("use", "twin_rush"),
-        ("imagines",),
-        ("use", "vortex_impact"),
-        ("press", "burning_gear"),
-        ("press", "axe_spiral"),
-        ("wait_until", SPIRAL_DONE),
-        # 周回
-        ("imagines",),
-        ("if", ("ready", "vortex_impact"), ("use", "vortex_impact")),
-        ("if", ("ready", "burning_gear"), ("use", "burning_gear")),
-        ("press", "wrath_axe"),
-        ("wrath_axe",),
-        ("wrath_axe",),
-        ("wrath_axe",),
-        ("press", "axe_spiral"),
-        ("wait_until", SPIRAL_DONE),
-    ),
-    loop_from=6,
-)
+# 既定: オートアシストをすべてのスキルで入れるだけ（周回なし。オートアシストは戦闘が終わるまで続く）
+ROTATION = RotationScript(steps=(("auto_assist", AUTO_SKILLS),), loop_from=1)
+
+# オートアシストの入れ方（すべて／通常攻撃なし／アクススパイラルなし）とオフ
+AUTO_WITHOUT_BASIC = tuple(name for name in AUTO_SKILLS if name != "blazing_swing")
+AUTO_WITHOUT_SPIRAL = tuple(name for name in AUTO_SKILLS if name != "axe_spiral")
 
 ROTATION_MOVES = (
+    (("auto_assist", AUTO_SKILLS),),
+    (("auto_assist", AUTO_WITHOUT_BASIC),),
+    (("auto_assist", AUTO_WITHOUT_SPIRAL),),
+    (("auto_assist", ()),),
     (("press", "burning_gear"),),
     (("use", "burning_gear"),),
     (("press", "wrath_axe"), ("wrath_axe",), ("wrath_axe",), ("wrath_axe",)),

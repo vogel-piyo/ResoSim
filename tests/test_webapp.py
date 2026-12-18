@@ -11,6 +11,7 @@
 """
 
 import contextlib
+import io
 import json
 import sys
 import tempfile
@@ -511,6 +512,17 @@ class ServerTest(unittest.TestCase):
                 return response.status, response.read()
         except urllib.error.HTTPError as error:
             return error.code, error.read()
+
+    def test_running_instance_reports_its_version(self):
+        import gui
+        import version
+        port = self.server.server_address[1]
+        self.assertEqual(gui._running_instance(port), version.VERSION)
+        # 同じ版なら開くだけ、別の版（古い版の閉じ忘れ）なら開かずに知らせて止まる
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(gui.main(["--port", str(port), "--no-browser"]), 0)
+        with unittest.mock.patch.object(version, "VERSION", "9.9.9"), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(gui.main(["--port", str(port), "--no-browser"]), 1)
 
     def test_imprint_values_need_imprints(self):
         spec = dict(builds.preset_build(PRESETS["s4_twin_striker_crimson_320_3min"].name)["spec"], imprints=[])
@@ -1016,17 +1028,22 @@ class BuildEditorTest(unittest.TestCase):
         self.assertIn("双炎[連撃]", result["rotation"]["steps"][-1]["text"])
 
     def test_formless_effect_conditions_read_their_buffs(self):
-        """双炎型の効果の条件が、そのバフが付いたときに真になる（付かないなら待ち続けて何も出ない）。"""
+        """双炎型の効果の条件が、そのバフが付いたときに真になる（オートアシストを、そのバフが付くまで入れておく）。"""
         from optimizer.spec import build_scenario
+        from scenarios.formless_auto_assist import AUTO_SKILLS
         spec = builds.preset_build(self.FORMLESS)["spec"]
-        script = spec["rotation"] or builds.catalog(spec["template"])["rotation"]["default"]
+
+        def until(condition):
+            steps = [["auto_assist", list(AUTO_SKILLS)], ["wait_until", condition], ["auto_assist", []]]
+            gated = dict(spec, rotation={"steps": steps, "loop_from": len(steps)})
+            return build_scenario(builds.spec_from_json(gated)).mean(seeds=[0]).total_damage
+
+        never = until(["or"])   # 条件が成り立たない: 上限の30秒でオフにする
         for name in ("formless_combo", "blaze", "formless_ending_flame"):
             with self.subTest(effect=name):
-                gated = dict(spec, rotation={"steps": [["wait_until", ["effect", name]], *script["steps"]], "loop_from": script["loop_from"] + 1})
-                plain = build_scenario(builds.spec_from_json(spec)).mean(seeds=[0]).total_damage
-                waited = build_scenario(builds.spec_from_json(gated)).mean(seeds=[0]).total_damage
+                waited = until(["effect", name])
                 self.assertGreater(waited, 0)
-                self.assertNotEqual(waited, plain)
+                self.assertNotEqual(waited, never)
 
     def test_formless_timeline_names_buffs_and_shows_the_rank(self):
         spec = builds.preset_build(self.FORMLESS)["spec"]

@@ -489,7 +489,7 @@
       const index = B.spec.equipment.findIndex((p) => p.slot === slotInfo.slot);
       const piece = B.spec.equipment[index];
       const card = el("div", { class: "equip-card" }, el("h3", {}, slotInfo.display_name));
-      // 精錬は部位のレベル（装備とは別。装備が無くても効く）
+      // 精錬は部位のレベル（装備とは別。装備を外してもレベルは残るが、装備が無い部位では効かない）
       const refineLevel = (B.spec.refinement || {})[slotInfo.slot] || 0;
       const refineRow = el("label", { class: "row" }, el("span", {}, "精錬 Lv（0〜30）"), numberInput(refineLevel, (v) => {
         const lv = Math.max(0, Math.min(30, Math.round(v) || 0));
@@ -501,24 +501,24 @@
       }, { step: "1" }));
       const refineNote = refineLevel && slotInfo.refinement
         ? el("p", { class: "note effect" }, `精錬: ${slotInfo.refinement[refineLevel]}`) : null;
-      if (!piece) { card.append(refineRow); if (refineNote) card.append(refineNote); return card; }
       const set = (changes) => {
         B.spec.equipment[index] = { ...piece, ...changes };
         renderEquipment();
         changed();
       };
-      const kind = slotInfo.kinds.find((k) => k.name === piece.kind) || slotInfo.kinds[0];
-      const level = kind.levels.find((l) => l.level === piece.level) || kind.levels[kind.levels.length - 1];
       // S4 の金品質の極の武器はステータス1・2が組で決まる（クラスの2つの型の推奨ステータス）。紫品質は自由
       const pairsOf = (lv, quality) => (lv.sub_stat_pairs && (quality || "gold") === "gold" ? lv.sub_stat_pairs : null);
       const partners = (pairs, first) => pairs.filter((p) => p[0] === first).map((p) => p[1]);
       // 種別・レベル・品質を変えたら、段の数と選べるものに合わせて直す
       const conform = (k, lv, base) => {
         const quality = lv.purple ? base.quality || "gold" : "gold";
-        const subs = lv.stages.map((stage, i) => {
+        const subs = [];
+        lv.stages.forEach((stage, i) => {
           const keep = base.sub_stats[i];
-          if (stage.optional && (keep === null || keep === undefined) && i < base.sub_stats.length) return null;
-          return stage.choices.some((c) => c.name === keep) ? keep : stage.choices[0].name;
+          if (stage.optional && (keep === null || keep === undefined) && i < base.sub_stats.length) { subs.push(null); return; }
+          // 選べないものは、前の段と違うものから選ぶ（ステータス1・2は同じにできない）
+          subs.push(stage.choices.some((c) => c.name === keep) ? keep
+            : (stage.choices.find((c) => !subs.includes(c.name)) || stage.choices[0]).name);
         });
         const pairs = pairsOf(lv, quality);
         if (pairs && !pairs.some((p) => p[0] === subs[0] && p[1] === subs[1])) {
@@ -544,6 +544,24 @@
         };
       };
       const row = (label, control) => el("label", { class: "row" }, el("span", {}, label), control);
+      const REMOVE = "なし（外す）";
+      if (!piece) {
+        // 装備していない部位: 種別を選ぶとその種別の一番上のレベルで着ける
+        card.append(row("種別", select(slotInfo.kinds.map((k) => ({ value: k.name, label: k.display_name })), null, (v) => {
+          if (!v) return;
+          const k = slotInfo.kinds.find((x) => x.name === v);
+          const base = { slot: slotInfo.slot, sub_stats: [], rare_stat: null, gem: null, gem_grade: null, series: null, mods: [] };
+          B.spec.equipment.push({ ...base, ...conform(k, k.levels[k.levels.length - 1], base) });
+          renderEquipment();
+          changed();
+        }, { empty: REMOVE })));
+        card.append(refineRow);
+        if (refineNote) card.append(refineNote);
+        if (refineLevel) card.append(el("p", { class: "note" }, "装備が無いので精錬は効きません"));
+        return card;
+      }
+      const kind = slotInfo.kinds.find((k) => k.name === piece.kind) || slotInfo.kinds[0];
+      const level = kind.levels.find((l) => l.level === piece.level) || kind.levels[kind.levels.length - 1];
       // 紫品質の極は種別の選択肢で「紫」として別に出す（紫・極・匠…の順）。中身は種別 kyoku・品質 purple
       const PURPLE = "kyoku:purple";
       const purpleLevels = (k) => k.levels.filter((l) => l.purple);
@@ -554,6 +572,13 @@
         kindChoices.push({ value: k.name, label: k.display_name });
       }
       card.append(row("種別", select(kindChoices, isPurple ? PURPLE : kind.name, (v) => {
+        if (!v) {
+          // 外す（精錬のレベルは部位に残る）
+          B.spec.equipment.splice(index, 1);
+          renderEquipment();
+          changed();
+          return;
+        }
         if (v === PURPLE) {
           const k = slotInfo.kinds.find((x) => x.name === "kyoku");
           const lvs = purpleLevels(k);
@@ -564,7 +589,7 @@
         const k = slotInfo.kinds.find((x) => x.name === v);
         const lv = (k.name === kind.name && k.levels.find((l) => l.level === piece.level)) || k.levels[k.levels.length - 1];
         set(conform(k, lv, { ...piece, quality: "gold" }));
-      })));
+      }, { empty: REMOVE })));
       const levelChoices = isPurple ? purpleLevels(kind) : kind.levels;
       card.append(row("レベル", select(
         levelChoices.map((l) => ({ value: l.level, label: `${l.level}${l.season !== season ? `（${l.season.toUpperCase()}）` : ""}` })),
@@ -729,8 +754,20 @@
         return ["if_steps", example ? JSON.parse(JSON.stringify(example.condition)) : defaultCondition("resource"), [["press", first]]];
       }
       case "wait_until": return ["wait_until", defaultCondition("resource")];
+      case "auto_assist": return ["auto_assist", (B.catalog.rotation.auto_assist_skills || []).map((s) => s.value)];
       default: return [kind];
     }
+  }
+
+  // 手順の種類を替える。スキルを選ぶ種類どうし（押す・即押し・待つ・通常攻撃キャンセル）はスキルを、
+  // 条件を持つ種類どうし（条件・複数の手順の条件・条件で待つ）は条件を引き継ぐ
+  const SKILL_KINDS = new Set(["press", "use", "wait", "basic_cancel"]);
+  const CONDITION_KINDS = new Set(["if", "if_steps", "wait_until"]);
+  function changeKind(step, kind) {
+    const next = defaultStep(kind);
+    if (SKILL_KINDS.has(step[0]) && SKILL_KINDS.has(kind) && typeof step[1] === "string") next[1] = step[1];
+    if (CONDITION_KINDS.has(step[0]) && CONDITION_KINDS.has(kind)) next[1] = step[1];
+    return next;
   }
 
   function defaultCondition(kind) {
@@ -832,7 +869,7 @@
       kinds.push({ kind: step[0], label: known ? known.label : step[0] });
     }
     const box = el("span", { class: "step-edit" });
-    box.append(select(kinds.map((k) => ({ value: k.kind, label: k.label })), step[0], (v) => onchange(defaultStep(v))));
+    box.append(select(kinds.map((k) => ({ value: k.kind, label: k.label })), step[0], (v) => onchange(changeKind(step, v))));
     const set = (i, v) => { const next = [...step]; next[i] = v; onchange(next); };
     switch (step[0]) {
       case "press": case "use":
@@ -876,6 +913,27 @@
       case "wait_until":
         box.append(el("span", { class: "nested" }, conditionEditor(step[1], (v) => set(1, v)), "まで"));
         break;
+      case "auto_assist": {
+        // 有効にするスキル（ゲームの事前設定）。1つも選ばなければオフ。優先順位はゲームのもの（scenarios/formless_auto_assist.py）
+        const on = new Set(step[1] || []);
+        const all = cat.auto_assist_skills || [];
+        const group = el("span", { class: "inline", title: "チェックしたスキルを優先順位に従って自動で使う。1つも選ばなければオートアシストをオフにする" },
+          on.size ? "オン:" : "オフ");
+        all.forEach((s) => {
+          const box2 = el("input", { type: "checkbox", onchange: (e) => {
+            const next = new Set(on);
+            if (e.target.checked) next.add(s.value); else next.delete(s.value);
+            onchange(["auto_assist", all.map((x) => x.value).filter((v) => next.has(v))]);
+          } });
+          box2.checked = on.has(s.value);
+          group.append(el("label", { class: "inline" }, box2, s.label));
+        });
+        group.append(
+          el("button", { class: "mini", title: "すべて有効にする", onclick: () => onchange(["auto_assist", all.map((x) => x.value)]) }, "全部"),
+          el("button", { class: "mini", title: "オートアシストをオフにする", onclick: () => onchange(["auto_assist", []]) }, "オフ"));
+        box.append(group);
+        break;
+      }
       default:
         if (step.length > 1) {
           box.append(el("input", { value: JSON.stringify(step.slice(1)), style: "width:160px", title: "引数（JSON）",

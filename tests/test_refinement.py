@@ -86,6 +86,13 @@ class RefinementBuildTest(unittest.TestCase):
         self.assertEqual(refined.endurance_gear - base.endurance_gear, 320)
         self.assertEqual(refined.endurance, base.endurance)
 
+    def test_empty_slot_keeps_its_level_but_has_no_effect(self):
+        # 装備の無い部位の精錬は効かない（S4双炎型の護符あり・なしの測定）
+        without_charm = replace(self.spec, equipment=tuple(
+            p for p in self.spec.equipment if str(getattr(p.slot, "value", p.slot)) != "charm"))
+        self.assertEqual(len(without_charm.equipment), len(self.spec.equipment) - 1)
+        self.assertEqual(build_character(without_charm).stat.atk_refinement, 672 - 112)
+
     def test_explicit_default_is_the_same_build(self):
         self.assertEqual(build_character(replace(self.spec, refinement=REFINEMENT)).stat,
                          build_character(self.spec).stat)

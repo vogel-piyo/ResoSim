@@ -341,7 +341,10 @@ class CharacterBuilder:
             from game_data.equipment.refinement import refinement_contributions
             stat = replace(stat, **{
                 field: getattr(stat, field) + value
-                for field, value in refinement_contributions(self._refinement, self.job).items()
+                for field, value in refinement_contributions(
+                    {slot: level for slot, level in self._refinement.items() if self._equipment.piece(slot) is not None},
+                    self.job,
+                ).items()
             })
         if self._oath_level is not None:
             from dataclasses import replace

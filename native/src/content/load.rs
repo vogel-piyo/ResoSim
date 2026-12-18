@@ -1314,6 +1314,27 @@ fn compile_condition(ch: &mut Character, c: &Value) -> Res<Cond> {
     })
 }
 
+/// オートアシストを入れる手順の有効なスキル（`scenarios/formless_auto_assist.AutoAssistToggle`）。空なら切る（None）
+fn auto_assist_skills(ch: &mut Character, arg: Option<&Value>) -> Res<Option<AutoAssistSkills>> {
+    let names: Vec<&str> = arg.and_then(|v| v.as_array()).map_or(Vec::new(), |a| a.iter().filter_map(|x| x.as_str()).collect());
+    if names.is_empty() { return Ok(None); }
+    let mut skills: AutoAssistSkills = [None; AUTO_KEYS];
+    for name in names {
+        // クリムゾンブロウは特殊攻撃と同じボタン（以前は別に書けたので読み飛ばす）
+        if name == "crimson_blow" { continue; }
+        let key = AUTO_SKILLS.iter().position(|k| *k == name).ok_or_else(|| Unsupported(format!("オートアシストのスキル: {name}")))?;
+        let skill_name = match name {
+            "@imagine1" => match ch.imagine_names.get(0) { Some(n) => n.clone(), None => continue },
+            "@imagine2" => match ch.imagine_names.get(1) { Some(n) => n.clone(), None => continue },
+            n => n.to_string(),
+        };
+        let id = ch.names.intern(&skill_name);
+        skills[key] = ch.equipped_skill(id);
+        if name == "spiral_blow" { skills[0] = skills[key]; }   // 0 は crimson_blow
+    }
+    Ok(Some(skills))
+}
+
 fn basic_skill(ch: &Character) -> Res<usize> {
     ch.equipped.iter().copied().find(|&s| ch.skills[s].d.stype == SkillType::Basic).ok_or_else(|| Unsupported("通常攻撃".into()))
 }
@@ -1329,12 +1350,13 @@ fn compile_step(ch: &mut Character, step: &Value) -> Res<Vec<Action>> {
         "final_strike" if !formless => vec![Action::Call(CallKind::FinalStrike)],
         "crimson_blow" if formless => vec![Action::Call(CallKind::CrimsonBlow)],
         "axe_tap" if formless => vec![Action::Call(CallKind::AxeTap)],
+        "auto_assist" if formless => vec![Action::AutoAssist(auto_assist_skills(ch, parts.get(1))?)],
         "press" => {
             let s = resolve_skill(ch, parts[1].as_str().unwrap())?;
             vec![
-                // 出るまで待って押す。待っても出なければ飛ばす（`rotation_script.press`。双炎型は待つ間につなぎを撃つ）
+                // 出るまで待って押す。待っても出なければ飛ばす（`rotation_script.press`）
                 Action::Guard { cond: Cond::Waitable(s), count: 3, waits_for_idle: false },
-                Action::WaitUntil { cond: Cond::ReadyOrHopeless(s), timeout: None, poll: 0.05, fill: formless },
+                Action::WaitUntil { cond: Cond::ReadyOrHopeless(s), timeout: None, poll: 0.05 },
                 Action::Guard { cond: Cond::Waitable(s), count: 1, waits_for_idle: false },
                 use_(s, false),
             ]
@@ -1342,13 +1364,12 @@ fn compile_step(ch: &mut Character, step: &Value) -> Res<Vec<Action>> {
         "use" => vec![use_(resolve_skill(ch, parts[1].as_str().unwrap())?, false)],
         "wait" => {
             let s = resolve_skill(ch, parts[1].as_str().unwrap())?;
-            let timeout = if formless { Some(WAIT_UNTIL_LIMIT) } else { None };
-            vec![Action::WaitUntil { cond: Cond::WaitRemaining(s, vnum(&parts[2])), timeout, poll: 0.05, fill: formless }]
+            vec![Action::WaitUntil { cond: Cond::WaitRemaining(s, vnum(&parts[2])), timeout: None, poll: 0.05 }]
         }
         "wait_seconds" => {
             // 何も押さずに秒数だけ待つ（`scenarios/rotation_script.wait_seconds` と同じ形: 1回のイベントで待つ）
             let seconds = vnum(&parts[1]);
-            vec![Action::WaitUntil { cond: Cond::Const(false), timeout: Some(seconds - WAIT_SECONDS_EPSILON), poll: seconds, fill: false }]
+            vec![Action::WaitUntil { cond: Cond::Const(false), timeout: Some(seconds - WAIT_SECONDS_EPSILON), poll: seconds }]
         }
         "basic_cancel" => {
             let s = resolve_skill(ch, parts[1].as_str().unwrap())?;
@@ -1356,11 +1377,11 @@ fn compile_step(ch: &mut Character, step: &Value) -> Res<Vec<Action>> {
             let basic = basic_skill(ch)?;
             vec![
                 Action::Guard { cond: Cond::Waitable(s), count: 5, waits_for_idle: false },
-                Action::WaitUntil { cond: Cond::ReadyOrHopeless(s), timeout: None, poll: 0.05, fill: false },
+                Action::WaitUntil { cond: Cond::ReadyOrHopeless(s), timeout: None, poll: 0.05 },
                 // 待っても出ない（コスト不足など）なら通常攻撃も押さない（Python の `basic_cancel` と同じ）
                 Action::Guard { cond: Cond::Waitable(s), count: 3, waits_for_idle: true },
                 use_(basic, false),
-                Action::WaitUntil { cond: Cond::CancelReady(s, gap), timeout: Some(CANCEL_WAIT_LIMIT), poll: 0.01, fill: false },
+                Action::WaitUntil { cond: Cond::CancelReady(s, gap), timeout: Some(CANCEL_WAIT_LIMIT), poll: 0.01 },
                 use_(s, true),
             ]
         }
@@ -1393,7 +1414,7 @@ fn compile_step(ch: &mut Character, step: &Value) -> Res<Vec<Action>> {
             out.extend(actions);
             out
         }
-        "wait_until" => vec![Action::WaitUntil { cond: compile_condition(ch, &parts[1])?, timeout: Some(WAIT_UNTIL_LIMIT), poll: 0.05, fill: formless }],
+        "wait_until" => vec![Action::WaitUntil { cond: compile_condition(ch, &parts[1])?, timeout: Some(WAIT_UNTIL_LIMIT), poll: 0.05 }],
         _ => return unsupported(format!("手順: {kind}")),
     })
 }

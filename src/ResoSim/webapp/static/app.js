@@ -602,10 +602,9 @@ function fillStartJobs() {
     results.append(el("option", { value: job.id }, `${fmtTime(job.created)} の結果（${cond}）`));
   }
   if (results.children.length) select.append(results);
-  // プリセットの出発点（条件と同じジョブ・シーズンのもの）
+  // プリセットの出発点（すべてのジョブ・シーズン。選ぶと②の条件をそのジョブ・シーズンに合わせる）
   const presets = el("optgroup", { label: "プリセットの出発点" });
   for (const p of state.options.presets) {
-    if (p.scope !== scope && `preset:${p.name}` !== previous) continue;
     presets.append(el("option", { value: `preset:${p.name}` }, `${p.name}（${p.description}）`));
   }
   if (presets.children.length) select.append(presets);
@@ -613,7 +612,8 @@ function fillStartJobs() {
   else {
     // 前の出発点が無ければ、条件の値を写したプリセットの出発点か、同じジョブ・シーズンの最初のプリセット
     const own = state.cond && state.cond.preset && `preset:${state.cond.preset}`;
-    const first = presets.querySelector("option");
+    const sameScope = state.options.presets.find((p) => p.scope === scope);
+    const first = sameScope ? presets.querySelector(`option[value="preset:${sameScope.name}"]`) : presets.querySelector("option");
     select.value = own && [...select.options].some((o) => o.value === own) ? own : (first ? first.value : select.value);
   }
   updateStartNote();

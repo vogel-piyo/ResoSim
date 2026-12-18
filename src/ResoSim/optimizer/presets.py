@@ -16,6 +16,7 @@ from optimizer.spec import (
 )
 from scenarios import twin_striker_crimson as crimson
 from scenarios import twin_striker_formless as formless
+from scenarios.formless_auto_assist import AUTO_SKILLS
 from scenarios.rotation_script import RotationScript
 from game_data.ability_patterns.twin_striker_crimson import TWIN_STRIKER_CRIMSON_ABILITY_TREE
 from game_data.ability_patterns.twin_striker_formless import TWIN_STRIKER_FORMLESS_ABILITY_TREE
@@ -444,15 +445,16 @@ def crimson_start(template_name=TWIN_STRIKER_CRIMSON_180.name):
 FORMLESS_PRESET = "s4_twin_striker_formless_320_3min"
 
 
-# 双炎型のプリセットの出発点: `scenarios/twin_striker_formless.py` のビルドから `optimize.py` で最適化した結果（料理・薬、装備、
-# 心相儀の分岐、因子、映痕、マスタリースキル（バーニングギア → イグニッション）、ローテーション。アビリティは元のまま）
-FORMLESS_START_SKILLS = ('wandering_traveler', 'heaven_sky', 'twin_rush', 'wrath_axe', 'axe_spiral', 'ignition', 'energy_reflux')
-FORMLESS_START_SELECTIONS = (1, 2, 0, 1, 0)
+# 双炎型のプリセットの出発点: `scenarios/twin_striker_formless.py` のビルドから `optimize.py` で最適化した結果。
+# 2026-12-17 にオートアシストのローテーションから最適化し直した（256本の平均 471.7M。直前の出発点は 399.4M）。
+# モジュール・精錬はシナリオのビルドのまま
+FORMLESS_START_SKILLS = ('wandering_traveler', 'heaven_sky', 'twin_rush', 'wrath_axe', 'axe_spiral', 'burning_gear', 'energy_reflux')
+FORMLESS_START_SELECTIONS = (1, 0, 0, 1, 0)
 FORMLESS_START_FACTORS = (
     'twin_striker_s4_sixth_x1_g3',
-    'twin_striker_s4_sixth_x2_g3',
+    'twin_striker_s4_sixth_x4_g3',
     'twin_striker_s4_class_stasis_x2_g3',
-    'twin_striker_s4_singularity_x1_g3',
+    'twin_striker_s4_singularity_x2_g3',
     's4_stasis_x1_g3',
 )
 FORMLESS_START_CONSUMABLES = ('s4_food_atk_335', 's4_fire_strength_3200')
@@ -463,20 +465,61 @@ FORMLESS_START_IMPRINTS = (
     'element_atk_fire:132',
     'element_atk_fire:132',
     'element_atk_fire:132',
+    'element_atk_fire:132',
     'season_damage:0.022',
     'season_damage:0.022',
     'season_damage:0.022',
-    'season_damage:0.022',
-    'ts_eruption:0.07',
-    'ts_eruption:0.07',
-    'ts_eruption:0.07',
-    'ts_eruption:0.07',
-    'ts_eruption:0.07',
-    'ts_eruption:0.07',
-    'ts_eruption:0.07',
-    'ts_eruption:0.07',
-    'ts_eruption:0.07',
-    'ts_eruption:0.07',
+    'ts_lucky_strike:0.0357292',
+    'ts_lucky_strike:0.0357292',
+    'ts_lucky_strike:0.0357292',
+    'ts_lucky_strike:0.0357292',
+    'ts_lucky_strike:0.0357292',
+    'ts_lucky_strike:0.0357292',
+    'ts_lucky_strike:0.0357292',
+    'ts_lucky_strike:0.0357292',
+    'ts_lucky_strike:0.0357292',
+    'ts_lucky_strike:0.0357292',
+)
+FORMLESS_START_ABILITIES = (
+    'burn_acceleration',
+    'burn_attack',
+    'crimson_blow',
+    'double_inferno',
+    'ending_flame',
+    'eruption_break',
+    'eruption_break_luck',
+    'eruption_combo',
+    'eruption_luck',
+    'eruption_lucky',
+    'eruption_mastery',
+    'flame_axe_pact',
+    'flame_wheel_return',
+    'flare_burst_inferno',
+    'flare_burst_luck',
+    'formless_combo',
+    'formless_endurance_5',
+    'formless_endurance_crimson_blow',
+    'formless_endurance_crimson_blow_2',
+    'formless_endurance_eruption_break',
+    'formless_endurance_eruption_lucky',
+    'formless_endurance_flame_axe_pact',
+    'formless_endurance_lucky_soul',
+    'formless_endurance_strength_soul',
+    'formless_fire_atk_4',
+    'formless_fire_atk_6',
+    'formless_fire_atk_eruption_luck',
+    'formless_lucky_soul',
+    'formless_strength_11',
+    'formless_strength_3',
+    'formless_strength_ending_flame',
+    'formless_strength_flame_wheel_return',
+    'formless_strength_flare_burst',
+    'formless_strength_formless_combo',
+    'formless_strength_soul',
+    'formless_strength_spirit_fire_harvest',
+    'formless_strength_supreme',
+    'inferno',
+    'supreme_battlefield',
 )
 FORMLESS_START_EQUIPMENT = (
     PieceSpec(slot='weapon', level=270, kind='raid', sub_stats=(), rare_stat='raid_fire_bonus', gem='s4_hajime', gem_grade='kiwami', series=None, completeness=100, quality='gold', mods=()),
@@ -491,40 +534,27 @@ FORMLESS_START_EQUIPMENT = (
     PieceSpec(slot='bracelet_right', level=320, kind='kyoku', sub_stats=('mastery', 'luck', 'mastery'), rare_stat='max_hp_up', gem='s4_providence_eye', gem_grade='kiwami', series=None, completeness=100, quality='gold', mods=()),
     PieceSpec(slot='charm', level=320, kind='kyoku', sub_stats=('mastery', 'luck', 'mastery'), rare_stat='boss_damage_up', gem='s4_providence_eye', gem_grade='kiwami', series=None, completeness=100, quality='gold', mods=()),
 )
+# ローテーションはオートアシスト（すべてのスキル）をオンにして、周回でギア・ヴォルテクス・エネルギー回流・ツインラッシュを手で押す
 FORMLESS_START_ROTATION = RotationScript(
     steps=(
-        ('imagines',),
+        ('auto_assist', AUTO_SKILLS),
+        ('use', 'burning_gear'),
+        ('press', 'vortex_impact'),
+        ('use', 'energy_reflux'),
         ('use', 'twin_rush'),
-        ('press', 'axe_spiral'),
-        ('wait_until', ('not', ('channeling', 'axe_spiral'))),
-        ('use', 'vortex_impact'),
-        ('press', 'axe_spiral'),
-        ('wait_until', ('not', ('channeling', 'axe_spiral'))),
-        ('use', 'vortex_impact'),
-        ('press', 'wrath_axe'),
-        ('use', 'ignition'),
-        ('crimson_blow',),
-        ('wrath_axe',),
-        ('press', 'spiral_blow'),
-        ('wrath_axe',),
-        ('imagines',),
-        ('wrath_axe',),
-        ('imagines',),
-        ('press', 'axe_spiral'),
-        ('wait_until', ('not', ('channeling', 'axe_spiral'))),
     ),
-    loop_from=7,
+    loop_from=1,
 )
 
 
 def formless_start(template_name=TWIN_STRIKER_FORMLESS_180.name):
     """双炎型のプリセットの出発点: `scenarios/twin_striker_formless.py` のビルドを最適化した結果（`FORMLESS_START_*`）。
 
-    アビリティ・精錬・モジュールはシナリオのビルドのまま。
+    精錬・モジュールはシナリオのビルドのまま。
     """
     return BuildSpec(
         template=template_name,
-        abilities=frozenset(formless.ABILITIES),
+        abilities=frozenset(FORMLESS_START_ABILITIES),
         skills=FORMLESS_START_SKILLS,
         factor_selections=FORMLESS_START_SELECTIONS,
         factors=FORMLESS_START_FACTORS,
@@ -549,7 +579,7 @@ PRESETS = {
         name=FORMLESS_PRESET,
         description=(
             "双炎型：極320（武器・頭部・胴部はレイド270）・3分間・流浪の旅人＋ヘヴンスカイ・ステータスハーモニー・"
-            "マスタリースキルはイグニッション（出発点は仮のビルドを最適化したもの）"
+            "マスタリースキルはバーニングギア（出発点は仮のビルドを最適化したもの）"
         ),
         start=formless_start(),
         levels=LEVELS_320,

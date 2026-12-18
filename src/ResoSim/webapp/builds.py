@@ -30,6 +30,7 @@ from game_data.factor_patterns.oath import OATH_LEVEL_MAX, UNLOCK_LEVELS as OATH
 from optimizer.battle import template_target_label
 from scenarios.rotation_effects import EFFECTS
 from scenarios.twin_striker_crimson import CONDITION_NAMES as CRIMSON_CONDITION_NAMES
+from scenarios.formless_auto_assist import AUTO_SKILL_NAMES
 from scenarios.twin_striker_formless import CONDITION_NAMES as FORMLESS_CONDITION_NAMES
 
 
@@ -708,7 +709,7 @@ STEP_LABELS = {
     "press": "押す", "use": "即押し", "wait": "待つ", "wait_seconds": "秒数待つ", "basic_cancel": "通常攻撃キャンセル", "imagines": "イマジン入れ直し",
     "imagine": "イマジン1体入れ直し", "if": "もし〜なら", "if_steps": "もし〜なら（複数の手順）", "wait_until": "条件まで待つ",
     "crimson": "クリムゾンインパクト", "wrath_axe": "ラースアクスの続きの段", "final_strike": "最後の一撃", "crimson_blow": "クリムゾンブロウ",
-    "axe_tap": "アクススパイラルを1ヒット前に中止",
+    "axe_tap": "アクススパイラルを1ヒット前に中止", "auto_assist": "オートアシスト",
 }
 STANDARD_CONDITIONS = {
     "resource": ("resource", "op", "number"),
@@ -805,6 +806,8 @@ def _rotation_catalog(tpl):
         "condition_examples": [
             {"condition": _lists(c), "text": _format_condition(c, names)} for c in tpl.rotation_conditions
         ],
+        # オートアシスト（双炎型の手順 `auto_assist`）で有効にできるスキル（`scenarios/formless_auto_assist.py`）
+        "auto_assist_skills": [{"value": k, "label": v} for k, v in AUTO_SKILL_NAMES.items()],
     }
 
 

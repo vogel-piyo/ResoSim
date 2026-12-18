@@ -57,7 +57,18 @@ _ACTING = ("press", "use", "basic_cancel")
 _UNGUARDABLE = ("wait", "wait_seconds", "wait_until", "if", "if_steps")
 
 
+def _auto_assist_left_on(script):
+    """条件なしのオートアシストの手順（双炎型の `("auto_assist", スキル)`）のうち最後のものがオンか。
+
+    オンのまま終わるローテーションは、手順が尽きてもオートアシストが戦闘の終わりまで押し続ける。
+    """
+    toggles = [step for step in script.steps if step[0] == "auto_assist"]
+    return bool(toggles) and bool(toggles[-1][1] if len(toggles[-1]) > 1 else ())
+
+
 def _valid(script):
+    if _auto_assist_left_on(script):
+        return True
     if not script.cycle:
         return False
     return any(step[0] in _ACTING for step in script.cycle)
