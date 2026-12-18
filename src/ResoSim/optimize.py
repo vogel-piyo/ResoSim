@@ -19,6 +19,7 @@
     python optimize.py s4_twin_striker_crimson_320_3min --gem-grade sei --gem-rarity gold,purple,blue   # 刻印（ジェム）の等級・レア度
     python optimize.py s4_twin_striker_crimson_320_3min --levels kyoku=340,takumi=340,kyomou=370,raid=370   # 装備レベルの上限（書いた種別だけが候補）
     python optimize.py s4_twin_striker_crimson_320_3min --keep-gear   # 装備の種別・品質・完成度を出発点のまま変えない
+    python optimize.py s4_twin_striker_formless_320_3min --no-auto-assist   # ローテーションの最適化がオートアシストの手を新しく足さない（出発点の手は残る）
     python optimize.py s4_twin_striker_crimson_320_3min --allies verdant_oracle_forest,beat_performer_resonance:intellect=8000   # 味方のバフを条件に乗せる
     python optimize.py s4_twin_striker_crimson_320_3min --no-rotation-pool   # 過去に見つかったローテーションを使わない
     python optimize.py s4_twin_striker_crimson_320_3min --rotation-pool my_pool   # プールのファイルを選ぶ（名前なら results/rotation_pool/<名前>.json、パスも可）
@@ -117,6 +118,7 @@ def main(argv):
     quick = flag("--quick")
     combine = flag("--combine")
     keep_gear = flag("--keep-gear")
+    no_auto_assist = flag("--no-auto-assist")
     ranking = not flag("--no-ranking")
     out = option("--out")
     save = option("--save")
@@ -194,6 +196,9 @@ def main(argv):
     if keep_gear:
         import dataclasses
         preset = dataclasses.replace(preset, keep_gear=True)
+    if no_auto_assist:
+        import dataclasses
+        preset = dataclasses.replace(preset, no_auto_assist=True)
     if gem_rarity is not None:
         import dataclasses
         preset = dataclasses.replace(preset, gem_rarities=tuple(gem_rarity.split(",")))

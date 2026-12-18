@@ -1198,6 +1198,7 @@ class Optimizer:
             spec.with_(rotation=script) for script in self.rotation_pool
             if script != current
             and not any(self._uses_unequipped(step, spec) for step in script.steps)
+            and not (self.preset.no_auto_assist and _adds_auto_assist(script, current))
         ]
         if not candidates:
             return spec
@@ -1392,6 +1393,9 @@ class Optimizer:
                  if not any(uses_any(step, unequipped, step_map) for step in m)]
         if spec is not None and not self._rewards_basic_use(spec):
             moves = [m for m in moves if not any(step[0] == "basic_cancel" for step in m)]
+        if self.preset.no_auto_assist:
+            # オートアシストを新しく足さない（`--no-auto-assist`）。出発点にある手はそのまま残る
+            moves = [m for m in moves if not any(step[0] == "auto_assist" for step in m)]
         conditions = self.template.rotation_conditions if method.conditions else ()
         if spec is not None and "crimson_flame_flash" not in spec.abilities:
             # 最後の一撃はアビリティ「炎舞一閃」が無ければ派生しない
@@ -1477,3 +1481,24 @@ def final_comparison(evaluator, start, best, runs=256):
     gain, se = best_estimate.gain_over(start_estimate)
     return start_estimate, best_estimate, gain, se
 
+
+def _auto_assist_steps(script):
+    """手順の列（`if` などの中も）にあるオートアシストの手の集まり。"""
+    found = set()
+
+    def walk(item):
+        if isinstance(item, tuple):
+            if item and item[0] == "auto_assist":
+                found.add(item)
+            else:
+                for part in item:
+                    walk(part)
+
+    for step in script.steps:
+        walk(step)
+    return found
+
+
+def _adds_auto_assist(script, current):
+    """`script` が `current` に無いオートアシストの手を持つか（`--no-auto-assist` でプールから除く）。"""
+    return not _auto_assist_steps(script) <= _auto_assist_steps(current)

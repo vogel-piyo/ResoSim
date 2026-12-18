@@ -158,6 +158,45 @@ class KeepGearTest(unittest.TestCase):
             option.to_equipment().validate(job.main_stat, job.id)
 
 
+class NoAutoAssistTest(unittest.TestCase):
+    """`Preset.no_auto_assist`（`--no-auto-assist`）: ローテーションの最適化がオートアシストの手を新しく足さない。"""
+
+    @staticmethod
+    def _auto_steps(script):
+        from optimizer.optimizer import _auto_assist_steps
+        return _auto_assist_steps(script)
+
+    def _neighbors(self, script, no_auto):
+        import dataclasses
+        preset = dataclasses.replace(PRESETS["s4_twin_striker_formless_320_3min"], no_auto_assist=no_auto)
+        optimizer = Optimizer(preset, evaluator=None, log=lambda m: None)
+        return optimizer._rotation_neighbors(script)
+
+    def test_no_new_auto_assist_steps(self):
+        from scenarios.rotation_script import RotationScript
+
+        script = RotationScript(steps=(("press", "twin_rush"), ("press", "spiral_blow")), loop_from=0)
+        added = lambda neighbors: [c for c in neighbors.values() if self._auto_steps(c)]
+        self.assertTrue(added(self._neighbors(script, False)))     # 既定では足す候補がある
+        self.assertFalse(added(self._neighbors(script, True)))
+
+    def test_existing_auto_assist_step_is_kept(self):
+        from optimizer.optimizer import _adds_auto_assist
+        from scenarios.formless_auto_assist import AUTO_SKILLS
+        from scenarios.rotation_script import RotationScript
+
+        auto = ("auto_assist", AUTO_SKILLS)
+        script = RotationScript(steps=(auto, ("press", "twin_rush")), loop_from=1)
+        neighbors = self._neighbors(script, True)
+        self.assertTrue(any(auto in c.steps for c in neighbors.values()))
+        self.assertTrue(all(self._auto_steps(c) <= {auto} for c in neighbors.values()))
+        plain = RotationScript(steps=(("press", "twin_rush"),), loop_from=0)
+        self.assertTrue(_adds_auto_assist(script, plain))           # プールから乗り換えると足すことになる
+        self.assertFalse(_adds_auto_assist(plain, script))
+        nested = RotationScript(steps=(("if", ("formless_rank_s",), auto),), loop_from=0)
+        self.assertTrue(_adds_auto_assist(nested, plain))           # 条件の中にあっても数える
+
+
 class ConsumableSearchTest(unittest.TestCase):
 
     def test_candidates_pick_one_food_and_one_potion(self):

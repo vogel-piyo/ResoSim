@@ -282,6 +282,7 @@ class Preset:
     # 装備の種別・品質（金/紫）・完成度を出発点のまま変えない（ステータス・レアステータス・ジェム・シリーズだけを選ぶ）。
     # レベルは `levels` の上限まで上がる（その種別が `levels` に無ければ出発点のレベルが上限）
     keep_gear: bool = False
+    no_auto_assist: bool = False  # ローテーションの最適化がオートアシストの手を新しく足さない（`--no-auto-assist`）
 
 
 def parse_levels(text):

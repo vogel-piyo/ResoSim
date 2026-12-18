@@ -227,6 +227,7 @@ function applyCondition(c, scope) {
   fillImagineConditions(c, scope);
   fillGemConditions(c);
   $("keep-gear").checked = !!c.keep_gear;
+  $("no-auto-assist").checked = !!c.no_auto_assist;
   state.allies = [...(c.allies || [])];
   renderAllies();
   $("battle-override").checked = Boolean(c.battle);
@@ -435,6 +436,7 @@ function readCondition() {
   c.levels = Object.fromEntries([...$("levels-box").querySelectorAll("select")]
     .filter((s) => s.value).map((s) => [s.dataset.kind, Number(s.value)]));
   if ($("keep-gear").checked) c.keep_gear = true;
+  if ($("no-auto-assist").checked) c.no_auto_assist = true;
   c.gem_grade = $("gem-grade").value;
   c.gem_rarities = [...$("gem-rarities").querySelectorAll("input:checked")].map((b) => b.value);
   if ($("fix-imagines").checked) {
@@ -839,6 +841,7 @@ function describeRequest(request) {
   if (request.imagines) parts.push(`イマジン固定 ${request.imagines.join("+")}`);
   else if (request.imagine_excluded && request.imagine_excluded.length) parts.push(`イマジン除外 ${request.imagine_excluded.length}体`);
   if (request.keep_gear) parts.push("装備の種別・完成度は固定");
+  if (request.no_auto_assist) parts.push("オートアシストは足さない");
   if (request.gem_grade) {
     const g = state.options.gem_grades.find((x) => x.name === request.gem_grade);
     parts.push(`刻印 ${g ? g.label : request.gem_grade}`);

@@ -125,6 +125,7 @@ def _preset_info(preset):
         "imagine_refines": dict(preset.imagine_refines),
         "imagine_excluded": list(preset.imagine_excluded),
         "keep_gear": preset.keep_gear,
+        "no_auto_assist": preset.no_auto_assist,
         "start_imagines": [imagine_name(n) for n in preset.start.skills if imagine_name(n) in names],
     })
     return info
@@ -147,6 +148,8 @@ def preset_condition(name):
     }
     if info["keep_gear"]:
         condition["keep_gear"] = True
+    if info["no_auto_assist"]:
+        condition["no_auto_assist"] = True
     if info["imagine_slots"]:
         condition["imagine_slots"] = info["imagine_slots"]
     else:
@@ -365,6 +368,8 @@ def optimize_argv(request, start_file=None, start_template=None):
     argv += ["--levels", levels_argument(request["levels"], info)]
     if request.get("keep_gear"):
         argv.append("--keep-gear")
+    if request.get("no_auto_assist"):
+        argv.append("--no-auto-assist")
 
     battle = request.get("battle")
     if battle is not None:

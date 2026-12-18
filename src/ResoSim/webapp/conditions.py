@@ -9,6 +9,7 @@
 |---|---|---|
 | `levels` | 装備の種別 → レベルの上限（書いた種別だけが候補。必須） | `--levels` |
 | `keep_gear` | 装備の種別・品質・完成度を出発点のまま変えない（True のときだけ書く） | `--keep-gear` |
+| `no_auto_assist` | ローテーションの最適化がオートアシストの手を新しく足さない（True のときだけ書く。出発点の手は残る） | `--no-auto-assist` |
 | `gem_grade` / `gem_rarities` | 刻印の等級・レア度（必須） | `--gem-grade` / `--gem-rarity` |
 | `imagines` | イマジンの組を固定（2体。None なら固定しない） | `--imagines` |
 | `imagine_rarities` / `imagine_slots` | イマジンのレア度・2枠のレア度の組（どちらも無ければ全部のレア度） | `--imagine-rarity` / `--imagine-slots` |
@@ -32,7 +33,7 @@ from pathlib import Path
 from webapp.paths import read_text_retrying, write_text_atomic
 
 CONDITION_FIELDS = (
-    "levels", "keep_gear", "gem_grade", "gem_rarities", "imagines", "imagine_rarities", "imagine_slots",
+    "levels", "keep_gear", "no_auto_assist", "gem_grade", "gem_rarities", "imagines", "imagine_rarities", "imagine_slots",
     "imagine_refine_all", "imagine_refines", "imagine_excluded", "allies", "battle",
 )
 
@@ -47,10 +48,11 @@ def normalize(condition):
     for key in CONDITION_FIELDS:
         if condition.get(key) is not None:
             cleaned[key] = condition[key]
-    if not cleaned.get("keep_gear"):
-        cleaned.pop("keep_gear", None)
-    else:
-        cleaned["keep_gear"] = True
+    for key in ("keep_gear", "no_auto_assist"):
+        if not cleaned.get(key):
+            cleaned.pop(key, None)
+        else:
+            cleaned[key] = True
     if cleaned.get("levels") is not None:
         cleaned["levels"] = {k: int(v) for k, v in cleaned["levels"].items() if v not in (None, "")}
     # 最適化の引数に直せること（範囲・イマジン・刻印・レベル・味方・戦闘の条件の誤りはここで出る）

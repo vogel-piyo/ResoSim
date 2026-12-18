@@ -147,6 +147,12 @@ class ServiceTest(unittest.TestCase):
         self.assertNotIn("keep_gear", conditions.normalize(self.condition(keep_gear=False)))
         self.assertTrue(conditions.normalize(self.condition(keep_gear=True))["keep_gear"])
 
+    def test_no_auto_assist_becomes_an_argument(self):
+        self.assertIn("--no-auto-assist", self.argv(no_auto_assist=True))
+        self.assertNotIn("--no-auto-assist", self.argv())
+        self.assertNotIn("no_auto_assist", conditions.normalize(self.condition(no_auto_assist=False)))
+        self.assertTrue(conditions.normalize(self.condition(no_auto_assist=True))["no_auto_assist"])
+
     def test_rare_stats_show_their_values(self):
         catalog = builds.catalog(self.s4_preset()["template"])
         weapon = next(s for s in catalog["equipment"] if s["slot"] == "weapon")
