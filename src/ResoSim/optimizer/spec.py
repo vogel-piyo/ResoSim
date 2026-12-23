@@ -117,7 +117,14 @@ class BuildSpec:
         if "refinement" not in state:
             overrides = dict(state.get("stat_overrides") or ())
             state = dict(state, refinement=() if _overrides_refinement(overrides) else None)
+        state = dict(state)
+        if not state.pop(OATH_ENDURANCE_KEY, False):
+            state["stat_overrides"] = without_late_oath_endurance(
+                state.get("stat_overrides") or (), state.get("oath_level"))
         self.__dict__.update(state)
+
+    def __getstate__(self):
+        return {**self.__dict__, OATH_ENDURANCE_KEY: True}
 
     @property
     def imagines(self):
@@ -154,6 +161,9 @@ class Template:
     setup: Callable | None = None
     # 開始状態の説明（`setup` が作る状態。画面・レポートに出す。戦闘の条件の `start_<リソース>` で上書きできる）
     start_label: str = ""
+    # `setup` の後に当てる既定の開始状態 `((名前, 割合), ...)`（`optimizer/battle.py` の `START_RESOURCES` の名前）。
+    # リソースではないもの（双炎ランク）のため。戦闘の条件の `start_<名前>` が優先する
+    start_defaults: tuple = ()
     duration: float | None = None
     # 戦闘時間を最初のヒットから数える（`Simulator.run(from_first_hit=...)`。ゲームの計測と同じ）
     clock_from_first_hit: bool = True
@@ -251,6 +261,24 @@ def ordered_abilities(pattern, selected):
 
 # 上書きできる基礎値（`BuildSpec.stat_overrides`）。`CharacterStat` のフィールドは素のステータスを置き換え
 # （装備の分はその上に足される）、`stamina_max` はジョブのスタミナの上限を置き換える
+# 心相晶の Lv31 からの耐久力（1つにつき+100）を基礎値の外で足すようになった後の形、の印（JSON・pickle）
+OATH_ENDURANCE_KEY = "oath_endurance_all_levels"
+
+
+def without_late_oath_endurance(overrides, oath_level):
+    """印の無い以前のビルドの基礎値の上書きから、Lv31 からの耐久力の分を引く。
+
+    以前は Lv30 までしか足していなかったので、最大HPに合わせた耐久力の上書きにはその分が入っている。
+    上書きしていなければ何もしない。
+    """
+    from game_data.factor_patterns.oath import ENDURANCE_PER_LEVEL, FIRST_TIER
+
+    late = max(int(oath_level or 0) - FIRST_TIER, 0) * ENDURANCE_PER_LEVEL
+    return tuple(
+        (name, value - late if late and name == "endurance" else value) for name, value in overrides
+    )
+
+
 STAT_OVERRIDES = ("endurance", "season_strength", "atk_refinement", "matk_refinement", "stamina_max")
 
 

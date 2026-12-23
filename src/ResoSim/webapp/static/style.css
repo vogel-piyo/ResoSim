@@ -69,6 +69,7 @@ th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line
 th { color: var(--muted); font-weight: normal; font-size: 12px; }
 td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #history tbody tr { cursor: pointer; }
+#history .pick { width: 2.2em; text-align: center; cursor: default; }
 #history tbody tr:hover, #history tbody tr.selected { background: var(--code); }
 .mono { font-family: ui-monospace, "Cascadia Mono", Consolas, "MS Gothic", monospace; font-size: 12px; background: var(--code); border-radius: 6px; padding: 10px; overflow: auto; white-space: pre; }
 .log { max-height: 60vh; }
@@ -293,6 +294,23 @@ b.good { color: var(--good); }
 @media (max-width: 860px) { .imprint-row { grid-template-columns: 52px minmax(0, 1fr) 70px auto; } .imprint-row > .note { display: none; } }
 .factor-pick { display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 6px; }
 .imprint-count { display: flex; align-items: center; gap: 4px; }
+.imprint-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.imprint-view { display: inline-flex; }
+.imprint-view button { padding: 2px 10px; font-size: 12px; border-radius: 0; }
+.imprint-view button:first-child { border-radius: 6px 0 0 6px; }
+.imprint-view button:last-child { border-radius: 0 6px 6px 0; border-left: none; }
+.imprint-view button.on { background: var(--accent); color: var(--accent-text); }
+.imprint-factors { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 8px; }
+.imprint-factor { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; min-width: 0; }
+.imprint-factor-name { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.imprint-factor-name .note { font-weight: 400; }
+.imprint-row.by-factor { grid-template-columns: 66px minmax(0, 1fr) 72px 48px; }
+.imprint-factor.focus { border-color: var(--accent); }
+.detail .imprint-row.by-factor { grid-template-columns: 66px minmax(0, 1fr) 48px; margin: 8px 0; }
+.detail .imprint-row.by-factor > select { grid-column: 2 / -1; min-width: 0; }
+.detail .imprint-row.by-factor > input { grid-column: 2; }
+.detail .imprint-row.by-factor > .note { display: inline; }
+.imprint-rest { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 4px 0; font-size: 13px; }
 .imprint-panel > select { max-width: 420px; margin-top: 4px; }
 
 /* テーマの切り替え（ヘッダーの右端） */
@@ -326,3 +344,24 @@ fieldset.primary > legend { color: var(--text); font-weight: 600; }
 .refines-head > span { color: var(--muted); }
 .refine-list .refine-item { display: grid; grid-template-columns: minmax(0, 1fr) 64px auto; gap: 6px; align-items: center; margin-bottom: 4px; }
 
+
+/* ---- ドラッグ（映痕の入れ替え・ローテーションの並べ替え） ---- */
+.drag-handle { cursor: grab; touch-action: none; user-select: none; }
+.grip { color: var(--muted); padding: 0 3px; }
+body.dragging, body.dragging * { cursor: grabbing !important; user-select: none; }
+.drag-source { opacity: .5; }
+.imprint-row[data-cell] { border-radius: 4px; }
+.imprint-row.drop-no:not(.drag-source) { opacity: .3; }
+.imprint-row.drop-ok { outline: 1px dashed var(--muted); outline-offset: 1px; }
+.imprint-row.drop-over { outline: 2px solid var(--accent); }
+.rotation-list .drop-before { box-shadow: 0 -4px 0 -1px var(--accent); }
+.rotation-list .drop-after { box-shadow: 0 4px 0 -1px var(--accent); }
+
+/* ---- ジョブの名前とメモ ---- */
+.job-label textarea { width: 100%; padding: 5px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); color: var(--text); font: inherit; resize: vertical; }
+.job-memo { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* つかむ印の分だけ幅を取り、回路の種類・手順の番号が折り返さないようにする */
+.imprint-row.by-factor { grid-template-columns: 82px minmax(0, 1fr) 72px 48px; }
+.detail .imprint-row.by-factor { grid-template-columns: 82px minmax(0, 1fr) 48px; }
+.imprint-row .circuit-type { white-space: nowrap; }
+.rotation-row .row-head > .step-edit { max-width: calc(100% - 64px); }

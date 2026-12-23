@@ -23,6 +23,14 @@ class _Boiling:
         self.active = False
 
 
+def notify_equipment(simulator, hook_name):
+    """装備のセット効果のうち `hook_name` を持つものを呼ぶ（熱き戦意・イグニッションの節目。S4 のレイド装備の4部位）。"""
+    for modifier in simulator.character.equipment_modifiers or ():
+        hook = getattr(modifier, hook_name, None)
+        if hook is not None:
+            hook(simulator)
+
+
 def start_boiling(simulator):
     """熱き戦意に入る（入っていれば何もしない）。ゲージが0になるまで毎秒4%減らす。"""
     boiling = state_of(simulator.state, CRIMSON_BOILING, _Boiling)
@@ -38,16 +46,13 @@ def start_boiling(simulator):
             )
         if gauge.current <= 1e-9 or not sim.battle_ongoing():
             boiling.active = False
+            notify_equipment(sim, "on_crimson_boiling_end")
             return False
         return True
 
     simulator.schedule_periodic(CrimsonGaugeConversion.BOILING_TICK, drain)
 
-    # 「熱き戦意の発動時に」の効果（S4 のレイド装備の4部位）。いまの持ち主は装備のセット効果だけ
-    for modifier in simulator.character.equipment_modifiers or ():
-        hook = getattr(modifier, "on_crimson_boiling", None)
-        if hook is not None:
-            hook(simulator)
+    notify_equipment(simulator, "on_crimson_boiling")
 
 
 def gauge_is_full(battle_state):

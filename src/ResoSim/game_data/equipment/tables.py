@@ -81,30 +81,21 @@ class LevelValues:
     season: str = "s3"
 
 
-# 防御力はメインステータスの種類で変わる（筋 : 知 : 敏 = 3.5 : 2 : 1）
-def _defense(strength, intellect, agility):
-    return {"strength": strength, "intellect": intellect, "agility": agility}
-
-
-def _s4_defense(strength):
-    """S4 の防御力（筋 : 敏 : 知 = 3.5 : 2 : 1。S3 の 筋 : 知 : 敏 = 3.5 : 2 : 1 から知力と敏捷が入れ替わった）。
-
-    知力は大陸版の実測（レイド防具350 の 498）、敏捷はスタレゾふぁん！「武器･装備入手方法と強化まとめ」の
-    装備ステータスの表（筋/敏/知 = 1837/1050/525 など。表の8行がすべてこの式の四捨五入と一致する）。
-    """
-    return _defense(strength, round(strength / 3.5), round(strength * 2 / 3.5))
+def _defense(strength):
+    """防御力。メインステータスの種類で変わる（筋 : 敏 : 知 = 3.5 : 2 : 1。どのシーズンも同じ）。"""
+    return {"strength": strength, "agility": round(strength * 2 / 3.5), "intellect": round(strength / 3.5)}
 
 
 # レベルだけで決まる部分（どの種別でも共通）を先に持っておく
 _MAIN_STAT = {220: 408, 240: 432, 250: 456, 260: 480, 265: 504, 270: 528}
 _ENDURANCE = {level: value * 4.5 for level, value in _MAIN_STAT.items()}
 _DEFENSE = {
-    220: _defense(1190, 680, 340),
-    240: _defense(1260, 720, 360),
-    250: _defense(1330, 760, 380),
-    260: _defense(1400, 800, 400),
-    265: _defense(1470, 840, 420),
-    270: _defense(1540, 880, 440),
+    220: _defense(1190),
+    240: _defense(1260),
+    250: _defense(1330),
+    260: _defense(1400),
+    265: _defense(1470),
+    270: _defense(1540),
 }
 
 
@@ -139,22 +130,21 @@ LEVEL_VALUES = {
         # 強度は祈り強度。防具の進化ステータスは S3 と同じ 200:100:60。耐久力はメインステータス×4.5 に
         # 0〜2のずれがあるので実測値をそのまま置く。
         # 防御力は筋力のもの（320 は実測 1561）。340・360 は実測の無い**仮**で、S4 の実測3件（極320・レイド防具350/370）で
-        # ほぼ一定の 防御力÷メインステータス≈2.826 から出した。知力は大陸版のレイド防具350（知力617・防御力498）から
-        # 筋力の1/3.5（S3 の 2/3.5 から変わっている）。敏捷は実測が無く、知力と同じとした（仮）。
+        # ほぼ一定の 防御力÷メインステータス≈2.826 から出した。敏捷・知力は `_defense` の比。
         # 武器: 320 は実測（攻撃力323・進化 12000/6000/3600）。340・360 の進化ステータスは**推測（仮）**で、
         # 極の全レベルで成り立つ「防具の2倍」。攻撃力は「メインステータス×0.585 の四捨五入」（極320 の 552→322.92→323 と
         # 暁光380 の 812→475.02→475 の2件が合う。S3 の武器は ×9/16 で、どちらにも合わない）で、340・360 も
         # 台湾版の匠の武器の実測（342/380。メインステータス・耐久力・祈り強度も同じ）と一致した
         320: _values(320, season_strength=120, attack=323, main_stat=552, endurance=2486,
-                     defense=_s4_defense(1561),
+                     defense=_defense(1561),
                      sub_stat={0: 6000, 1: 3000, 2: 1800},
                      weapon_sub_stat={0: 12000, 1: 6000, 2: 3600}, season="s4"),
         340: _values(340, season_strength=201, attack=342, main_stat=585, endurance=2632,
-                     defense=_s4_defense(1652),
+                     defense=_defense(1652),
                      sub_stat={0: 8000, 1: 4000, 2: 2400},
                      weapon_sub_stat={0: 16000, 1: 8000, 2: 4800}, season="s4"),
         360: _values(360, season_strength=300, attack=380, main_stat=650, endurance=2925,
-                     defense=_s4_defense(1837),
+                     defense=_defense(1837),
                      sub_stat={0: 13500, 1: 6750, 2: 4050},
                      weapon_sub_stat={0: 27000, 1: 13500, 2: 8100}, season="s4"),
     },
@@ -176,15 +166,15 @@ LEVEL_VALUES = {
         # 段2（ステータス3）は S3 の匠と同じく段0の0.2倍、防具は武器の半分の**切り捨て**（どちらもスタレゾふぁん！
         # 「武器･装備入手方法と強化まとめ」の装備ステータスの表どおり。以前は防具を切り上げにしていた）。防御力は極と同じ
         320: _values(320, season_strength=120, attack=323, main_stat=552, endurance=2486,
-                     defense=_s4_defense(1561),
+                     defense=_defense(1561),
                      sub_stat={0: 8062, 2: 1612},
                      weapon_sub_stat={0: 16125, 2: 3225}, season="s4"),
         340: _values(340, season_strength=201, attack=342, main_stat=585, endurance=2632,
-                     defense=_s4_defense(1652),
+                     defense=_defense(1652),
                      sub_stat={0: 10875, 2: 2175},
                      weapon_sub_stat={0: 21750, 2: 4350}, season="s4"),
         360: _values(360, season_strength=300, attack=380, main_stat=650, endurance=2925,
-                     defense=_s4_defense(1837),
+                     defense=_defense(1837),
                      sub_stat={0: 18187, 2: 3637},
                      weapon_sub_stat={0: 36375, 2: 7275}, season="s4"),
     },
@@ -208,19 +198,19 @@ LEVEL_VALUES = {
         # 360・365 はスタレゾふぁん！「武器･装備入手方法と強化まとめ」の表（以前は推測で、360 は合っていた。
         # 365 のステータス1・2 は 360 と 370 の中間の 14188 としていたが、表では 14250）
         340: _values(340, season_strength=201, main_stat=585, endurance=2632,
-                     defense=_s4_defense(1652),
+                     defense=_defense(1652),
                      sub_stat={0: 8000, 1: 8000, 2: 2400}, season="s4"),
         350: _values(350, season_strength=201, main_stat=617, endurance=2778,
-                     defense=_s4_defense(1743),
+                     defense=_defense(1743),
                      sub_stat={0: 10750, 1: 10750, 2: 2400}, season="s4"),
         360: _values(360, season_strength=300, main_stat=650, endurance=2925,
-                     defense=_s4_defense(1837),
+                     defense=_defense(1837),
                      sub_stat={0: 13500, 1: 13500, 2: 4050}, season="s4"),
         365: _values(365, season_strength=300, main_stat=682, endurance=3071,
-                     defense=_s4_defense(1928),
+                     defense=_defense(1928),
                      sub_stat={0: 14250, 1: 14250, 2: 4050}, season="s4"),
         370: _values(370, season_strength=300, main_stat=715, endurance=3217,
-                     defense=_s4_defense(2019),
+                     defense=_defense(2019),
                      sub_stat={0: 14875, 1: 14875, 2: 4050}, season="s4"),
     },
     # レイド武器。武器のみなので防具の値は持たない。シーズン強度が他より高い。
@@ -306,13 +296,15 @@ LEVEL_VALUES = {
 # 実測（台湾版）: 最小値は 匠の武器 320/340/360（強度45/93/168・攻撃力296/315/326・筋力507/539/559・
 # 耐久力2281/2427/2515・ステータス1 12000/14250/16875）とレイド防具340（強度93・防御力1522・筋力539・
 # 耐久力2427・ステータス1・2 5250）。極320の防具は完成度1〜71の値から最小値を逆算した（防御力1431・
-# ステータス1/2/3 4500/2250/1350＝最大値の0.75倍）。
+# ステータス1/2/3 4500/2250/1350＝最大値の0.75倍）。レイド防具350 は完成度37の値（強度132・防御力1628・筋力576・
+# 耐久力2594・ステータス1・2 7600・ステータス3 1880）から逆算した（`_RAID_ARMOR_LOW`）。
 # **推測（仮）**:
 # - 最小値は、最大値に対する比が同じ祈り強度の段（320＝祈り強度120／340・350＝201／360〜370＝300）の実測と同じ。
 #   強度・攻撃力・メインステータス・耐久力・防御力は種別と部位に依らず同じ比（極と匠・レイド防具の最大値・最小値が
-#   同じだった）。防御力は 360 の段で実測が無く、メインステータスと同じ比（320・340 でほぼ同じ比）
-# - 進化ステータスの比は、極320 が防具の実測（0.75）、極340 とレイド防具 340・350 がレイド防具340 の実測（0.65625）、
-#   匠は匠の武器の実測（0.744/0.655/0.464）、360 の段の極とレイド防具は匠360 と同じ。段・部位では変わらない
+#   同じだった）
+# - 進化ステータスの比は、極320 が防具の実測（0.75）、極340 とレイド防具340 がレイド防具340 の実測（0.65625）、
+#   匠は匠の武器の実測（0.744/0.655/0.464）、極360 は 6250÷13500。段・部位では変わらない
+# - レイド防具 360・365・370 は比ではなく `_RAID_ARMOR_LOW` の値（根拠はそこ）
 # 紫品質は極と同じ値で、完成度が80まで・レアステータスが付かない（`Equipment.quality`）。
 
 MAX_COMPLETENESS = 100
@@ -322,21 +314,28 @@ PURPLE_MAX_COMPLETENESS = 80
 _TIER_MEASURED = {
     320: ((120, 323, 552, 2486, 1561), (45, 296, 507, 2281, 1431)),
     340: ((201, 342, 585, 2632, 1652), (93, 315, 539, 2427, 1522)),
-    360: ((300, 380, 650, 2925, None), (168, 326, 559, 2515, None)),
+    360: ((300, 380, 650, 2925, 1837), (168, 326, 559, 2515, 1578)),
 }
 # 種別 → レベル → (祈り強度の段, 進化ステータスの最小値÷最大値)
 _COMPLETENESS_LEVELS = {
-    "kyoku": {320: (320, 0.75), 340: (340, 5250 / 8000), 360: (360, 16875 / 36375)},
+    "kyoku": {320: (320, 0.75), 340: (340, 5250 / 8000), 360: (360, 6250 / 13500)},
     "takumi": {320: (320, 12000 / 16125), 340: (340, 14250 / 21750), 360: (360, 16875 / 36375)},
-    "kyomou": {340: (340, 5250 / 8000), 350: (340, 5250 / 8000),
-               360: (360, 16875 / 36375), 365: (360, 16875 / 36375), 370: (360, 16875 / 36375)},
+    "kyomou": {340: (340, 5250 / 8000)},
+}
+# レイド防具 350〜370 の最小値（強度, 防御力（筋力）, メインステータス, 耐久力, ステータス1・2, ステータス3）。
+# 350 は完成度37の実測からの逆算、360・365・370 はゲームデータの値（350 も逆算と一致）。
+# 最大値に対する比は 340 と違うので、比では求めない。
+_RAID_ARMOR_LOW = {
+    350: (93, 1561, 552, 2486, 5750, 1575),
+    360: (168, 1578, 559, 2515, 6250, 1875),
+    365: (168, 1669, 591, 2661, 6625, 1875),
+    370: (168, 1743, 617, 2778, 6875, 1875),
 }
 
 
 def _low(high, tier, sub_ratio):
     """最小値（完成度0）。完成度100の値に、祈り強度の段の実測の比を掛けて四捨五入する。"""
     (s_hi, a_hi, m_hi, e_hi, d_hi), (s_lo, a_lo, m_lo, e_lo, d_lo) = _TIER_MEASURED[tier]
-    defense_ratio = m_lo / m_hi if d_hi is None else d_lo / d_hi
 
     def scaled(table):
         return {stage: _round_half_up(value * sub_ratio) for stage, value in table.items()}
@@ -344,7 +343,7 @@ def _low(high, tier, sub_ratio):
     return LevelValues(
         main_stat=_round_half_up(high.main_stat * m_lo / m_hi),
         endurance=_round_half_up(high.endurance * e_lo / e_hi),
-        defense={name: _round_half_up(value * defense_ratio) for name, value in high.defense.items()},
+        defense={name: _round_half_up(value * d_lo / d_hi) for name, value in high.defense.items()},
         season_strength=_round_half_up(high.season_strength * s_lo / s_hi),
         attack=_round_half_up(high.attack * a_lo / a_hi),
         sub_stat=scaled(high.sub_stat),
@@ -361,6 +360,11 @@ LOW_LEVEL_VALUES = {
     kind: {level: _low(LEVEL_VALUES[kind][level], tier, ratio) for level, (tier, ratio) in levels.items()}
     for kind, levels in _COMPLETENESS_LEVELS.items()
 }
+LOW_LEVEL_VALUES["kyomou"].update({
+    level: _values(level, season_strength=strength, main_stat=main_stat, endurance=endurance,
+                   defense=_defense(defense), sub_stat={0: sub, 1: sub, 2: recast}, season="s4")
+    for level, (strength, defense, main_stat, endurance, sub, recast) in _RAID_ARMOR_LOW.items()
+})
 
 
 def has_completeness(kind, level):

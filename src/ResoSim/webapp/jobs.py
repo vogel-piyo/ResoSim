@@ -2,7 +2,8 @@
 
 1つのジョブは `results/gui_jobs/<id>/` に:
 
-- `meta.json` … 指定・引数・状態（queued/running/succeeded/failed/cancelled/interrupted）・時刻
+- `meta.json` … 指定・引数・状態（queued/running/succeeded/failed/cancelled/interrupted）・時刻・
+  名前とメモ（`set_label`。後から付ける）
 - `log.txt` … 標準出力と標準エラー（`optimize.py` のログそのまま）
 - `report.txt` … 結果のレポート（`--out`）
 - `best.pkl` … 最適解（`--save`。次のジョブの出発点・`gem_plan.py --spec` に使える）
@@ -36,6 +37,8 @@ from webapp.paths import is_frozen, read_text_retrying, write_text_atomic
 ENTRY = Path(__file__).resolve().parents[1] / "gui.py"
 RUNNING = "running"
 QUEUED = "queued"
+NAME_LIMIT = 100
+MEMO_LIMIT = 2000
 # ジョブの種類ごとの出力の引数（`@JOB/<名前>` はジョブのフォルダのファイル）
 OUTPUTS = {
     "optimize": ("--out", "@JOB/report.txt", "--save", "@JOB/best.pkl", "--save-start", "@JOB/start.pkl"),
@@ -253,6 +256,25 @@ class JobManager:
             self._write_meta(meta)
             if not self._closing:
                 self._start_next()
+
+    def set_label(self, job_id, name=None, memo=None):
+        """ジョブの名前とメモ（何の結果かを見分けるためのもの。計算には使わない）を書き、meta を返す。"""
+        self._dir(job_id)
+        with self._lock:
+            meta = self.get(job_id)
+            for key in FLAG_FILES:
+                meta.pop(key, None)
+            for key, value, limit in (("name", name, NAME_LIMIT), ("memo", memo, MEMO_LIMIT)):
+                if value is None:
+                    continue
+                if not isinstance(value, str):
+                    raise JobError("名前とメモは文字列にしてください")
+                value = value.strip()
+                if len(value) > limit:
+                    raise JobError(f"{'名前' if key == 'name' else 'メモ'}は{limit}文字までです")
+                meta[key] = value
+            self._write_meta(meta)
+            return self.get(job_id)
 
     def cancel(self, job_id):
         """実行中のジョブを止める。待ち行列のジョブは実行せずに中止にする。"""

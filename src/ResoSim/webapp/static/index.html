@@ -12,7 +12,7 @@
 </head>
 <body>
 <header>
-  <h1>ResoSim <span id="app-version" class="version"></span></h1>
+  <h1>ResoSim <span id="app-version" class="version"></span> <span id="app-season" class="version"></span></h1>
   <nav class="views">
     <button data-view="build" class="active">ビルド</button>
     <button data-view="optimize">最適化</button>
@@ -157,7 +157,7 @@
 
       <fieldset>
         <legend>実行</legend>
-        <label class="check"><input type="checkbox" id="quick"> 動作確認（--quick。1分ほど）</label>
+        <label class="check"><input type="checkbox" id="quick"> 動作確認（--quick。本数を減らす）</label>
         <label class="check"><input type="checkbox" id="ranking" checked> ランキングを出す</label>
         <label class="row"><span>並列数</span><input id="workers" type="number" min="1" placeholder="自動"></label>
       </fieldset>
@@ -177,6 +177,10 @@
     <div id="job-empty" class="note">左で設定して始めるか、下の履歴からジョブを選んでください。</div>
     <div id="job-body" class="hidden">
       <div id="job-status" class="status"></div>
+      <div class="job-label">
+        <label class="row"><span>名前</span><input id="job-name" maxlength="100" placeholder="何の結果か（履歴・出発点の選択に出ます）"></label>
+        <label class="row"><span>メモ</span><textarea id="job-memo" rows="2" maxlength="2000"></textarea></label>
+      </div>
       <div id="summary" class="cards hidden"></div>
       <div class="tabs">
         <button data-tab="progress" class="active">進み具合</button>
@@ -201,8 +205,11 @@
   </section>
 
   <section id="history-panel" class="panel">
-    <h2>履歴</h2>
-    <table id="history"><thead><tr><th>開始</th><th>内容</th><th>状態</th><th></th></tr></thead><tbody></tbody></table>
+    <div class="job-head">
+      <h2>履歴</h2>
+      <div class="actions"><button id="history-delete" class="danger" disabled>選んだものを削除</button></div>
+    </div>
+    <table id="history"><thead><tr><th class="pick"><input type="checkbox" id="history-all" aria-label="終わったものをすべて選ぶ" title="終わったものをすべて選ぶ"></th><th>開始</th><th>内容</th><th>状態</th><th></th></tr></thead><tbody></tbody></table>
     <p id="history-empty" class="note">まだジョブはありません</p>
   </section>
 </main>

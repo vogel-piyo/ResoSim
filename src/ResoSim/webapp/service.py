@@ -56,6 +56,7 @@ def _template_info(tpl):
     from optimizer.battle import template_target_label
     from game_data.imagines.registry import find_imagine, imagine_name
     from optimizer.report import SKILL_DISPLAY_NAMES
+    from webapp.imagine_order import in_kana_order
 
     season = tpl.job.season
     names = list(dict.fromkeys(imagine_name(n) for n in tpl.imagines))
@@ -79,9 +80,9 @@ def _template_info(tpl):
         "start_label": tpl.start_label,
         "uses_season_strength": bool(getattr(season, "uses_season_strength", False)),
         "start_resources": battle_options(tpl.job)["start_resources"],
-        "imagines": [
+        "imagines": in_kana_order(
             {"name": n, "display_name": SKILL_DISPLAY_NAMES.get(n, n), "rarity": rarity(n)} for n in names
-        ],
+        ),
         "patterns": [
             {"id": p.id, "display_name": p.display_name, "current": p is tpl.factor_pattern}
             for p in season.factor_patterns
@@ -217,11 +218,13 @@ def options():
     scopes = [scope_info(scope) for scope in _scope_templates()]
     for preset in presets:
         preset["condition"] = preset_condition(preset["name"])
+    from game_data.seasons.s4 import SEASON_4
     from version import VERSION
     from native_sim import runner
     runner.library()
     return {
         "version": VERSION,
+        "season": SEASON_4.name,   # 対応しているシーズン（ヘッダーに出す）
         "native_warning": runner.stale_reason,
         "presets": presets,
         "scopes": scopes,

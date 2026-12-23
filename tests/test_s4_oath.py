@@ -507,6 +507,57 @@ class TwinStrikerFactorTest(unittest.TestCase):
             crimson(MERIT_MARKS, factors=("polarity_x1_g10",))
 
 
+class NodeEffectTest(unittest.TestCase):
+    """心相投影のノードの効果の行き先（日本版のゲーム内の説明）。"""
+
+    @staticmethod
+    def _pattern(pattern_id):
+        return next(p for p in FACTOR_PATTERN_REGISTRY if p.id == pattern_id)
+
+    def test_chain_raises_the_season_damage_of_imagines(self):
+        from engine.battle.battle_state import BattleState
+        from game_data.battle_helpers import state_of
+        from game_data.factor_patterns import imagine_manifest
+        from game_data.imagines.gold import MukuBoss
+
+        pattern = self._pattern("imagine_manifest")
+        index = next(i for i, b in enumerate(pattern.branches) if b.id.endswith("_branch_b"))
+        selections = [0] * len(pattern.branches)
+        selections[index] = next(i for i, node in enumerate(pattern.branches[index].options)
+                                 if node.display_name == "連鎖")
+        character = crimson(pattern=pattern, selections=tuple(selections))
+        imagine = MukuBoss()
+
+        def final(stacks):
+            state = BattleState.from_character(character)
+            state_of(state, "_imagine_manifest_chain", imagine_manifest._ChainStacks).expiries = [9.0] * stacks
+            context = DamageContext(battle_state=state, character=character, skill=imagine)
+            StatCalculator().build(context)
+            return context.final_stat
+
+        base, chained = final(0), final(4)
+        self.assertAlmostEqual(chained.dmg_genmou - base.dmg_genmou, 4 * 0.005)
+        self.assertEqual(chained.skill_element_bonus, base.skill_element_bonus)
+
+    def test_standing_still_gives_will_stacks_with_the_first_option(self):
+        """「不動蓄力」が静止中の戦意、「傷痛奮起」が被弾の間隔短縮（被弾のモデルが無いので効かない）。"""
+        pattern = self._pattern("battle_will")
+        self.assertEqual([node.display_name for node in pattern.branches[0].options], ["不動蓄力", "傷痛奮起"])
+
+        def stacks(option):
+            selections = (option,) + (0,) * (len(pattern.branches) - 1)
+            sim = Simulator(crimson(pattern=pattern, selections=selections), seed=0, expected_damage=True)
+            sim.execute_action(Rotation([WaitAction(16.0), SkillAction("blazing_swing")]))
+            sim.run(until=15.5)
+            return battle_will.will_stacks(sim.state)
+
+        self.assertEqual((stacks(0), stacks(1)), (1, 0))
+
+    def test_shrimpshroom_paralyze_ratio(self):
+        from game_data.imagines.new_s4 import ShrimpshroomParalyze
+        self.assertEqual(ShrimpshroomParalyze(0).attacks[0].ratio, 7.51)
+
+
 if __name__ == "__main__":
     unittest.main()
 

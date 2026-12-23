@@ -66,7 +66,8 @@ fn expected_hooks(behaviour: &str) -> Option<&'static [&'static str]> {
         "BurningGear" => &["on_finish"],
         "BurningRush" => &["can_use", "on_use", "on_channel_tick", "on_cancel", "on_channel_end"],
         "BurningCross" => &["on_hit", "costs_for", "on_use"],
-        "Ignition" | "TwinRush" => &["on_finish"],
+        "TwinRush" => &["on_finish"],
+        "Ignition" => &["on_use", "on_finish"],
         "LavaImpact" => &["on_hit", "can_use", "on_finish"],
         "CrimsonImpact" => &["on_hit", "attacks_for", "on_finish"],
         "FinalStrike" => &["modify_final"],
@@ -879,7 +880,7 @@ pub fn load(text: &str) -> Res<Character> {
         let mut p = super::patterns::Pat::default();
         p.nodes = node_props.keys().cloned().collect();
         p.will_max = core("MAX_STACKS"); p.will_interval = core("INTERVAL");
-        p.pain_interval = np("PainResolve", "INTERVAL");
+        p.pain_interval = np("StandFirm", "INTERVAL");
         p.sixfold_min = cls_f("SixfoldQuake", "MIN_STACKS"); p.sixfold_hp = np("SixfoldQuake", "HP_RATE");
         p.boiling_def = np("BoilingSpirit", "DEFENSE_RATE");
         p.tenfold_min = np("TenfoldCollapse", "MIN_STACKS"); p.tenfold_interval = np("TenfoldCollapse", "INTERVAL");
@@ -1069,7 +1070,7 @@ pub fn load(text: &str) -> Res<Character> {
         }
         cc.fx = fx;
     }
-    // 味方・戦闘の状況（`keeps_hp_changing`）と、レイド装備の4部位（`on_crimson_boiling`）
+    // 味方・戦闘の状況（`keeps_hp_changing`）と、レイド装備の4部位（`on_crimson_boiling` など）
     cc.hp_always_changing = false;
     for &a in &indices("allies") {
         let props = match mods_json[a].get("props") { Some(Value::Object(p)) => p.clone(), _ => Props::new() };
@@ -1083,7 +1084,7 @@ pub fn load(text: &str) -> Res<Character> {
                 return unsupported("S4CrimsonFourPiece");
             }
             cc.s4_four_piece = props.f("SECONDS");
-        } else if mod_infos[e].hooks.iter().any(|h| h == "on_crimson_boiling") {
+        } else if mod_infos[e].hooks.iter().any(|h| ["on_crimson_boiling", "on_crimson_boiling_end", "on_ignition_use", "on_ignition_buff"].contains(&h.as_str())) {
             return unsupported(format!("on_crimson_boiling: {b}"));
         }
     }

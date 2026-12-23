@@ -106,8 +106,49 @@ WINDOW_FAILED_MESSAGE = (
 )
 
 
-def _open_window(url):
-    """pywebview のウィンドウで開き、閉じるまで待つ。開けなければ False（pywebview が無い・Windows がブロックした）。"""
+CLOSE_UNSAVED_MESSAGE = "編集中のビルドに、保存していない変更があります。閉じると変更は消えます。"
+CLOSE_RUNNING_MESSAGE = (
+    "計算（最適化・価値表）を実行中です。閉じると中止され、続きからは再開できません。"
+    "待ち行列のものは残り、次に起動したときに始まります。"
+)
+CLOSE_CHOICE_MESSAGE = "このまま閉じるなら「OK」、画面に戻るなら「キャンセル」を押してください。"
+
+
+def close_message(unsaved, running):
+    """閉じるときに確かめる文。確かめることが無ければ None。"""
+    reasons = [text for needed, text in ((running, CLOSE_RUNNING_MESSAGE), (unsaved, CLOSE_UNSAVED_MESSAGE)) if needed]
+    return "\n\n".join([*reasons, CLOSE_CHOICE_MESSAGE]) if reasons else None
+
+
+class WindowApi:
+    """ウィンドウの中の画面（`static/build.js`）が `window.pywebview.api` として呼ぶもの。"""
+
+    def __init__(self, job_running=None):
+        # `_` で始まるものは画面に公開されない
+        self._window = None
+        self._unsaved = False
+        self._job_running = job_running or (lambda: False)
+
+    def set_unsaved(self, unsaved):
+        """保存していない変更があるか。あれば閉じるときに確かめる（`_on_closing`）。
+
+        閉じるところで画面に尋ねると、画面を動かしているスレッドを待って止まるので、変わるたびに知らせてもらう。
+        """
+        self._unsaved = bool(unsaved)
+
+    def _on_closing(self):
+        """閉じる直前に pywebview が呼ぶ。この後 `confirm_close` が真なら、pywebview が文を出して確かめる。"""
+        message = close_message(self._unsaved, self._job_running())
+        self._window.confirm_close = message is not None
+        if message is not None:
+            self._window.localization["global.quitConfirmation"] = message
+
+
+def _open_window(url, job_running=None):
+    """pywebview のウィンドウで開き、閉じるまで待つ。開けなければ False（pywebview が無い・Windows がブロックした）。
+
+    `job_running()` は、閉じると中止になるジョブがあるか（閉じるときに確かめる）。
+    """
     try:
         import webview
     except ImportError:
@@ -117,7 +158,10 @@ def _open_window(url):
     webview.settings["ALLOW_DOWNLOADS"] = True
     # ウィンドウはメインスレッドで動かす。閉じたらサーバーとジョブも止める
     try:
-        webview.create_window("ResoSim", url, width=1280, height=860)
+        window_api = WindowApi(job_running)
+        window = webview.create_window("ResoSim", url, width=1280, height=860, js_api=window_api)
+        window_api._window = window
+        window.events.closing += window_api._on_closing
         webview.start()
     except Exception as error:   # noqa: BLE001  .NET の DLL を読めない（ダウンロードしたファイルのブロック）など
         _open_window.error = f"{type(error).__name__}: {error}"
@@ -168,6 +212,7 @@ def main(argv):
                 _show_message(message)
             return 1
         print(f"ResoSim GUI はもう起動しています: {url}", flush=True)
+        # 閉じてもジョブは止まらない（サーバーは別のプロセス）ので、実行中かは確かめない
         if not (window and _open_window(url)) and browser:
             import webbrowser
             webbrowser.open(url)
@@ -186,7 +231,7 @@ def main(argv):
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        if window and _open_window(url):
+        if window and _open_window(url, lambda: server.app.jobs.running() is not None):
             return 0
         if browser:
             import webbrowser

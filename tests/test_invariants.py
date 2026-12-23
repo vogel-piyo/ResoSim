@@ -703,6 +703,7 @@ class EquipmentInvariantTest(unittest.TestCase):
                 )
 
     def test_untouched_fields_stay_at_the_bare_value(self):
+        from game_data.equipment.refinement import with_attack_floor
         character = twin_striker_crimson.build_character()
         touched = set(character.equipment.contributions(character.job))
         touched |= set(refinement_contributions(dict(twin_striker_crimson.REFINEMENT), character.job))
@@ -714,7 +715,7 @@ class EquipmentInvariantTest(unittest.TestCase):
             with self.subTest(field=field.name):
                 self.assertEqual(
                     getattr(character.stat, field.name),
-                    getattr(twin_striker_crimson.STAT, field.name),
+                    getattr(with_attack_floor(twin_striker_crimson.STAT), field.name),   # 精錬攻撃力の下限
                 )
 
     # -- ジョブによる振り分け --------------------------------------------

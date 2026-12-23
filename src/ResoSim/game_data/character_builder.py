@@ -346,6 +346,8 @@ class CharacterBuilder:
                     self.job,
                 ).items()
             })
+        from game_data.equipment.refinement import with_attack_floor
+        stat = with_attack_floor(stat)
         if self._oath_level is not None:
             from dataclasses import replace
             from game_data.factor_patterns.oath import oath_level_stats

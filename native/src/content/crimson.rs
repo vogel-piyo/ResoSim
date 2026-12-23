@@ -253,6 +253,7 @@ impl<'a> Sim<'a> {
 
     pub fn skill_on_use(&mut self, s: usize) {
         match self.skills[s].beh.clone() {
+            SBeh::Ignition => self.st.ignition_in_boiling = self.st.boiling,
             SBeh::AxeSpiral => {
                 self.regenerate_stamina();
                 self.st.stamina_regen_blocked = true;
@@ -349,6 +350,7 @@ impl<'a> Sim<'a> {
         let e = self.buff(Beh::IgnitionBuff { rush_hits: 0.0, extended: 0.0 }, cls, H_ARAW | H_AFINAL);
         let duration = self.skills[s].k.duration - self.skills[s].k.buff_delay;
         self.refresh_buff(e, duration);
+        self.four_piece_ignition_buff();
     }
 
     pub fn skill_on_channel_tick(&mut self, s: usize, index: usize) {

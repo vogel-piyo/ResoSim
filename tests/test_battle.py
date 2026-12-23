@@ -131,7 +131,17 @@ class BattleSettingsTest(unittest.TestCase):
         self.assertIn("開始: 双炎ランク3", battle.describe(custom, tpl))
         full = spec.with_(battle=battle.normalize({"start_formless_rank": 1}))
         self.assertIn("双炎ランクS", battle.describe(full, tpl))
-        self.assertNotEqual(run_seeds(spec, [0]), run_seeds(full, [0]))
+        # テンプレートの既定はランクS（すべてのリソースが100% と揃える）。0 を書けばランク無しで始まる
+        self.assertEqual(run_seeds(spec, [0]), run_seeds(full, [0]))
+        none = spec.with_(battle=battle.normalize({"start_formless_rank": 0}))
+        self.assertNotEqual(run_seeds(none, [0]), run_seeds(full, [0]))
+        sim = Simulator(build_character(spec))
+        battle.setup(spec, tpl)(sim)
+        self.assertEqual(formless_rank(sim.state), 6)
+        self.assertIn("双炎ランクS", battle.describe(spec, tpl))
+        sim = Simulator(build_character(none))
+        battle.setup(none, tpl)(sim)
+        self.assertEqual(formless_rank(sim.state), 0)
 
         crimson = preset_spec()
         ignored = crimson.with_(battle=battle.normalize({"start_formless_rank": 1}))

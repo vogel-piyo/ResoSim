@@ -102,7 +102,7 @@ def _tuples(value):
 
 
 def spec_to_json(spec):
-    from optimizer.spec import refinement_of
+    from optimizer.spec import OATH_ENDURANCE_KEY, refinement_of
 
     return {
         "template": spec.template,
@@ -110,6 +110,7 @@ def spec_to_json(spec):
         "skills": list(spec.skills),
         "factor_selections": [None if c is None else int(c) for c in spec.factor_selections],
         "oath_level": spec.oath_level,
+        OATH_ENDURANCE_KEY: True,
         "removed_nodes": list(spec.removed_nodes),
         "factors": list(spec.factors),
         "equipment": [
@@ -149,6 +150,15 @@ def _refinement_from_json(data):
         return () if _overrides_refinement(overrides) else None
     refinement = normalize_refinement(data.get("refinement") or {})
     return None if refinement == template(data["template"]).refinement else refinement
+
+
+def _stat_overrides_from_json(data):
+    from optimizer.spec import OATH_ENDURANCE_KEY, without_late_oath_endurance
+
+    overrides = tuple((str(name), float(value)) for name, value in data.get("stat_overrides") or ())
+    if data.get(OATH_ENDURANCE_KEY):
+        return overrides
+    return without_late_oath_endurance(overrides, data.get("oath_level") or None)
 
 
 def spec_from_json(data):
@@ -192,9 +202,7 @@ def spec_from_json(data):
             modules=_modules_from_json(data),
             module_links=data.get("module_links"),
             extra_imprint_circuits=int(data.get("extra_imprint_circuits") or 0),
-            stat_overrides=tuple(
-                (str(name), float(value)) for name, value in data.get("stat_overrides") or ()
-            ),
+            stat_overrides=_stat_overrides_from_json(data),
             battle=normalize_battle(data.get("battle") or {}),
             refinement=_refinement_from_json(data),
         )
@@ -268,10 +276,13 @@ def preset_build(name):
     }
 
 
-def _keep_module_items(data, result):
-    """`spec_to_json` に無いモジュールの個体を引き継ぐ（無いと画面で装備しているモジュールが消える）。"""
-    if isinstance(data, dict) and data.get("module_items") is not None:
-        result = {**result, "module_items": data["module_items"]}
+def _keep_screen_items(data, result):
+    """`spec_to_json` に無い画面の情報を引き継ぐ: モジュールの個体（無いと画面で装備しているモジュールが消える）と、
+    映痕をどの因子の回路に着けたか（`imprint_slots`。計算には使わない）。"""
+    if isinstance(data, dict):
+        for key in ("module_items", "imprint_slots"):
+            if data.get(key) is not None:
+                result = {**result, key: data[key]}
     return with_module_items(result)
 
 
@@ -279,7 +290,7 @@ def change_pattern(data, pattern_id):
     """心相投影を替える（分岐は今の因子がいちばん多く収まる組。`optimize.py --pattern` と同じ）。"""
     from optimizer.presets import with_factor_pattern
 
-    return _keep_module_items(data, spec_to_json(with_factor_pattern(spec_from_json(data), pattern_id)))
+    return _keep_screen_items(data, spec_to_json(with_factor_pattern(spec_from_json(data), pattern_id)))
 
 
 def change_oath_level(data, level):
@@ -288,7 +299,7 @@ def change_oath_level(data, level):
     from optimizer.presets import with_oath_level
 
     spec = with_oath_level(spec_from_json(data), None if level in (None, "") else level)
-    return _keep_module_items(data, spec_to_json(spec))
+    return _keep_screen_items(data, spec_to_json(spec))
 
 
 def change_removed_nodes(data, removed):
@@ -297,7 +308,7 @@ def change_removed_nodes(data, removed):
     from optimizer.presets import with_removed_nodes
 
     spec = with_removed_nodes(spec_from_json(data), tuple(str(k) for k in removed or ()))
-    return _keep_module_items(data, spec_to_json(spec))
+    return _keep_screen_items(data, spec_to_json(spec))
 
 
 # ---------------------------------------------------------------------------
@@ -668,7 +679,8 @@ def _base_displays(character):
 def fit_base_stat(data, key, target):
     """表示値（最大HP・祈り強度・精錬攻撃力）が `target` になる基礎値を求めたビルドを返す。
 
-    表示値は基礎値に対して1次式なので、2点で傾きを取って解く（最大HP は耐久力から）。
+    表示値は基礎値に対して1次式なので、2点で傾きを取って解く（最大HP は耐久力から）。精錬攻撃力には下限があるので、
+    2点は下限に掛からない所（今の値より上）で取る。
     """
     from optimizer.spec import STAT_OVERRIDES, build_character, template
 
@@ -687,10 +699,10 @@ def fit_base_stat(data, key, target):
         return _base_displays(build_character(trial))[key]
 
     step = 1000.0
-    low, high = display(base), display(base + step)
+    low, high = display(base + step), display(base + 2 * step)
     if high == low:
         raise ValueError("この値は基礎値を変えても変わりません")
-    value = base + (target - low) * step / (high - low)
+    value = base + step + (target - low) * step / (high - low)
     value = max(0.0, round(value))
     data = dict(data, stat_overrides=_set_override(data, key, value))
     return {"spec": data, "value": value, "display": display(value)}
@@ -916,16 +928,17 @@ def catalog(template_name):
     tpl = template(template_name)
     job = tpl.job
     slots = {slot.id: slot for slot in job.skill_slots}
+    from webapp.imagine_order import in_kana_order
     imagine_lookup = {cls.name: cls for cls in job.season.imagines} if job.season.imagines else {}
 
     def skill(name):
         return {"name": name, "display_name": SKILL_DISPLAY_NAMES.get(name, name)}
 
     mastery = slots.get("mastery")
-    imagines = [
+    imagines = in_kana_order(
         {**skill(imagine_name(n)), "rarity": getattr(imagine_lookup.get(imagine_name(n)), "rarity", None)}
         for n in dict.fromkeys(imagine_name(n) for n in tpl.imagines)
-    ]
+    )
     return {
         "template": tpl.name,
         "job": job.name,

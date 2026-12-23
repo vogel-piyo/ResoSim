@@ -483,11 +483,60 @@ class JobManagerTest(unittest.TestCase):
         jobs.shutdown()
         wait_finished(jobs, meta["id"])
 
+    def test_name_and_memo_survive_the_job_finishing(self):
+        jobs = JobManager(self.root, command=fake_command(SLEEP))
+        first = jobs.start("optimize", [], {}, "1", outputs=False)
+        second = jobs.start("optimize", [], {}, "2", outputs=False)
+        jobs.set_label(first["id"], name="  極320の比較 ", memo="1行目\n2行目")
+        jobs.set_label(second["id"], name="待ち")
+        jobs.set_label(second["id"], memo="後から")   # 書いた方だけ変わる
+        jobs.cancel(first["id"])
+        wait_finished(jobs, first["id"])
+        done = jobs.get(first["id"])
+        self.assertEqual((done["name"], done["memo"], done["title"]), ("極320の比較", "1行目\n2行目", "1"))
+        self.assertEqual((jobs.get(second["id"])["name"], jobs.get(second["id"])["memo"]), ("待ち", "後から"))
+        self.assertEqual(jobs.set_label(first["id"], name="")["name"], "")   # 消せる
+        for bad in ({"name": "x" * 101}, {"memo": 1}):
+            with self.subTest(bad=bad), self.assertRaises(JobError):
+                jobs.set_label(first["id"], **bad)
+        jobs.shutdown()
+        wait_finished(jobs, second["id"])
+
     def test_paths_outside_the_job_are_refused(self):
         jobs = JobManager(self.root)
         for job_id in ("..", "../x", "a/b", ""):
             with self.subTest(job_id=job_id), self.assertRaises(JobError):
                 jobs.get(job_id)
+
+
+class WindowTest(unittest.TestCase):
+
+    def test_closing_asks_while_unsaved_or_running(self):
+        import gui
+        window = unittest.mock.MagicMock(confirm_close=False, localization={})
+        handlers = []
+        window.events.closing.__iadd__.side_effect = handlers.append
+        webview = unittest.mock.Mock(settings={})
+        webview.create_window.return_value = window
+        running = []
+        asked = {}
+
+        def start(**options):   # ウィンドウを開いている間に、状態を変えて閉じようとする
+            api = webview.create_window.call_args.kwargs["js_api"]
+            for unsaved, job in ((False, False), (True, False), (False, True), (True, True), (False, False)):
+                api.set_unsaved(unsaved)
+                running[:] = ["job"] if job else []
+                handlers[0]()
+                asked[unsaved, job] = window.localization["global.quitConfirmation"] if window.confirm_close else None
+
+        webview.start.side_effect = start
+        with unittest.mock.patch.dict(sys.modules, {"webview": webview}):
+            self.assertTrue(gui._open_window("http://127.0.0.1:1/", lambda: bool(running)))
+        self.assertIsNone(asked[False, False])
+        for (unsaved, job), message in asked.items():
+            with self.subTest(unsaved=unsaved, job=job):
+                self.assertEqual(gui.CLOSE_UNSAVED_MESSAGE in (message or ""), unsaved)
+                self.assertEqual(gui.CLOSE_RUNNING_MESSAGE in (message or ""), job)
 
 
 class ServerTest(unittest.TestCase):
@@ -931,6 +980,21 @@ class BuildEditorTest(unittest.TestCase):
         self.assertEqual(builds.change_oath_level(edited, 30)["module_items"], mine)
         self.assertEqual(builds.change_pattern(bare, "illusion_collapse")["module_items"], spec["module_items"])
 
+    def test_imprint_slots_are_kept_but_do_not_affect_the_build(self):
+        # 映痕をどの因子に着けたかは画面だけの情報: 計算には使わず、保存とサーバーの往復で消えない
+        spec = builds.preset_build(self.S4)["spec"]
+        slots = {"twin_striker_s4_sixth_x6": [spec["imprints"][0], None]}
+        placed = {**spec, "imprint_slots": slots}
+        self.assertEqual(builds.spec_from_json(placed), builds.spec_from_json(spec))
+        self.assertEqual(builds.change_pattern(placed, "illusion_collapse")["imprint_slots"], slots)
+        self.assertEqual(builds.change_oath_level(placed, 30)["imprint_slots"], slots)
+        self.assertEqual(builds.change_removed_nodes(placed, ["core"])["imprint_slots"], slots)
+        self.assertNotIn("imprint_slots", builds.change_oath_level(spec, 30))
+        with tempfile.TemporaryDirectory() as root:
+            store = builds.BuildStore(root)
+            saved = store.save("映痕の場所", placed, preset=self.S4)
+            self.assertEqual(builds.saved_build(store, saved["id"])["spec"]["imprint_slots"], slots)
+
     def test_simulation_against_a_baseline(self):
         spec = builds.preset_build(self.S4)["spec"]
         same = builds.simulate(spec, runs=3, baseline=spec)
@@ -1090,6 +1154,35 @@ class BuildEditorTest(unittest.TestCase):
                              {"5": [[1409, 9], [1110, 4]]})   # 最小構成で保存する
             store.delete()
             self.assertFalse(store.exists())
+
+    def test_imagines_are_in_kana_order(self):
+        import re
+        from webapp.imagine_order import in_kana_order, reading
+        choices = builds.catalog(builds.preset_build(self.S4)["spec"]["template"])["imagines"]["choices"]
+        for choice in choices:   # 漢字の名前は READINGS に読みが要る
+            with self.subTest(name=choice["display_name"]):
+                self.assertRegex(reading(choice["display_name"]), re.compile("^[ぁ-んゔー]+$"))
+        self.assertEqual(choices, in_kana_order(choices))
+        names = ["ムークボス", "峠の牙", "ボイス", "オーガ", "アルーナ", "ホ", "オイ"]
+        self.assertEqual([i["display_name"] for i in in_kana_order({"display_name": n} for n in names)],
+                         ["アルーナ", "オイ", "オーガ", "峠の牙", "ホ", "ボイス", "ムークボス"])
+
+    def test_module_values_job_keeps_its_own_copy_of_the_inventory(self):
+        # 待ち行列にいる間に手持ちを消しても、始めたときの手持ちで回る
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as root:
+            root = Path(root)
+            app = App(JobManager(root / "jobs", command=fake_command("pass")), parallel=False,
+                      store=builds.BuildStore(root / "builds"), inventory=InventoryStore(root / "modules"),
+                      condition_store=conditions.ConditionStore(root / "conditions"))
+            app.inventory.save(json.dumps({"modules": ["極ダメ10 会心2 筋力5"]}))
+            with unittest.mock.patch.object(app, "_new_start_path", return_value=root / "start.pkl"):
+                meta = app.start_module_values({
+                    "spec": builds.preset_build(self.S4)["spec"], "runs": 16, "conditions": ["idle"], "inventory": True})
+            app.inventory.delete()
+            copied = Path(meta["argv"][meta["argv"].index("--inventory") + 1])
+            self.assertEqual(copied, root / "jobs" / meta["id"] / "inventory.json")
+            self.assertEqual(len(json.loads(copied.read_text(encoding="utf-8"))["modules"]), 1)
+            wait_finished(app.jobs, meta["id"])
 
     def test_module_values_arguments(self):
         argv = service.module_values_argv(

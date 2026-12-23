@@ -66,7 +66,7 @@ UNLOCK_LEVELS = {
     "capstone": 60,
 }
 
-# レベル1つにつき: Lv1〜30 は耐久力+100・祈り強度+20、Lv31 からは祈り強度+10（Lv41 まで確認。その先も同じとした——仮）
+# レベル1つにつき: 耐久力+100（全レベル）と、祈り強度が Lv1〜30 は+20・Lv31 からは+10
 ENDURANCE_PER_LEVEL = 100
 SEASON_STRENGTH_PER_LEVEL = 20
 SEASON_STRENGTH_PER_LEVEL_AFTER = 10
@@ -86,7 +86,7 @@ def oath_level_stats(level):
     first = min(level, FIRST_TIER)
     later = level - first
     return (
-        first * ENDURANCE_PER_LEVEL,
+        level * ENDURANCE_PER_LEVEL,
         first * SEASON_STRENGTH_PER_LEVEL + later * SEASON_STRENGTH_PER_LEVEL_AFTER,
     )
 
@@ -116,7 +116,7 @@ def branch(prefix, letter, *options):
     """分岐（2〜4択）。`options` は `FactorNode`。"""
     left, right, *extra = options
     return FactorBranch(
-        id=f"{prefix}_branch_{letter}", display_name=f"{prefix} 分岐{letter.upper()}",
+        id=f"{prefix}_branch_{letter}", display_name=f"分岐{letter.upper()}",
         left=left, right=right, extra=tuple(extra), unlock_level=UNLOCK_LEVELS[letter],
     )
 
@@ -127,7 +127,7 @@ def oath_pattern(id, display_name, core, branches, capstone):
     分岐C（特異点 or 第六感の枠）と、固定の枠ノード・精錬ノードはここで足す。
     """
     slot_branch = FactorBranch(
-        id=f"{id}_branch_c", display_name=f"{id} 分岐C",
+        id=f"{id}_branch_c", display_name="分岐C",
         left=node(f"{id}_singularity", "特異点", SINGULARITY=1),
         right=node(f"{id}_sixth_sense_c", "第六感", JOB=1),
         unlock_level=UNLOCK_LEVELS["c"],

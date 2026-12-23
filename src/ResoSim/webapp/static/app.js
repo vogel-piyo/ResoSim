@@ -33,6 +33,72 @@ function el(tag, attrs = {}, ...children) {
   return node;
 }
 
+// イマジンの選択肢をレア度（人型・金・イベント・紫）ごとの見出しに分ける。
+// items は {rarity, ...}、toOption は1つを option にする関数
+const RARITY_GROUPS = [["humanoid", "人型"], ["gold", "金"], ["event", "イベント"], ["purple", "紫"]];
+function imagineGroups(items, toOption) {
+  const known = new Set(RARITY_GROUPS.map(([name]) => name));
+  return [...RARITY_GROUPS.map(([name, label]) => [label, items.filter((i) => i.rarity === name)]),
+    ["その他", items.filter((i) => !known.has(i.rarity))]]
+    .filter(([, group]) => group.length)
+    .map(([label, group]) => el("optgroup", { label }, ...group.map(toOption)));
+}
+
+// ドラッグで動かす。handle を押して少し動かすと始まり、離した所で onDrop(行き先) を呼ぶ（Esc でやめる）。
+// find(x, y) は指している行き先（無ければ null）、show(行き先) はその印（終わりは null）。
+// 画面の上下の端ではスクロールする。HTML のドラッグと違いタッチでも動く
+function makeDraggable(handle, { find, show, onDrop, onStart = () => {}, onEnd = () => {} }) {
+  handle.classList.add("drag-handle");
+  handle.addEventListener("pointerdown", (down) => {
+    if (down.button !== 0) return;
+    down.preventDefault();
+    handle.setPointerCapture(down.pointerId);
+    let active = false, x = down.clientX, y = down.clientY, frame = null;
+    const update = () => show(find(x, y));
+    const scroll = () => {
+      const edge = 60;
+      // 端の近くでつかんだだけでは動かさない（端の方へ動かしたときだけ）
+      const by = y < edge && y < down.clientY ? y - edge
+        : y > innerHeight - edge && y > down.clientY ? y - (innerHeight - edge) : 0;
+      if (by) { window.scrollBy(0, by / 4); update(); }
+      frame = requestAnimationFrame(scroll);
+    };
+    const move = (e) => {
+      x = e.clientX; y = e.clientY;
+      if (!active) {
+        if (Math.hypot(x - down.clientX, y - down.clientY) < 5) return;
+        active = true;
+        document.body.classList.add("dragging");
+        onStart();
+        frame = requestAnimationFrame(scroll);
+      }
+      update();
+    };
+    const finish = (drop) => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", up);
+      handle.removeEventListener("pointercancel", cancel);
+      handle.removeEventListener("lostpointercapture", cancel);
+      document.removeEventListener("keydown", key, true);
+      cancelAnimationFrame(frame);
+      if (!active) return;
+      document.body.classList.remove("dragging");
+      const target = drop ? find(x, y) : null;
+      show(null);
+      onEnd();
+      if (target !== null) onDrop(target);
+    };
+    const up = (e) => { x = e.clientX; y = e.clientY; finish(true); };
+    const cancel = () => finish(false);
+    const key = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancel(); } };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up);
+    handle.addEventListener("pointercancel", cancel);
+    handle.addEventListener("lostpointercapture", cancel);
+    document.addEventListener("keydown", key, true);
+  });
+}
+
 // 通知: エラーは閉じるまで残し、それ以外は数秒で消す（画面の右下。どこまでスクロールしていても見える）
 function notify(text, isError = false) {
   const box = $("toasts");
@@ -273,6 +339,8 @@ function fillGemConditions(c) {
 
 const RARITY_ORDER = () => state.options.rarities.map((r) => r.name);
 
+const imagineOption = (i) => el("option", { value: i.name }, i.display_name);
+
 function fillImagineConditions(c, preset) {  // preset: currentScope()
   const rarities = c.imagine_slots ? [...new Set(c.imagine_slots)] : (c.imagine_rarities || RARITY_ORDER());
   $("imagine-rarities").replaceChildren(...state.options.rarities.filter((r) =>
@@ -296,7 +364,7 @@ function fillImagineConditions(c, preset) {  // preset: currentScope()
   $("imagine-refines").replaceChildren(...Object.entries(c.imagine_refines || {}).map(([n, v]) => refineItem(preset, n, v)));
   $("imagine-excluded").replaceChildren(...(c.imagine_excluded || []).map((n) => excludeItem(preset, n)));
   for (const id of ["imagine1", "imagine2"]) {
-    $(id).replaceChildren(...preset.imagines.map((i) => el("option", { value: i.name }, i.display_name)));
+    $(id).replaceChildren(...imagineGroups(preset.imagines, imagineOption));
   }
   const fixed = c.imagines && c.imagines.length === 2 ? c.imagines : null;
   $("imagine1").value = fixed ? fixed[0] : (preset.start_imagines[0] || preset.imagines[0].name);
@@ -315,8 +383,7 @@ function updateImagineConditions() {
 
 // 個別の凸の1行（イマジン・凸・消すボタン）
 function refineItem(preset, name, value) {
-  const imagine = el("select", { class: "refine-name" },
-    ...preset.imagines.map((i) => el("option", { value: i.name }, i.display_name)));
+  const imagine = el("select", { class: "refine-name" }, ...imagineGroups(preset.imagines, imagineOption));
   if (!preset.imagines.some((i) => i.name === name)) imagine.append(el("option", { value: name }, name));
   imagine.value = name;
   const refine = el("select", { class: "refine-value" },
@@ -333,7 +400,7 @@ function refineItem(preset, name, value) {
 // 候補に含めないイマジンの1行（イマジン・消すボタン）
 function excludeItem(preset, name) {
   const imagine = el("select", { class: "exclude-name", onchange: () => updateConditionState() },
-    ...preset.imagines.map((i) => el("option", { value: i.name }, i.display_name)));
+    ...imagineGroups(preset.imagines, imagineOption));
   if (!preset.imagines.some((i) => i.name === name)) imagine.append(el("option", { value: name }, name));
   imagine.value = name;
   const item = el("div", { class: "refine-item" }, imagine,
@@ -601,7 +668,8 @@ function fillStartJobs() {
   for (const job of state.jobs) {
     if (!job.has_result || !job.request) continue;
     const cond = job.request.condition_label || job.request.preset || job.id;
-    results.append(el("option", { value: job.id }, `${fmtTime(job.created)} の結果（${cond}）`));
+    results.append(el("option", { value: job.id },
+      job.name ? `${job.name}（${fmtTime(job.created)} の結果）` : `${fmtTime(job.created)} の結果（${cond}）`));
   }
   if (results.children.length) select.append(results);
   // プリセットの出発点（すべてのジョブ・シーズン。選ぶと②の条件をそのジョブ・シーズンに合わせる）
@@ -788,13 +856,65 @@ function setupTheme() {
 }
 
 // ---- 履歴 --------------------------------------------------------------
+const picked = new Set();   // まとめて削除するために選んだジョブの id（一覧を描き直しても残す）
+
+const isActive = (job) => job.status === "running" || job.status === "queued";
+
+function updatePicked() {
+  for (const id of picked) {
+    const job = state.jobs.find((j) => j.id === id);
+    if (!job || job.status === "running") picked.delete(id);
+  }
+  const finished = state.jobs.filter((j) => !isActive(j));
+  const count = finished.filter((j) => picked.has(j.id)).length;
+  const all = $("history-all");
+  all.disabled = !finished.length;
+  all.checked = finished.length > 0 && count === finished.length;
+  all.indeterminate = picked.size > 0 && !all.checked;
+  $("history-delete").disabled = !picked.size;
+  $("history-delete").textContent = picked.size ? `選んだ${picked.size}件を削除` : "選んだものを削除";
+}
+
+async function deletePicked() {
+  const jobs = state.jobs.filter((j) => picked.has(j.id));
+  if (!jobs.length) return;
+  const labeled = jobs.filter((j) => j.name || j.memo).length;
+  const queued = jobs.filter((j) => j.status === "queued").length;
+  const notes = [labeled ? `名前かメモを付けたもの ${labeled}件` : "", queued ? `待ち行列のもの ${queued}件` : ""].filter(Boolean);
+  if (!confirm(`${jobs.length}件を削除しますか？（結果のファイルも消えます）${notes.length ? `\n${notes.join("・")}を含みます。` : ""}`)) return;
+  $("history-delete").disabled = true;
+  const errors = [];
+  for (const job of jobs) {
+    try {
+      await api(`/api/jobs/${job.id}`, { method: "DELETE" });
+      picked.delete(job.id);
+      if (state.current === job.id) clearJob();
+    } catch (error) { errors.push(`${job.name || job.id}: ${error.message}`); }
+  }
+  await refreshJobs();
+  if (errors.length) notify(`${errors.length}件を削除できませんでした。${errors[0]}`, true);
+  else notify(`${jobs.length}件を削除しました`);
+}
+
+function setupHistory() {
+  $("history-all").addEventListener("change", () => {
+    // 実行中・待ち行列のものは「すべて」に含めない（待ち行列のものは1つずつなら選べる）
+    const on = $("history-all").checked;
+    if (!on) picked.clear();
+    else state.jobs.filter((j) => !isActive(j)).forEach((j) => picked.add(j.id));
+    document.querySelectorAll("#history tbody .pick input").forEach((box, i) => { box.checked = picked.has(state.jobs[i].id); });
+    updatePicked();
+  });
+  $("history-delete").addEventListener("click", deletePicked);
+}
+
 async function refreshJobs() {
   const data = await api("/api/jobs");
   state.jobs = data.jobs;
   state.running = data.running;
   state.queued = data.queued || [];
   $("running-badge").classList.toggle("hidden", !data.running);
-  $("running-badge").textContent = state.queued.length ? `最適化を実行中（${state.queued.length}件待ち）` : "最適化を実行中";
+  $("running-badge").textContent = state.queued.length ? `実行中（${state.queued.length}件待ち）` : "実行中";
   // 実行中でも始められる（待ち行列に入り、前のジョブが終わると順に始まる）
   $("start-button").textContent = data.running || state.queued.length
     ? `待ち行列に入れる（${state.queued.length + 1}番目に実行）` : "最適化を始める";
@@ -804,7 +924,7 @@ async function refreshJobs() {
       title: "削除",
       onclick: async (event) => {
         event.stopPropagation();
-        if (!confirm(`${job.id} を削除しますか？（結果のファイルも消えます）`)) return;
+        if (!confirm(`${job.name || job.id} を削除しますか？（結果のファイルも消えます）`)) return;
         try { await api(`/api/jobs/${job.id}`, { method: "DELETE" }); } catch (error) { notify(error.message, true); }
         if (state.current === job.id) clearJob();
         refreshJobs();
@@ -815,17 +935,37 @@ async function refreshJobs() {
     const open = job.has_result
       ? el("button", { title: "ビルド画面で開く", onclick: (event) => { event.stopPropagation(); openJobInEditor(job); } }, "開く")
       : "";
+    const pick = el("input", { type: "checkbox", "aria-label": `${job.name || job.title || job.id} を選ぶ` });
+    pick.checked = picked.has(job.id) && job.status !== "running";
+    pick.disabled = job.status === "running";
+    pick.addEventListener("change", () => {
+      if (pick.checked) picked.add(job.id); else picked.delete(job.id);
+      updatePicked();
+    });
     const row = el("tr", { onclick: () => selectJob(job.id) },
+      el("td", { class: "pick", onclick: (event) => event.stopPropagation() }, pick),
       el("td", {}, fmtTime(job.created)),
-      el("td", {}, job.title || job.id, el("div", { class: "note" }, describeRequest(job.request))),
+      el("td", {}, ...(job.name ? [el("b", {}, job.name), el("div", {}, job.title || job.id)] : [job.title || job.id]),
+        job.memo ? el("div", { class: "job-memo" }, job.memo) : "",
+        el("div", { class: "note" }, describeRequest(job.request))),
       el("td", {}, el("span", { class: `st ${job.status}` }, STATUS_LABELS[job.status] || job.status),
         queuePos >= 0 ? el("div", { class: "note" }, `${queuePos + 1}番目`) : ""),
       el("td", { class: "actions" }, open, remove));
     if (job.id === state.current) row.classList.add("selected");
     return row;
   }));
+  updatePicked();
   $("history-empty").classList.toggle("hidden", state.jobs.length > 0);
   fillStartJobs();
+}
+
+// 心相投影・イマジンの id → 日本語の名前（どのジョブ・シーズンのものでも引く。無ければ id のまま）
+function displayName(kind, name) {
+  for (const scope of state.options.scopes) {
+    const found = scope[kind].find((x) => (x.id ?? x.name) === name);
+    if (found) return found.display_name;
+  }
+  return name;
 }
 
 function describeRequest(request) {
@@ -838,7 +978,7 @@ function describeRequest(request) {
   if (request.method) parts.push(`手法 ${request.method}`);
   if (request.objective && request.objective !== "mean") parts.push(`目的 ${request.objective}`);
   if (request.condition_label) parts.push(`条件 ${request.condition_label}`);
-  if (request.imagines) parts.push(`イマジン固定 ${request.imagines.join("+")}`);
+  if (request.imagines) parts.push(`イマジン固定 ${request.imagines.map((n) => displayName("imagines", n)).join("＋")}`);
   else if (request.imagine_excluded && request.imagine_excluded.length) parts.push(`イマジン除外 ${request.imagine_excluded.length}体`);
   if (request.keep_gear) parts.push("装備の種別・完成度は固定");
   if (request.no_auto_assist) parts.push("オートアシストは足さない");
@@ -846,7 +986,7 @@ function describeRequest(request) {
     const g = state.options.gem_grades.find((x) => x.name === request.gem_grade);
     parts.push(`刻印 ${g ? g.label : request.gem_grade}`);
   }
-  if (request.pattern) parts.push(`心相投影 ${request.pattern}`);
+  if (request.pattern) parts.push(`心相投影 ${displayName("patterns", request.pattern)}`);
   if (request.rotation_pool) parts.push(`プール ${request.rotation_pool}`);
   if (request.allies && request.allies.length) parts.push(`味方 ${request.allies.join(",")}`);
   if (request.start_label) parts.push(`出発点 ${request.start_label}`);
@@ -869,9 +1009,14 @@ async function selectJob(id) {
   state.current = id;
   state.logOffset = 0;
   state.logText = "";
+  state.reportJob = null;   // レポートを表示しているジョブ
   $("log").textContent = "";
   $("report").textContent = "";
   $("summary").classList.add("hidden");
+  // 名前とメモは選んだときにだけ入れる（途中で書き直すと入力中のものが消えるため）
+  const job = state.jobs.find((j) => j.id === id) || {};
+  $("job-name").value = job.name || "";
+  $("job-memo").value = job.memo || "";
   $("job-empty").classList.add("hidden");
   $("job-body").classList.remove("hidden");
   document.querySelectorAll("#history tbody tr").forEach((row, i) =>
@@ -901,9 +1046,11 @@ async function poll() {
   if (job.status === "running" || job.status === "queued") {
     state.timer = setTimeout(poll, job.status === "queued" ? 3000 : 1500);
   } else {
-    if (job.has_report && !$("report").textContent) {
+    // 欄の文字では見分けない（実行中に選んでいると「終わると結果が出ます」が入っている）
+    if (job.has_report && state.reportJob !== id) {
       const text = await api(`/api/jobs/${id}/report`);
       if (state.current !== id) return;
+      state.reportJob = id;
       $("report").textContent = text;
       renderSummary(text);
     }
@@ -912,7 +1059,7 @@ async function poll() {
 }
 
 function renderJob(job) {
-  $("job-title").textContent = job.title || job.id;
+  $("job-title").textContent = job.name || job.title || job.id;
   const begun = job.started || job.created;
   const elapsed = (job.finished || Date.now() / 1000) - begun;
   const queuePos = (state.queued || []).indexOf(job.id);
@@ -924,6 +1071,7 @@ function renderJob(job) {
         ? `　${fmtTime(job.created)} に追加・実行せずに中止`
         : `　${fmtTime(begun)} 開始・${fmtDuration(elapsed)}`),
     job.returncode ? `・終了コード ${job.returncode}` : "",
+    job.name ? el("div", {}, job.title || job.id) : "",
     el("div", { class: "note" }, describeRequest(job.request)),
   );
   $("cancel-button").classList.toggle("hidden", job.status !== "running" && job.status !== "queued");
@@ -988,6 +1136,19 @@ function setupJobPanel() {
     document.querySelectorAll("#job-body .tabs button").forEach((b) => b.classList.toggle("active", b === button));
     document.querySelectorAll(".tab").forEach((tab) => tab.classList.toggle("hidden", tab.id !== `tab-${button.dataset.tab}`));
   }));
+  // 名前・メモは入力欄を離れたときに保存する（ほかのジョブを押したときも、離れるのが先なので今のジョブに付く）
+  for (const [input, key, label] of [["job-name", "name", "名前"], ["job-memo", "memo", "メモ"]]) {
+    $(input).addEventListener("change", async () => {
+      const id = state.current;
+      if (!id) return;
+      try {
+        const job = await api(`/api/jobs/${id}/label`, { method: "POST", body: { [key]: $(input).value } });
+        if (state.current === id) renderJob(job);
+        await refreshJobs();
+        notify(`${label}を保存しました`);
+      } catch (error) { notify(`${label}を保存できませんでした: ${error.message}`, true); }
+    });
+  }
   $("cancel-button").addEventListener("click", async () => {
     const queued = (state.queued || []).includes(state.current);
     if (!state.current || !confirm(queued ? "このジョブを待ち行列から外しますか？（実行せずに中止になります）" : "このジョブを中止しますか？")) return;
@@ -1005,6 +1166,7 @@ async function init() {
     return;
   }
   if (state.options.version) $("app-version").textContent = `v${state.options.version}`;
+  if (state.options.season) $("app-season").textContent = `${state.options.season}対応`;
   if (state.options.native_warning) {
     document.body.prepend(el("p", { class: "error" }, `Rust の戦闘を使っていません: ${state.options.native_warning}`));
   }
@@ -1012,6 +1174,7 @@ async function init() {
   await refreshConditions();
   setupForm();
   setupJobPanel();
+  setupHistory();
   await refreshJobs();
   await refreshBuilds();
   const running = state.jobs.find((j) => j.status === "running");
@@ -1021,6 +1184,6 @@ async function init() {
 
 window.ResoSim = {
   api, el, notify, battleEditor, showView, optimizeFromBuild, refreshBuilds, refreshJobs, refreshConditions,
-  resolveCondition, conditionLabel, state, fmtTime,
+  resolveCondition, conditionLabel, state, fmtTime, imagineGroups, makeDraggable, STATUS_LABELS,
 };
 init();

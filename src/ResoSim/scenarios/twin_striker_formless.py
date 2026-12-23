@@ -35,7 +35,7 @@ from game_data.equipment.equipment import make_equipment
 from game_data.equipment.equipment_set import equipment_set
 from game_data.factor_patterns.element_symphony import ELEMENT_SYMPHONY
 from game_data.factors.factor_build import FactorBuild
-from game_data.job_passives.twin_striker_formless import FormlessRank, formless_rank
+from game_data.job_passives.twin_striker_formless import FormlessRank, formless_rank, set_start_rank
 from game_data.jobs.twin_striker_formless import TWIN_STRIKER_FORMLESS
 from game_data.skills.twin_striker_common import regenerate_stamina, wrath_axe_follow_up
 from game_data.skills.twin_striker_formless import crimson_blow_ready, use_crimson_blow
@@ -299,11 +299,23 @@ ROTATION_STEP_SKILLS = (("wrath_axe", "wrath_axe"), ("axe_tap", "axe_spiral"))
 
 
 def setup(simulator):
-    """開始状態: すべてのリソースを上限まで（炎舞の土台と同じ）。"""
+    """リソースの開始状態: すべてのリソースを上限まで（炎舞の土台と同じ）。
+
+    双炎ランクはリソースではなくバフなので、テンプレートでは `START_DEFAULTS`（戦闘の条件の `start_formless_rank` と
+    同じ入口。Rust にも渡る）で付ける。下の `SCENARIO` は `start_setup` で両方を作る。
+    """
     crimson.setup(simulator)
 
 
-SETUP_LABEL = crimson.SETUP_LABEL
+# 双炎ランクも上限（ランクS）から始める（すべてのリソースが100% と揃える）
+START_DEFAULTS = (("formless_rank", 1.0),)
+SETUP_LABEL = crimson.SETUP_LABEL + "・双炎ランクS"
+
+
+def start_setup(simulator):
+    """開始状態: すべてのリソースが上限・双炎ランクS（テンプレートの開始状態と同じ）。"""
+    setup(simulator)
+    set_start_rank(simulator, FormlessRank.MAX_RANK)
 
 
 def rotation(imagines=IMAGINES, script=ROTATION):
@@ -316,6 +328,6 @@ SCENARIO = Scenario(
     display_name="Twin Striker (Formless・最適化のテンプレートの土台のビルド)",
     build=build_character,
     rotation=rotation,
-    setup=setup,
+    setup=start_setup,
     duration=60,
 )

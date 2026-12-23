@@ -9,7 +9,7 @@
 
 **仮**:
 - 「コピー系の追加ダメージはさらに減衰」は入れていない
-- 連鎖・周期・思念爆発の効果は共鳴スキルのダメージにだけ掛かる。連鎖の+0.5%は属性ダメージ
+- 連鎖・周期・思念爆発の効果は共鳴スキルのダメージにだけ掛かる
 - 周期は戦闘開始から30秒ごとの前半15秒
 """
 
@@ -55,7 +55,7 @@ class ImagineManifestCore(Modifier):
             stat.dmg_genmou += Ordinary.DMG_GENMOU
         if has_node_modifier(character, ChainLink):
             stacks = state_of(context.battle_state, "_imagine_manifest_chain", _ChainStacks)
-            stat.skill_element_bonus += ChainLink.PER_STACK * stacks.active(now)
+            stat.dmg_genmou += ChainLink.PER_STACK * stacks.active(now)
         if has_node_modifier(character, Cycle):
             if now % Cycle.PERIOD < Cycle.DURATION:
                 stat.skill_element_bonus += Cycle.ELEMENT_BONUS
@@ -111,7 +111,7 @@ class Transformed(Modifier):
 
 
 class ChainLink(Modifier):
-    """連鎖: 共鳴スキルの命中ごとに2秒間、属性ダメージ+0.5%（10スタック）。"""
+    """連鎖: 共鳴スキルの命中ごとに2秒間、祈願ダメージ+0.5%（10スタック）。"""
 
     PER_STACK = 0.005
     DURATION = 2.0

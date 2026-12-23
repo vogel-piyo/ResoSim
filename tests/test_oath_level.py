@@ -45,9 +45,9 @@ class LevelStatsTest(unittest.TestCase):
     def test_values(self):
         self.assertEqual(oath_level_stats(1), (100, 20))
         self.assertEqual(oath_level_stats(30), (3000, 600))
-        self.assertEqual(oath_level_stats(31), (3000, 610))
-        self.assertEqual(oath_level_stats(41), (3000, 710))
-        self.assertEqual(oath_level_stats(100), (3000, 1300))
+        self.assertEqual(oath_level_stats(31), (3100, 610))
+        self.assertEqual(oath_level_stats(41), (4100, 710))
+        self.assertEqual(oath_level_stats(100), (10000, 1300))
 
     def test_out_of_range(self):
         for level in (0, 101):
@@ -60,8 +60,35 @@ class LevelStatsTest(unittest.TestCase):
             FactorBuild(pattern, (0,) * len(pattern.branches))).build()
         leveled = builder(pattern, 41).apply_factor_build(
             FactorBuild(pattern, next(iter(pattern.selection_space(41))))).build()
-        self.assertEqual(leveled.stat.endurance - base.stat.endurance, 3000)
+        self.assertEqual(leveled.stat.endurance - base.stat.endurance, 4100)
         self.assertEqual(leveled.stat.season_strength - base.stat.season_strength, 710)
+
+    def test_old_saved_builds_keep_their_max_hp(self):
+        """Lv31 からの耐久力を足す前に保存したビルド（印が無い）は、基礎の耐久力の上書きからその分を引いて読む。"""
+        import pickle
+        from optimizer.presets import PRESET, PRESETS, with_oath_level
+        from optimizer.spec import OATH_ENDURANCE_KEY
+        from webapp.builds import spec_from_json, spec_to_json
+
+        def endurance(spec):
+            return dict(spec.stat_overrides).get("endurance")
+
+        start = PRESETS[PRESET].start
+        for level, expected in ((64, 36600.0), (30, 40000.0), (None, 40000.0)):
+            with self.subTest(level=level):
+                spec = with_oath_level(start, level).with_(stat_overrides=(("endurance", 40000.0),))
+                data = spec_to_json(spec)
+                self.assertEqual(endurance(spec_from_json(data)), 40000.0)      # 今の形はそのまま
+                self.assertEqual(pickle.loads(pickle.dumps(spec)), spec)
+                del data[OATH_ENDURANCE_KEY]
+                self.assertEqual(endurance(spec_from_json(data)), expected)
+                old = object.__new__(type(spec))
+                old.__setstate__(dict(spec.__dict__))                           # 印の無い pickle
+                self.assertEqual(endurance(old), expected)
+        # 上書きしていなければ何も変えない
+        data = spec_to_json(with_oath_level(start, 64))
+        del data[OATH_ENDURANCE_KEY]
+        self.assertIsNone(endurance(spec_from_json(data)))
 
     def test_level_must_come_before_the_factor_build(self):
         b = builder(NO_PSYCHOSCOPE).apply_factor_build(FactorBuild(NO_PSYCHOSCOPE, ()))

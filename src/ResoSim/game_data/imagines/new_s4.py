@@ -125,14 +125,14 @@ class MoonCurse(ImagineProc):
 
 
 class MoonAndHaze(Imagine):
-    """月影と陽炎。アクティブ（20秒）は幸運+5〜10%。パッシブの月影の呪いは、幸運の一撃のたびに攻撃力34〜85%の
+    """陽炎＆月影。アクティブ（20秒）は幸運+5〜10%。パッシブの月影の呪いは、幸運の一撃のたびに攻撃力34〜85%の
     魔法ダメージ（幸運効果・必ず会心・会心ダメージ50%で固定。0.1秒に1回）。
 
     入れていないもの: アクティブの「幸運効果発生率」とその低下（何の発生率かが分からない）、陽炎の祝福（回復）。
     """
 
     name = "moon_and_haze"
-    display_name = "月影と陽炎"
+    display_name = "陽炎＆月影"
     rarity = GOLD
     RECAST = RECAST_120
     CHARGES = 2
@@ -308,7 +308,7 @@ class ShrimpshroomParalyze(Imagine):
     display_name = "エビキノコパライズ"
     rarity = PURPLE
     RECAST = RECAST_90
-    HITS = (Hit((7.61, 8.636, 9.763, 10.889, 12.016, 13.142), 73, break_value=100),)
+    HITS = (Hit((7.51, 8.636, 9.763, 10.889, 12.016, 13.142), 73, break_value=100),)
 
 
 class ValleyBrawler(Imagine):
@@ -324,10 +324,10 @@ class ValleyBrawler(Imagine):
 
 
 class GoblinSage(Imagine):
-    """ゴブリン賢者。パッシブ: 詠唱速度+2〜5%・攻撃速度+4〜10%。アクティブ（20秒）の間はパッシブが2倍。"""
+    """ゴブリンセージ。パッシブ: 詠唱速度+2〜5%・攻撃速度+4〜10%。アクティブ（20秒）の間はパッシブが2倍。"""
 
     name = "goblin_sage"
-    display_name = "ゴブリン賢者"
+    display_name = "ゴブリンセージ"
     rarity = PURPLE
     RECAST = RECAST_120
     DURATION = 20
@@ -368,11 +368,11 @@ class ValleyHunter(Imagine):
 
 
 class DarkRiverFin(Imagine):
-    """暗河之鳍。パッシブ: プレイヤーが押したクラススキル1回ごとに自分のリキャスト-0.4〜1秒（仮: 自分だけ・
+    """ダークリバーフィン。パッシブ: プレイヤーが押したクラススキル1回ごとに自分のリキャスト-0.4〜1秒（仮: 自分だけ・
     内部クールダウン無し）。眩暈は入れていない。"""
 
     name = "dark_river_fin"
-    display_name = "暗河之鳍"
+    display_name = "ダークリバーフィン"
     rarity = PURPLE
     RECAST = RECAST_90
     CHARGES = 3

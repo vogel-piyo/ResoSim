@@ -1,7 +1,7 @@
 """S4 の装備の完成度と紫品質（`game_data/equipment/tables.py` の「完成度」）。
 
 最小値（完成度0）と100の間を直線で補って切り捨てる式が台湾版の実測（極320 の防具・匠の武器 320/340/360・
-レイド防具340）を再現すること、ステータス3（改鋳）を未選択にできること、
+レイド防具340/350）を再現すること、ステータス3（改鋳）を未選択にできること、
 完成度100・金は従来とビット単位で同じこと、紫品質の規則（S4 の極だけ・完成度80まで・レアステータス無し）。
 """
 
@@ -66,6 +66,35 @@ class CompletenessTest(unittest.TestCase):
         got = _values("weapon", 320, ("crit", "luck"), kind="takumi", completeness=1)
         self.assertEqual((got["season_strength"], got["main_stat"], got["endurance_gear"], got["crit_raw"]),
                          (45, 507, 2283, 12041))
+
+    def test_raid_armor_350_matches_the_measurement(self):
+        got = _values("head", 350, ("crit",), kind="kyomou", completeness=37)
+        self.assertEqual(got, {"season_strength": 132, "defense": 1628, "main_stat": 576, "endurance_gear": 2594,
+                               "fixed_sub_stat_1": 7600, "fixed_sub_stat_2": 7600, "crit_raw": 1880})
+
+    def test_minimums_of_the_upper_levels(self):
+        # (強度, 防御力（筋/敏/知）, メインステータス, 耐久力, ステータス1, 2, 3)
+        def row(kind, level):
+            v = LOW_LEVEL_VALUES[kind][level]
+            return (v.season_strength, *(v.defense[s] for s in ("strength", "agility", "intellect")),
+                    v.main_stat, v.endurance, *(v.sub_stat.get(stage) for stage in range(3)))
+
+        self.assertEqual(row("kyomou", 350), (93, 1561, 892, 446, 552, 2486, 5750, 5750, 1575))
+        self.assertEqual(row("kyomou", 360), (168, 1578, 902, 451, 559, 2515, 6250, 6250, 1875))
+        self.assertEqual(row("kyomou", 365), (168, 1669, 954, 477, 591, 2661, 6625, 6625, 1875))
+        self.assertEqual(row("kyomou", 370), (168, 1743, 996, 498, 617, 2778, 6875, 6875, 1875))
+        self.assertEqual(row("kyoku", 360), (168, 1578, 902, 451, 559, 2515, 6250, 3125, 1875))
+        self.assertEqual(LOW_LEVEL_VALUES["kyoku"][360].weapon_sub_stat, {0: 12500, 1: 6250, 2: 3750})
+        self.assertEqual(LOW_LEVEL_VALUES["takumi"][360].defense, LOW_LEVEL_VALUES["kyoku"][360].defense)
+
+    def test_defense_ratio_is_the_same_in_every_season(self):
+        # 筋 : 敏 : 知 = 3.5 : 2 : 1（防御力を持つ装備すべて）
+        for kind, levels in LEVEL_VALUES.items():
+            for level, v in levels.items():
+                if v.defense and level in (220, 240, 250, 260, 265, 270):
+                    with self.subTest(kind=kind, level=level):
+                        self.assertEqual(v.defense["agility"], v.defense["intellect"] * 2)
+                        self.assertEqual(v.defense["strength"] * 2, v.defense["agility"] * 3.5)
 
     def test_raid_weapon_350(self):
         v = LEVEL_VALUES["raid"][350]

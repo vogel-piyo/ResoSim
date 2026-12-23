@@ -879,18 +879,35 @@ impl<'a> Sim<'a> {
         self.schedule_periodic(tick, Periodic::BoilingDrain, None);
         let seconds_base = self.cc().s4_four_piece;
         if seconds_base != 0.0 {
-            let Some(ignition) = self.ch.equipped_skill(self.cc().n.ignition) else { return };
-            let seconds = seconds_base * (1.0 + self.final_stat(0).fast);
-            let ib = self.cc().c.ignition_buff;
-            let found = self.actives.iter().copied().find(|&a| self.mods[self.active_pool[a].modifier].cls == ib);
-            if let Some(a) = found {
-                let m = self.active_pool[a].modifier;
-                let remaining = self.active_pool[a].expire_time - self.time;
-                self.refresh_existing(m, remaining + seconds);
-                return;
-            }
-            self.recast_reduce(ignition, seconds);
+            self.four_piece_extend(seconds_base);
         }
+    }
+
+    /// S4 のレイド装備の4部位: 付いているイグニッションのバフを延ばす（`S4CrimsonFourPiece._extend`）
+    fn four_piece_extend(&mut self, seconds_base: f64) {
+        let ib = self.cc().c.ignition_buff;
+        let found = self.actives.iter().copied().find(|&a| self.mods[self.active_pool[a].modifier].cls == ib);
+        if let Some(a) = found {
+            let m = self.active_pool[a].modifier;
+            let remaining = self.active_pool[a].expire_time - self.time;
+            let seconds = seconds_base * (1.0 + self.final_stat(0).fast);
+            self.refresh_existing(m, remaining + seconds);
+        }
+    }
+
+    /// イグニッションのバフが付いたとき（`S4CrimsonFourPiece.on_ignition_buff`）
+    pub fn four_piece_ignition_buff(&mut self) {
+        let seconds_base = self.cc().s4_four_piece;
+        if seconds_base != 0.0 && (self.st.boiling || self.st.ignition_in_boiling) { self.four_piece_extend(seconds_base); }
+    }
+
+    /// 熱き戦意が終わったとき（`S4CrimsonFourPiece.on_crimson_boiling_end`）
+    fn four_piece_boiling_end(&mut self) {
+        let seconds_base = self.cc().s4_four_piece;
+        if seconds_base == 0.0 { return; }
+        let Some(ignition) = self.ch.equipped_skill(self.cc().n.ignition) else { return };
+        let seconds = seconds_base * (1.0 + self.final_stat(0).fast);
+        self.recast_reduce(ignition, seconds);
     }
 
     pub fn boiling_drain(&mut self) -> bool {
@@ -902,6 +919,7 @@ impl<'a> Sim<'a> {
         }
         if self.resources[r].current <= 1e-9 || !self.battle_ongoing() {
             self.st.boiling = false;
+            self.four_piece_boiling_end();
             return false;
         }
         true

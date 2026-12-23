@@ -57,6 +57,7 @@
   0
  ],
  "oath_level": 50,
+ "oath_endurance_all_levels": true,
  "factors": [
   "twin_striker_s4_sixth_x7_g2",
   "twin_striker_s4_sixth_x4_g2",
@@ -348,7 +349,7 @@
   ],
   [
    "endurance",
-   40620
+   38620
   ],
   [
    "season_strength",

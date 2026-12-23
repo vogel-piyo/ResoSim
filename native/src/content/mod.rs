@@ -227,6 +227,8 @@ pub enum Periodic {
 #[derive(Default)]
 pub struct St {
     pub boiling: bool,
+    /// 直前のイグニッションを熱き戦意の間に使ったか
+    pub ignition_in_boiling: bool,
     pub free_burning_cross: bool,
     pub burning_charge: f64,
     pub secret_art: f64,
@@ -339,7 +341,7 @@ pub struct CharContent {
     pub pat: patterns::Pat,
     pub pat_raised_extra: f64,
     pub goblin_buffs: FxMap<u32, GoblinBuffInfo>,
-    /// レイド装備（S4）の4部位: 熱き戦意に入ったときイグニッションを延ばす秒数（0なら無し）
+    /// レイド装備（S4）の4部位: 熱き戦意の間のイグニッションを延ばし、終わりにリキャストを縮める秒数（0なら無し）
     pub s4_four_piece: f64,
     pub starfire_atk: f64,
     pub ending_flame_v: f64,

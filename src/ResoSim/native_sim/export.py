@@ -35,7 +35,8 @@ SKILL_HOOKS = (
     "attacks_for", "hit_is_live", "cancelable_by", "activation_length", "costs_for", "can_use", "on_use", "on_activate",
     "on_finish", "on_channel_tick", "on_cancel", "on_channel_end",
 )
-OTHER_HOOKS = ("adjust_target_damages", "on_crimson_boiling", "eruption_stage_bonus", "axe_spiral_stamina_rate",
+OTHER_HOOKS = ("adjust_target_damages", "on_crimson_boiling", "on_crimson_boiling_end",
+               "on_ignition_use", "on_ignition_buff", "eruption_stage_bonus", "axe_spiral_stamina_rate",
                "psychoscope_ready_time", "on_formless_rank_gain", "on_burning_gear_finish", "on_oni_bi_applied",
                "eruption_luck_bonus")
 
@@ -320,7 +321,7 @@ def export_spec(spec, shadow_deltas=(), character=None):
     `shadow_deltas`（`((フィールド, 摂動量), ...)`）を渡すと、その影のキャラクター（`stat_weights.perturbed`）も書く。
     `character` を渡すと `spec` から組む代わりにそれを書く（一部の効果を抜いたキャラクター。`optimizer/dead_weight.py`）。
     """
-    from optimizer.battle import START_COUNTS, start_ratios
+    from optimizer.battle import START_COUNTS, effective_start_ratios
     from optimizer.spec import (
         battle_duration, battle_setup, battle_target, build_character, imagine_name, template,
     )
@@ -350,7 +351,7 @@ def export_spec(spec, shadow_deltas=(), character=None):
         shadows=_shadows(character, shadow_deltas),
     )
     # 開始状態の双炎ランク（リソースではなくバフなので、Rust が戦闘の開始で付ける。`set_start_rank`）
-    rank = start_ratios(spec).get("formless_rank")
+    rank = effective_start_ratios(spec, tpl).get("formless_rank")
     if rank is not None:
         data["start_formless_rank"] = round(rank * START_COUNTS["formless_rank"])
     return json.dumps(data, ensure_ascii=False, allow_nan=False)

@@ -6,6 +6,7 @@
   const $ = (id) => document.getElementById(id);
   const SVG = "http://www.w3.org/2000/svg";
   const STORAGE_KEY = "resosim.build.v1";
+  const IMPRINT_VIEW_KEY = "resosim.imprint_view";
 
   const B = {
     spec: null,          // 編集中のビルド
@@ -22,6 +23,7 @@
     diff: null,          // 基準との違い（/api/build/diff）
     origin: null,        // 開いているビルドの出どころ {kind: preset|build|job|base|new, label}
     clean: null,         // 開いた・保存した時点のビルド（未保存の変更の判定に使う）
+    imprintView: "list", // 映痕の表示（list: 一覧 / factor: 因子ごと）。ブラウザに覚える
   };
 
   const ORIGIN_LABELS = {
@@ -100,7 +102,20 @@
     ];
   }
 
+  // exe のウィンドウに、保存していない変更があるかを知らせる（閉じるときに確かめるため。gui.py の WindowApi）
+  let reported = null;
+  function reportUnsaved() {
+    const bridge = window.pywebview && window.pywebview.api;
+    if (!bridge || !bridge.set_unsaved || !B.spec) return;
+    const unsaved = isDirty();
+    if (unsaved === reported) return;
+    reported = unsaved;
+    bridge.set_unsaved(unsaved);
+  }
+  window.addEventListener("pywebviewready", reportUnsaved);
+
   function renderCurrent() {
+    reportUnsaved();
     const box = $("b-current");
     if (!box || !B.spec) return;
     const origin = B.origin || { kind: "new", label: "" };
@@ -239,9 +254,10 @@
     const preset = job.request && job.request.preset;
     const saved = job.request && job.request.condition_id && window.ResoSim.resolveCondition(`cond:${job.request.condition_id}`);
     const when = window.ResoSim.fmtTime(job.created);
+    const label = job.name || `${when} の最適化の結果`;
     await setBuild(data.spec, {
-      preset, condition: saved ? saved.key : null, name: `${when} の最適化の結果`,
-      origin: { kind: "job", label: `${when} の最適化の結果（${job.id}）` },
+      preset, condition: saved ? saved.key : null, name: label,
+      origin: { kind: "job", label: `${label}（${job.id}）` },
     });
     setCompare(data.start ? { label: `${when} の最適化の出発点`, spec: data.start } : null);
     note(data.start
@@ -676,15 +692,14 @@
         masterySkills[i], (v) => { const m = [...masterySkills]; if (v) m[i] = v; else m.splice(i, 1); write(m.filter(Boolean), imagines); },
         { empty: "（空き）" }));
     }
-    const RARITY = { humanoid: "人型", gold: "金", event: "イベント", purple: "紫" };
+    const imagineSelect = (choices, value, onchange) => el("select", { onchange: (e) => onchange(e.target.value || null) },
+      option("", "（空き）", !value),
+      ...window.ResoSim.imagineGroups(choices, (c) => option(c.name, c.display_name, c.name === value)));
     const imagineBox = el("div", { class: "slot-row" });
     for (let i = 0; i < cat.imagines.capacity; i++) {
       const [name, refine] = (imagines[i] || "").split(":");
       imagineBox.append(el("div", { class: "pair" },
-        select(cat.imagines.choices.filter((c) => c.name === name || !imagines.map(base).includes(c.name))
-          .map((c) => ({ value: c.name, label: `${c.rarity ? `[${RARITY[c.rarity] || c.rarity}] ` : ""}${c.display_name}` })),
-          name, (v) => { const m = [...imagines]; if (v) m[i] = refine ? `${v}:${refine}` : v; else m.splice(i, 1); write(masterySkills, m.filter(Boolean)); },
-          { empty: "（空き）" }),
+        imagineSelect(cat.imagines.choices.filter((c) => c.name === name || !imagines.map(base).includes(c.name)), name, (v) => { const m = [...imagines]; if (v) m[i] = refine ? `${v}:${refine}` : v; else m.splice(i, 1); write(masterySkills, m.filter(Boolean)); }),
         select([0, 1, 2, 3, 4, 5].map((r) => ({ value: r, label: `${r}凸` })), refine ?? 5,
           (v) => { if (!name) return; const m = [...imagines]; m[i] = Number(v) === 5 ? name : `${name}:${v}`; write(masterySkills, m); })));
     }
@@ -997,7 +1012,8 @@
 
     const list = el("ol", { class: "rotation-list" });
     // 「ここから周回」の印。↑↓で印そのものを1手ずつ動かす（手順は動かさない）
-    const loopMarker = (text) => el("li", { class: "loop-marker" },
+    const loopMarker = (text) => el("li", { class: "loop-marker", "data-loop": "" },
+      el("span", { class: "grip", title: "ドラッグで周回の先頭を動かす" }, "⠿"),
       el("button", { class: "mini", title: "周回の先頭を1つ上の手順にする（開幕を1手減らす）", disabled: loopFrom <= 0 ? "" : null, onclick: () => write(steps, loopFrom - 1) }, "↑"),
       el("span", {}, text),
       el("button", { class: "mini", title: "周回の先頭を1つ下の手順にする（開幕を1手増やす）", disabled: loopFrom >= steps.length ? "" : null, onclick: () => write(steps, loopFrom + 1) }, "↓"));
@@ -1022,15 +1038,47 @@
       // 文で読める説明は、条件のある手順とジョブ固有の手順だけに出す（ほかは選んだものそのまま）
       const showText = ["if", "if_steps", "wait_until"].includes(step[0]) || !["press", "use", "wait", "wait_seconds", "imagines", "imagine", "basic_cancel"].includes(step[0]);
       list.append(el("li", { class: "rotation-row", "data-index": String(i) },
-        el("div", { class: "row-head" }, el("span", { class: "row-no" }, String(i + 1)), stepEditor(step, replaceStep), actions),
+        el("div", { class: "row-head" }, el("span", { class: "grip", title: "ドラッグで移動" }, "⠿"), el("span", { class: "row-no" }, String(i + 1)), stepEditor(step, replaceStep), actions),
         el("div", { class: "row-text note" }, el("span", { "data-step-text": String(i), class: showText ? "" : "hidden" }, ""), badges)));
     });
     if (loopFrom >= steps.length) list.append(loopMarker("── ここから周回（手順なし） ──"));
+    setupRotationDrag(list, steps, loopFrom, write);
     parts.push(list);
     parts.push(el("details", { class: "allies-help" }, el("summary", {}, "条件の例（最適化が付けてみる条件）"),
       el("ul", {}, ...cat.condition_examples.map((c) => el("li", {}, el("code", {}, JSON.stringify(c.condition)), ` ${c.text}`)))));
     box.replaceChildren(...parts);
     updateRotationStatus();
+  }
+
+  // 手順と「ここから周回」の印をドラッグで並べ替える。印も1つの行として並びに入れるので、
+  // 印をまたいで動かした手順は開幕と周回の間を移る
+  function setupRotationDrag(list, steps, loopFrom, write) {
+    const rows = [...list.children];
+    const keys = rows.map((li) => ("loop" in li.dataset ? "loop" : Number(li.dataset.index)));
+    rows.forEach((li, from) => {
+      window.ResoSim.makeDraggable(li.querySelector(".grip"), {
+        onStart: () => li.classList.add("drag-source"),
+        onEnd: () => li.classList.remove("drag-source"),
+        // 行き先は「何番目の行の前に入れるか」（0〜行数）。元の場所のままなら null
+        find: (x, y) => {
+          const box = list.getBoundingClientRect();
+          if (x < box.left - 40 || x > box.right + 40) return null;
+          let at = rows.findIndex((row) => { const r = row.getBoundingClientRect(); return y < r.top + r.height / 2; });
+          if (at < 0) at = rows.length;
+          return at === from || at === from + 1 ? null : at;
+        },
+        show: (at) => rows.forEach((row, i) => {
+          row.classList.toggle("drop-before", at === i);
+          row.classList.toggle("drop-after", at === rows.length && i === rows.length - 1);
+        }),
+        onDrop: (at) => {
+          const order = [...keys];
+          const [moved] = order.splice(from, 1);
+          order.splice(at > from ? at - 1 : at, 0, moved);
+          write(order.filter((k) => k !== "loop").map((k) => steps[k]), order.indexOf("loop"));
+        },
+      });
+    });
   }
 
   // 評価が返った後、各手順の表示文と、装備していないスキルの印を入れる
@@ -1455,6 +1503,11 @@
     for (const s of layout.steps) if (s.at) at[s.step] = s.at;
     const slots = factorSlots(pattern);
     const slotByStep = Object.fromEntries(slots.map((s) => [s.step, s]));
+    if (B.catalog.imprints.length) {
+      for (const f of placeImprints().factors.filter((x) => x.step)) {
+        slotByStep[f.step].imprints = `${f.cells.filter((x) => x.index !== null).length}/${f.cells.length}`;
+      }
+    }
     const root = svg("svg", { viewBox: "400 140 920 850", class: "oath", role: "img", "aria-label": "祈願心相晶" });
     root.append(svg("defs", {},
       svg("linearGradient", { id: "oath-bg", x1: "0", y1: "0", x2: "1", y2: "1" },
@@ -1559,7 +1612,7 @@
     }
     box.replaceChildren(head,
       el("div", { class: "oath-layout" }, el("div", { class: "oath-wrap" }, root), el("div", { class: "detail", id: "oath-detail" })),
-      el("p", { class: "note" }, "配置はゲーム内の祈願心相晶の画面と同じ（中央が固有効果、左下から反時計回り）。小さいノードを押すと分岐を選び（選んだものをもう一度押すと選ばない）、大きいノード（因子の枠）を押すと右で因子とグレードを選べます。心相晶のレベルを入れると、解放されていない段は暗くなり使えません（分岐E を選ばないと最終ノードは効きません）。上の「外す」で固有効果・精錬を外せます（精錬を外すと分岐C 以降にも進めません）。"),
+      el("p", { class: "note" }, "配置はゲーム内の祈願心相晶の画面と同じ（中央が固有効果、左下から反時計回り）。小さいノードを押すと分岐を選び（選んだものをもう一度押すと選ばない）、大きいノード（因子の枠）を押すと右で因子とグレード、その因子の回路に着ける映痕を選べます（円の下の数は 着けた映痕/回路の数）。心相晶のレベルを入れると、解放されていない段は暗くなり使えません（分岐E を選ばないと最終ノードは効きません）。上の「外す」で固有効果・精錬を外せます（精錬を外すと分岐C 以降にも進めません）。"),
       imprintPanel(),
       B.catalog.imprints.length ? el("div", { id: "imprint-values" }, imprintValuesSection()) : "");
     renderOathDetail(pattern, slots, branches);
@@ -1582,6 +1635,7 @@
     g.append(svg("circle", { r, style: `--slot:${TYPE_COLOR[slot.type] || "#888"}` }));
     g.append(svg("text", { y: -4, class: "oath-glyph small" }, (B.catalog.factors.find((f) => f.type === slot.type) || {}).type_label || slot.type));
     g.append(svg("text", { y: 14, class: "oath-glyph small" }, label));
+    if (slot.imprints) g.append(svg("text", { y: r + 18, class: "oath-caption" }, `映痕 ${slot.imprints}`));
     return g;
   }
 
@@ -1661,12 +1715,18 @@
     const out = [el("h3", {}, `${typeLabel}の枠`), factorPicker(choices, current, (v) => setFactor(slot, v))];
     if (info) out.push(el("p", {}, info.description || ""));
     if (info && B.catalog.imprints.length) {
-      out.push(el("p", { class: "note" }, `因子回路: ${circuitText(info) || "なし"}（映痕は下の一覧でまとめて選びます）`));
+      out.push(el("p", { class: "note" }, `因子回路: ${circuitText(info) || "なし"}`));
+      const { factors } = placeImprints();
+      const placed = factors.find((f) => f.index === slot.index);
+      out.push(...placed.cells.map((cell) => circuitRow(factors, cell)));
     }
     return out;
   }
 
-  // ---- 映痕（因子の回路に表示する。どの因子に着けたかは効果に関係しないので、順に割り当てて見せる）----
+  // ---- 映痕 ------------------------------------------------------------
+  // 効くのは B.spec.imprints（並び）だけで、どの因子に着けたかは効果に関係しない。見せ方は「一覧」と「因子ごと」の2つで、
+  // 因子ごとの置き場所は B.spec.imprint_slots（{因子（グレードを除いた名前）: [回路ごとの映痕 or null]}）に持つ。
+  // サーバーの BuildSpec には無い画面だけの情報で、無い・合わないところは placeImprints が空いた回路へ割り当てる
   function imprintEffect(name) {
     return B.catalog.imprints.find((e) => e.name === name);
   }
@@ -1691,26 +1751,153 @@
     return total;
   }
 
-  // 映痕の一覧（どの因子の回路に着けても効果は同じなので、まとめて選ぶ）
+  const CIRCUIT_LABELS = { attribute: "ステータスタイプ", class: "クラスタイプ", either: "ステータス/クラスタイプ" };
+
+  function imprintCategory(name) {
+    const e = imprintEffect(name);
+    return e && e.category === "class" ? "class" : "attribute";
+  }
+
+  const imprintText = (name, value) => `${name}:${+value.toFixed(6)}`;
+
+  const CIRCUIT_SHORT = { attribute: "ステータス", class: "クラス", either: "どちらも可" };
+
+  // 専用の回路（type が attribute/class）では、種類は行の印で分かるので効果の名前だけにする
+  function imprintChoices(type = "either") {
+    return B.catalog.imprints.filter((e) => type === "either" || imprintCategory(e.name) === type).map((e) => ({
+      value: e.name, label: `${type !== "either" ? "" : `${CIRCUIT_LABELS[e.category] || ""}${e.category === "class" ? "" : `・${e.group}`}: `}${e.display_name}${e.effective ? "" : "（効かない）"}`,
+    }));
+  }
+
+  function writeImprints(next) {
+    B.spec.imprints = next;
+    renderPsychoscope();
+    changed();
+  }
+
+  // 効果の選択。替えたら、値は同じ品質（不朽の値に対する割合）のまま移す。onchange(効果, 値)
+  function imprintEffectSelect(imp, type, onchange, options) {
+    return select(imprintChoices(type), imp.name, (v) => {
+      const effect = imprintEffect(imp.name);
+      const ratio = effect ? imp.value / effect.max_value : 1;
+      onchange(v, v ? imprintEffect(v).max_value * ratio : 0);
+    }, options);
+  }
+
+  // 値の入力（率は % で入れる）。onchange(値)
+  function imprintValueInput(imp, onchange) {
+    const effect = imprintEffect(imp.name);
+    const percent = effect && effect.max_value < 1;
+    return el("input", {
+      type: "number", step: percent ? "0.1" : "1", min: "0",
+      value: percent ? +(imp.value * 100).toFixed(3) : imp.value,
+      title: effect ? `不朽の値 ${formatValue(effect, effect.max_value)}` : "",
+      onchange: (ev) => {
+        if (!effect) return;
+        let v = Number(ev.target.value);
+        if (percent) v /= 100;
+        onchange(Math.min(Math.max(v, 0), effect.max_value));
+      },
+    });
+  }
+
+  // 映痕を因子の回路へ割り当てる。cells の index は B.spec.imprints の番号（空きは null）、rest は収まらなかった番号。
+  // 覚えている場所 → 同じ因子の空き → 空いている回路 の順。ビルドは書き換えない。
+  // factors の並びは祈願心相晶の段の順（第六感1 → 共通防御 → 分岐C → クラス防御 → 第六感2。枠に入らない因子は最後）
+  function placeImprints() {
+    const imprints = B.spec.imprints;
+    const saved = B.spec.imprint_slots || {};
+    const left = new Set(imprints.keys());
+    const pattern = currentPattern();
+    const filled = pattern && pattern.oath ? factorSlots(pattern).filter((s) => s.index !== undefined) : [];
+    const stepOf = new Map(filled.map((s) => [s.index, s.step]));
+    const order = [...new Set([...stepOf.keys(), ...B.spec.factors.keys()])];
+    const factors = order.map((index) => {
+      const name = B.spec.factors[index];
+      const info = factorInfo(name);
+      const [a, c, e] = (info && info.circuits) || [0, 0, 0];
+      const types = [...Array(a).fill("attribute"), ...Array(c).fill("class"), ...Array(e).fill("either")];
+      return { name, index, step: stepOf.get(index), base: splitFactor(name).base, info, cells: types.map((type) => ({ type, index: null })) };
+    });
+    const category = (i) => imprintCategory(parseImprint(imprints[i]).name);
+    const put = (cell, i) => { cell.index = i; left.delete(i); };
+    const take = (text) => [...left].find((i) => imprints[i] === text);
+    // 専用の回路を先に使う（cells は専用 → どちらも可 の順なので、因子をまたぐときだけ並べ替える）
+    const freeCell = (cells, cat) => cells.find((x) => x.index === null && x.type === cat)
+      || cells.find((x) => x.index === null && x.type === "either");
+    for (const f of factors) {
+      f.cells.forEach((cell, k) => {
+        const i = take((saved[f.base] || [])[k]);
+        if (i !== undefined && (cell.type === "either" || cell.type === category(i))) put(cell, i);
+      });
+    }
+    for (const f of factors) {
+      (saved[f.base] || []).forEach((text, k) => {
+        if (!text || (f.cells[k] && f.cells[k].index !== null && imprints[f.cells[k].index] === text)) return;
+        const i = take(text);
+        const cell = i !== undefined && freeCell(f.cells, category(i));
+        if (cell) put(cell, i);
+      });
+    }
+    const all = factors.flatMap((f) => f.cells);
+    for (const i of [...left]) {
+      const cat = category(i);
+      let cell = freeCell(all, cat);
+      if (!cell) {
+        // 「どちらも可」を占めている別の種類の映痕を、空いている専用の回路へ動かせば収まることがある
+        const other = cat === "class" ? "attribute" : "class";
+        const room = all.find((x) => x.index === null && x.type === other);
+        cell = room && all.find((x) => x.type === "either" && category(x.index) === other);
+        if (cell) room.index = cell.index;
+      }
+      if (cell) put(cell, i);
+    }
+    return { factors, rest: [...left] };
+  }
+
+  // 映痕を別のものに替えたとき、覚えている場所も一緒に替える（場所が動かないように）
+  function renameInSlots(from, to, limit = Infinity) {
+    if (!B.spec.imprint_slots) return;
+    let n = 0;
+    B.spec.imprint_slots = Object.fromEntries(Object.entries(B.spec.imprint_slots).map(([base, texts]) =>
+      [base, texts.map((t) => (from.includes(t) && n++ < limit ? to : t))]));
+  }
+
   function imprintPanel() {
     if (!B.catalog.imprints.length) return "";
     const [a, c, either] = circuitCapacity();
     const imprints = B.spec.imprints.map(parseImprint);
     const used = { attribute: 0, class: 0 };
-    for (const imp of imprints) {
-      const e = imprintEffect(imp.name);
-      used[e && e.category === "class" ? "class" : "attribute"] += 1;
-    }
+    for (const imp of imprints) used[imprintCategory(imp.name)] += 1;
     const overflow = Math.max(0, used.attribute - a) + Math.max(0, used.class - c);
     const leftover = Math.max(0, overflow - either);
     const free = a + c + either - imprints.length;
-    const write = (next) => { B.spec.imprints = next; renderPsychoscope(); changed(); };
-    const textOf = (name, value) => `${name}:${+value.toFixed(6)}`;
-    const label = { attribute: "ステータスタイプ", class: "クラスタイプ" };
-    const effectChoices = () => B.catalog.imprints.map((e) => ({
-      value: e.name, label: `${label[e.category] || ""}${e.category === "class" ? "" : `・${e.group}`}: ${e.display_name}${e.effective ? "" : "（効かない）"}`,
-    }));
-    // 同じ映痕（効果と値が同じ）は1行にまとめて個数で持つ
+    const viewButton = (view, label) => el("button", {
+      type: "button", class: B.imprintView === view ? "on" : "", "aria-pressed": String(B.imprintView === view),
+      onclick: () => {
+        B.imprintView = view;
+        try { localStorage.setItem(IMPRINT_VIEW_KEY, view); } catch (e) { /* 保存できなくても動く */ }
+        renderPsychoscope();
+      },
+    }, label);
+    return el("div", { class: "imprint-panel" },
+      el("div", { class: "imprint-head" }, el("h3", {}, `映痕（${imprints.length}個）`),
+        el("div", { class: "imprint-view", role: "group", "aria-label": "映痕の表示" },
+          viewButton("list", "一覧"), viewButton("factor", "因子ごと"))),
+      el("div", { class: "imprint-capacity note" },
+        el("span", {}, `ステータスタイプの回路 ${Math.min(used.attribute, a)} / ${a}`),
+        el("span", {}, `クラスタイプの回路 ${Math.min(used.class, c)} / ${c}`),
+        el("span", {}, `ステータス/クラスタイプの回路 ${Math.min(overflow, either)} / ${either}`),
+        el("span", {}, `空き ${Math.max(0, free)}`)),
+      ...(B.imprintView === "factor" ? imprintsByFactor() : imprintList(imprints, free)),
+      leftover ? el("p", { class: "error" }, `回路に収まらない映痕が${leftover}個あります（因子の回路が足りません）`) : "",
+      el("p", { class: "note" }, B.imprintView === "factor"
+        ? "並びは祈願心相晶の段の順です。因子の回路ごとに映痕を選びます（上の図で因子の枠を押すと、右でも選べます。空きに選ぶと不朽の値で入り、「（空き）」で外す）。左の印をドラッグすると、別の因子の回路へ移すか、そこの映痕と入れ替えます。どの因子の回路に着けても効果は同じで、着けた場所はビルドと一緒に保存します。場所が決まっていない映痕（一覧で足したもの・最適化の結果など）は、空いている回路へ順に割り当てて見せます。"
+        : "同じ効果・同じ値の映痕は1行にまとめ、右の数で個数を変えます（0 で外す）。回路の数は装備している因子とそのグレードで決まり、どの因子の回路に着けても効果は同じです。"));
+  }
+
+  // 一覧: 同じ映痕（効果と値が同じ）は1行にまとめて個数で持つ
+  function imprintList(imprints, free) {
     const groups = [];
     imprints.forEach((imp, index) => {
       const g = groups.find((x) => x.name === imp.name && x.value === imp.value);
@@ -1718,33 +1905,17 @@
     });
     // そのグループの映痕をすべて name:value に置き換え、個数を count にする
     const rewrite = (group, name, value, count) => {
+      const text = imprintText(name, value);
+      renameInSlots(group.indices.map((i) => B.spec.imprints[i]), text);
       const next = B.spec.imprints.filter((_, i) => !group.indices.includes(i));
       const at = Math.min(group.indices[0], next.length);
-      next.splice(at, 0, ...Array.from({ length: count }, () => textOf(name, value)));
-      write(next);
+      next.splice(at, 0, ...Array.from({ length: count }, () => text));
+      writeImprints(next);
     };
     const rows = groups.map((group) => {
       const effect = imprintEffect(group.name);
-      const category = effect && effect.category === "class" ? "class" : "attribute";
+      const category = imprintCategory(group.name);
       const count = group.indices.length;
-      const effectSelect = select(effectChoices(), group.name, (v) => {
-        if (!v) return;
-        // 効果を替えたら、値は同じ品質（不朽の値に対する割合）のまま移す
-        const ratio = effect ? group.value / effect.max_value : 1;
-        rewrite(group, v, imprintEffect(v).max_value * ratio, count);
-      });
-      const percent = effect && effect.max_value < 1;
-      const valueInput = el("input", {
-        type: "number", step: percent ? "0.1" : "1", min: "0",
-        value: percent ? +(group.value * 100).toFixed(3) : group.value,
-        title: effect ? `不朽の値 ${formatValue(effect, effect.max_value)}` : "",
-        onchange: (ev) => {
-          if (!effect) return;
-          let v = Number(ev.target.value);
-          if (percent) v /= 100;
-          rewrite(group, group.name, Math.min(Math.max(v, 0), effect.max_value), count);
-        },
-      });
       const countInput = el("input", {
         type: "number", min: "0", step: "1", value: count, title: "個数（0 で外す）",
         onchange: (ev) => {
@@ -1752,25 +1923,109 @@
           rewrite(group, group.name, group.value, Math.min(n, count + Math.max(0, free)));
         },
       });
-      return el("div", { class: "imprint-row" }, el("span", { class: `circuit-type ${category}` }, label[category]),
-        effectSelect, valueInput, el("span", { class: "note" }, effect ? `/ ${formatValue(effect, effect.max_value)}` : ""),
+      return el("div", { class: "imprint-row" }, el("span", { class: `circuit-type ${category}` }, CIRCUIT_LABELS[category]),
+        imprintEffectSelect(group, "either", (name, value) => { if (name) rewrite(group, name, value, count); }),
+        imprintValueInput(group, (value) => rewrite(group, group.name, value, count)),
+        el("span", { class: "note" }, effect ? `/ ${formatValue(effect, effect.max_value)}` : ""),
         el("span", { class: "imprint-count" }, "×", countInput));
     });
-    const add = select(effectChoices(), null, (v) => {
-      if (v) write([...B.spec.imprints, textOf(v, imprintEffect(v).max_value)]);
+    const add = select(imprintChoices(), null, (v) => {
+      if (v) writeImprints([...B.spec.imprints, imprintText(v, imprintEffect(v).max_value)]);
     }, { empty: free > 0 ? "映痕を足す（不朽の値で入ります）…" : "回路の空きがありません" });
     if (free <= 0) add.disabled = true;
-    return el("div", { class: "imprint-panel" },
-      el("h3", {}, `映痕（${imprints.length}個）`),
-      el("div", { class: "imprint-capacity note" },
-        el("span", {}, `ステータスタイプの回路 ${Math.min(used.attribute, a)} / ${a}`),
-        el("span", {}, `クラスタイプの回路 ${Math.min(used.class, c)} / ${c}`),
-        el("span", {}, `ステータス/クラスタイプの回路 ${Math.min(overflow, either)} / ${either}`),
-        el("span", {}, `空き ${Math.max(0, free)}`)),
-      el("div", { class: "imprint-rows" }, ...rows),
-      add,
-      leftover ? el("p", { class: "error" }, `回路に収まらない映痕が${leftover}個あります（因子の回路が足りません）`) : "",
-      el("p", { class: "note" }, "同じ効果・同じ値の映痕は1行にまとめ、右の数で個数を変えます（0 で外す）。回路の数は装備している因子とそのグレードで決まり、どの因子の回路に着けても効果は同じです。"));
+    return [el("div", { class: "imprint-rows" }, ...rows), add];
+  }
+
+  // 映痕を別の回路へドラッグで移す（着いていれば入れ替える）。from・to は placeImprints の [因子の番目, 回路の番目]。
+  // 回路の種類に合わない組は動かせない
+  function canSwapImprints(factors, from, to) {
+    const a = factors[from[0]].cells[from[1]], b = factors[to[0]].cells[to[1]];
+    const fits = (cell, i) => i === null || cell.type === "either"
+      || cell.type === imprintCategory(parseImprint(B.spec.imprints[i]).name);
+    return a !== b && fits(b, a.index) && fits(a, b.index);
+  }
+
+  function swapImprints(factors, from, to) {
+    const a = factors[from[0]].cells[from[1]], b = factors[to[0]].cells[to[1]];
+    [a.index, b.index] = [b.index, a.index];
+    B.spec.imprint_slots = Object.fromEntries(factors.map((f) =>
+      [f.base, f.cells.map((x) => (x.index === null ? null : B.spec.imprints[x.index]))]));
+    writeImprints(B.spec.imprints);
+  }
+
+  function setupImprintDrag(row, handle, factors, from) {
+    const rowsOf = () => [...document.querySelectorAll("#b-tab-psychoscope .imprint-row[data-cell]")];
+    const cellOf = (r) => r.dataset.cell.split(":").map(Number);
+    window.ResoSim.makeDraggable(handle, {
+      onStart: () => {
+        for (const r of rowsOf()) r.classList.add(canSwapImprints(factors, from, cellOf(r)) ? "drop-ok" : "drop-no");
+        row.classList.add("drag-source");
+      },
+      onEnd: () => rowsOf().forEach((r) => r.classList.remove("drop-ok", "drop-no", "drag-source")),
+      find: (x, y) => {
+        const under = document.elementFromPoint(x, y);
+        const r = under && under.closest(".imprint-row[data-cell]");
+        return r && canSwapImprints(factors, from, cellOf(r)) ? r : null;
+      },
+      show: (target) => rowsOf().forEach((r) => r.classList.toggle("drop-over", r === target)),
+      onDrop: (target) => swapImprints(factors, from, cellOf(target)),
+    });
+  }
+
+  // 因子の回路1つの行（「因子ごと」と、祈願心相晶で因子を選んだときの右の欄で使う）。factors は placeImprints のもの
+  function circuitRow(factors, cell) {
+    // cell の映痕を text（null なら外す）にし、今見えている置き場所をそのまま覚える
+    const setCell = (text) => {
+      const next = [...B.spec.imprints];
+      const texts = new Map(factors.flatMap((f) => f.cells).map((x) => [x, x.index === null ? null : next[x.index]]));
+      texts.set(cell, text);
+      if (cell.index === null) { if (text) next.push(text); }
+      else if (text) next[cell.index] = text;
+      else next.splice(cell.index, 1);
+      B.spec.imprint_slots = Object.fromEntries(factors.map((f) => [f.base, f.cells.map((x) => texts.get(x))]));
+      writeImprints(next);
+    };
+    const at = factors.findIndex((f) => f.cells.includes(cell));
+    const where = [at, factors[at].cells.indexOf(cell)];
+    const filled = cell.index !== null;
+    const tag = el("span", { class: `circuit-type ${cell.type}`, title: `${CIRCUIT_LABELS[cell.type]}の回路${filled ? "（ドラッグでほかの回路の映痕と入れ替え）" : ""}` },
+      filled ? el("span", { class: "grip" }, "⠿") : "", CIRCUIT_SHORT[cell.type]);
+    if (!filled) {
+      return el("div", { class: "imprint-row by-factor", "data-cell": where.join(":") }, tag, select(imprintChoices(cell.type), null,
+        (v) => { if (v) setCell(imprintText(v, imprintEffect(v).max_value)); }, { empty: "（空き）" }));
+    }
+    const imp = parseImprint(B.spec.imprints[cell.index]);
+    const effect = imprintEffect(imp.name);
+    const row = el("div", { class: "imprint-row by-factor", "data-cell": where.join(":") }, tag,
+      imprintEffectSelect(imp, cell.type, (name, value) => setCell(name ? imprintText(name, value) : null), { empty: "（空き）" }),
+      imprintValueInput(imp, (value) => setCell(imprintText(imp.name, value))),
+      el("span", { class: "note" }, effect ? `/ ${formatValue(effect, effect.max_value)}` : ""));
+    setupImprintDrag(row, tag, factors, where);
+    return row;
+  }
+
+  // 因子ごと: 因子の回路1つにつき1行
+  function imprintsByFactor() {
+    const { factors, rest } = placeImprints();
+    const focused = (f) => f.step && B.oathFocus && B.oathFocus.step === f.step && B.oathFocus.option === null;
+    const cards = factors.map((f) => el("div", { class: `imprint-factor ${focused(f) ? "focus" : ""}` },
+      el("div", { class: "imprint-factor-name", title: (f.info && f.info.description) || "" },
+        `${f.info ? `${f.info.type_label} ${factorLabel(f.info)}` : f.name}`,
+        el("span", { class: "note" }, ` G${splitFactor(f.name).grade ?? "—"}・${f.cells.filter((x) => x.index !== null).length}/${f.cells.length}`)),
+      ...f.cells.map((cell) => circuitRow(factors, cell))));
+    const out = [factors.length ? el("div", { class: "imprint-factors" }, ...cards)
+      : el("p", { class: "note" }, "因子を装備すると、その回路に映痕を着けられます。")];
+    if (rest.length) {
+      out.push(el("div", { class: "imprint-factor" }, el("div", { class: "imprint-factor-name" }, "回路に収まらない映痕"),
+        ...rest.map((i) => {
+          const imp = parseImprint(B.spec.imprints[i]);
+          const effect = imprintEffect(imp.name);
+          return el("div", { class: "imprint-rest" },
+            el("span", {}, `${effect ? effect.display_name : imp.name} ${formatValue(effect, imp.value)}`),
+            el("button", { type: "button", onclick: () => writeImprints(B.spec.imprints.filter((_, k) => k !== i)) }, "外す"));
+        })));
+    }
+    return out;
   }
 
   // S3 の潜在心相晶など、骨格の配置を持たないパターン
@@ -2013,6 +2268,24 @@
     return box;
   }
 
+  function jobLabel(j) {
+    return `${window.ResoSim.fmtTime(j.created)} ${j.name || j.title}（${window.ResoSim.STATUS_LABELS[j.status] || j.status}）`;
+  }
+
+  const jobPending = (job) => Boolean(job) && (job.status === "running" || job.status === "queued");
+
+  function jobStarted(job, what) {
+    note(job.status === "queued" ? `${what}を待ち行列に入れました。前のジョブが終わると始まります`
+      : `${what}のジョブを始めました（「最適化」タブの履歴でログも見られます）`);
+  }
+
+  // 待っている・実行中の価値表の表示
+  function pendingNote(job) {
+    return el("p", { class: "note" }, job.status === "queued"
+      ? "待ち行列に入っています。前のジョブが終わると始まります…"
+      : `実行中です（${window.ResoSim.fmtTime(job.started || job.created)} 開始）…`);
+  }
+
   function moduleJobs() {
     return (window.ResoSim.state.jobs || []).filter((j) => j.kind === "module_values");
   }
@@ -2026,7 +2299,7 @@
       } });
       MOD.valuesJob = job.id;
       MOD.values = null;
-      note("価値表のジョブを始めました（「最適化」タブの履歴でログも見られます）");
+      jobStarted(job, "モジュールの価値表");
       await window.ResoSim.refreshJobs();
       pollModuleJob();
     } catch (error) { note(error.message, true); }
@@ -2038,9 +2311,9 @@
     if (!MOD.valuesJob) return;
     let job;
     try { job = await api(`/api/jobs/${MOD.valuesJob}`); } catch (e) { return; }
-    if (job.status === "running") {
-      // 実行中の表示は変わらないので、初めて実行中になったときだけ描き直す（毎回描き直すと開いたドロップダウンが閉じる）
-      const changed = !(MOD.status && MOD.status.id === job.id && MOD.status.status === "running");
+    if (jobPending(job)) {
+      // 状態が変わったときだけ描き直す（毎回描き直すと開いたドロップダウンが閉じる）
+      const changed = !(MOD.status && MOD.status.id === job.id && MOD.status.status === job.status);
       MOD.status = job;
       if (changed && B.tab === "modules") renderModules();
       MOD.polling = setTimeout(pollModuleJob, 4000);
@@ -2054,6 +2327,9 @@
 
   async function showModuleValues(id) {
     MOD.valuesJob = id;
+    MOD.values = null;
+    // まだ終わっていないものを選んだら、終わるのを待って表にする
+    if (jobPending((window.ResoSim.state.jobs || []).find((j) => j.id === id))) return pollModuleJob();
     try { MOD.values = await api(`/api/jobs/${id}/values`); MOD.error = null; } catch (e) { MOD.values = null; MOD.error = e.message; }
     try { MOD.status = await api(`/api/jobs/${id}`); } catch (e) { /* 消えた */ }
     renderModules();
@@ -2078,8 +2354,8 @@
         el("label", { class: "inline" }, el("span", {}, "極・適応力の稼働率（実戦）"),
           el("input", { name: "adapt", type: "number", min: 0, max: 1, step: 0.1, placeholder: "0.5", class: "short", value: f.adapt })),
         el("label", { class: "check" }, el("input", { type: "checkbox", name: "inventory", checked: hasInventory && f.inventory, disabled: !hasInventory }), "手持ちから5個を選ぶ"),
-        el("button", { type: "submit", disabled: Boolean(window.ResoSim.state.running) }, "価値表を作る")),
-      el("p", { class: "note" }, "今の装備・ローテーションのまま、効果ごとに合計を各段にしたときの差を測ります（64本・3つの状況で数分。手持ちから選ぶとさらに数分）。最適化と同時には回せません。"));
+        el("button", { type: "submit" }, "価値表を作る")),
+      el("p", { class: "note" }, "今の装備・ローテーションのまま、効果ごとに合計を各段にしたときの差を測ります。ほかのジョブの実行中に始めると待ち行列に入ります。"));
     return form;
   }
 
@@ -2088,11 +2364,11 @@
     const jobs = moduleJobs();
     if (jobs.length) {
       box.append(el("div", { class: "build-bar" }, el("span", {}, "結果"),
-        select(jobs.map((j) => ({ value: j.id, label: `${window.ResoSim.fmtTime(j.created)} ${j.title}（${j.status}）` })), MOD.valuesJob,
+        select(jobs.map((j) => ({ value: j.id, label: jobLabel(j) })), MOD.valuesJob,
           (v) => { if (v) showModuleValues(v); else { MOD.valuesJob = null; MOD.values = null; renderModules(); } }, { empty: "選ぶ" })));
     }
-    if (MOD.status && MOD.status.id === MOD.valuesJob && MOD.status.status === "running") {
-      box.append(el("p", { class: "note" }, `実行中です（${window.ResoSim.fmtTime(MOD.status.created)} 開始）…`));
+    if (MOD.status && MOD.status.id === MOD.valuesJob && jobPending(MOD.status)) {
+      box.append(pendingNote(MOD.status));
     } else if (MOD.valuesJob && !MOD.values) {
       box.append(el("p", { class: "note" }, MOD.error || "この結果には表がありません（失敗したか中止した可能性があります。ログを見てください）"));
     }
@@ -2180,7 +2456,7 @@
       } });
       IMP.job = job.id;
       IMP.values = null;
-      note("映痕の価値表のジョブを始めました（「最適化」タブの履歴でログも見られます）");
+      jobStarted(job, "映痕の価値表");
       await window.ResoSim.refreshJobs();
       pollImprintJob();
     } catch (error) { note(error.message, true); }
@@ -2192,10 +2468,10 @@
     if (!IMP.job) return;
     let job;
     try { job = await api(`/api/jobs/${IMP.job}`); } catch (e) { return; }
-    const wasRunning = IMP.status && IMP.status.id === job.id && IMP.status.status === "running";
+    const changed = !(IMP.status && IMP.status.id === job.id && IMP.status.status === job.status);
     IMP.status = job;
-    if (job.status === "running") {
-      if (!wasRunning) renderImprintValues();
+    if (jobPending(job)) {
+      if (changed) renderImprintValues();
       IMP.polling = setTimeout(pollImprintJob, 4000);
       return;
     }
@@ -2206,6 +2482,8 @@
 
   async function showImprintValues(id) {
     IMP.job = id;
+    IMP.values = null;
+    if (jobPending((window.ResoSim.state.jobs || []).find((j) => j.id === id))) return pollImprintJob();
     try { IMP.values = await api(`/api/jobs/${id}/values`); IMP.error = null; } catch (e) { IMP.values = null; IMP.error = e.message; }
     try { IMP.status = await api(`/api/jobs/${id}`); } catch (e) { /* 消えた */ }
     renderImprintValues();
@@ -2218,15 +2496,15 @@
   function imprintValuesSection() {
     const box = el("div", { class: "imprint-values" }, el("h3", {}, "映痕の価値表"));
     const jobs = (window.ResoSim.state.jobs || []).filter((j) => j.kind === "imprint_values");
-    const running = IMP.status && IMP.status.id === IMP.job && IMP.status.status === "running";
+    const pending = IMP.status && IMP.status.id === IMP.job && jobPending(IMP.status);
     box.append(el("div", { class: "build-bar" },
       el("label", { class: "inline" }, el("span", {}, "本数"),
         select([16, 32, 64, 128].map((n) => ({ value: n, label: `${n}本` })), IMP.runs, (v) => { IMP.runs = Number(v); })),
-      el("button", { onclick: startImprintValues, disabled: Boolean(window.ResoSim.state.running) || running }, "価値表を作る"),
-      jobs.length ? select(jobs.map((j) => ({ value: j.id, label: `${window.ResoSim.fmtTime(j.created)} ${j.title}（${j.status}）` })), IMP.job,
+      el("button", { onclick: startImprintValues }, "価値表を作る"),
+      jobs.length ? select(jobs.map((j) => ({ value: j.id, label: jobLabel(j) })), IMP.job,
         (v) => { if (v) showImprintValues(v); else { IMP.job = null; IMP.values = null; renderImprintValues(); } }, { empty: "結果を選ぶ" }) : ""),
-      el("p", { class: "note" }, "今のビルドに、効果ごとに不朽の値の映痕を1つ足した差・今の映痕を1つ外した損・入れ替えを測ります（64本で1分ほど）。映痕は乱数で手に入るので、出た映痕を評価する物差しとして使います。"));
-    if (running) box.append(el("p", { class: "note" }, `実行中です（${window.ResoSim.fmtTime(IMP.status.created)} 開始）…`));
+      el("p", { class: "note" }, "今のビルドに、効果ごとに不朽の値の映痕を1つ足した差・今の映痕を1つ外した損・入れ替えを測ります。ほかのジョブの実行中に始めると待ち行列に入ります。映痕は乱数で手に入るので、出た映痕を評価する物差しとして使います。"));
+    if (pending) box.append(pendingNote(IMP.status));
     else if (IMP.job && !IMP.values) box.append(el("p", { class: "note" }, IMP.error || "この結果には表がありません（失敗したか中止した可能性があります。ログを見てください）"));
     const v = IMP.values;
     if (!v) return box;
@@ -2284,6 +2562,7 @@
               const imprints = [...B.spec.imprints];
               imprints[imprints.indexOf(w.remove)] = w.add;
               B.spec.imprints = imprints;
+              renameInSlots([w.remove], w.add, 1);
               renderPsychoscope();
               changed();
               note(`映痕を入れ替えました（${w.remove_label} → ${w.add_label}）`);
@@ -2518,6 +2797,7 @@
       window.ResoSim.optimizeFromBuild(conditionKey());
     });
     let restored = null;
+    try { if (localStorage.getItem(IMPRINT_VIEW_KEY) === "factor") B.imprintView = "factor"; } catch (e) { /* 既定 */ }
     try { restored = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null"); } catch (e) { restored = null; }
     if (restored && restored.spec) {
       try {

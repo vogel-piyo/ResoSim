@@ -90,7 +90,7 @@ impl<'a> Sim<'a> {
     }
 
     pub fn battle_will_start(&mut self) {
-        if !self.pat().has("PainResolve") { return; }
+        if !self.pat().has("StandFirm") { return; }
         let interval = self.pat().pain_interval;
         self.schedule_periodic(interval, Periodic::PainResolve, None);
     }
@@ -229,7 +229,7 @@ impl<'a> Sim<'a> {
         let now = self.time;
         stat.skill_element_bonus += p.im_element;
         if p.has("Ordinary") { stat.dmg_genmou += p.ordinary; }
-        if p.has("ChainLink") { stat.skill_element_bonus += p.chain_link.0 * self.chain_active(now); }
+        if p.has("ChainLink") { stat.dmg_genmou += p.chain_link.0 * self.chain_active(now); }
         if p.has("Cycle") && now % p.cycle.0 < p.cycle.1 { stat.skill_element_bonus += p.cycle.2; }
         if p.has("Harmony") && p.has_consumables { stat.skill_element_bonus += p.harmony; }
         if p.has("Refine") { stat.refinement_up += p.refine; }

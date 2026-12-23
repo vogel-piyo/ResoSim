@@ -15,6 +15,7 @@ localhost/127.0.0.1 だけを受け付ける（DNS リバインディング対�
 | GET | `/api/jobs/<id>/report` | レポート（テキスト） |
 | GET | `/api/jobs/<id>/download/<file>` | `best.pkl`・`report.txt`・`log.txt` のダウンロード |
 | GET | `/api/jobs/<id>/build` | 最適解（と出発点・その差）を画面のビルドにしたもの（`builds.job_build`） |
+| POST | `/api/jobs/<id>/label` | 名前とメモを付ける（`{"name"?, "memo"?}`） |
 | POST | `/api/jobs/<id>/cancel` | 中止 |
 | DELETE | `/api/jobs/<id>` | 削除 |
 | GET | `/api/rotation_pools` | ローテーションのプールの名前と本数（`rotation_pool.pool_names`） |
@@ -52,7 +53,7 @@ from webapp import builds, conditions, service
 from webapp.modules import InventoryStore
 from webapp.timeline import timeline
 from webapp.jobs import JobError, JobManager
-from webapp.paths import data_dir, jobs_dir, static_dir
+from webapp.paths import data_dir, jobs_dir, read_text_retrying, static_dir
 
 
 ALLOWED_HOSTS = ("127.0.0.1", "localhost")
@@ -138,9 +139,14 @@ class App:
         if not items:
             raise JobError("モジュールを個体で入力してから回してください（今の一式との比較に使います）")
         preset = body.get("preset") or service.preset_for_template(parsed.template)
-        inventory = self.inventory.path if body.get("inventory") and self.inventory.exists() else None
-        if body.get("inventory") and inventory is None:
-            raise JobError("手持ちのモジュールがまだ読み込まれていません")
+        files = {"current.json": json.dumps(builds.module_items_to_json(items), ensure_ascii=False)}
+        inventory = None
+        if body.get("inventory"):
+            if not self.inventory.exists():
+                raise JobError("手持ちのモジュールがまだ読み込まれていません")
+            # 待ち行列にいる間に手持ちを読み込み直しても変わらないよう、今の手持ちをジョブに写す
+            files["inventory.json"] = read_text_retrying(self.inventory.path)
+            inventory = "@JOB/inventory.json"
         try:
             argv = service.module_values_argv(
                 {**body, "preset": preset}, self._start_file(spec), parsed.allies, inventory,
@@ -150,8 +156,7 @@ class App:
         title = f"モジュールの価値表（{body.get('label') or preset}）" + ("・手持ちから選ぶ" if inventory else "")
         request = {k: v for k, v in body.items() if k != "spec"}
         request["preset"] = preset
-        current = json.dumps(builds.module_items_to_json(items), ensure_ascii=False)
-        return self.jobs.start("module_values", argv, request, title, files={"current.json": current})
+        return self.jobs.start("module_values", argv, request, title, files=files)
 
     def start_imprint_values(self, body):
         """映痕の価値表をジョブで回す。本文は `{"spec", "preset"?, "runs", "label"?}`。"""
@@ -448,6 +453,9 @@ def make_handler(app):
                     except JobError:
                         start = None
                     return self._json({"id": job_id, **builds.job_build(best, start)})
+                if rest == ["label"] and method == "POST":
+                    body = self._body()
+                    return self._json(jobs.set_label(job_id, body.get("name"), body.get("memo")))
                 if rest == ["cancel"] and method == "POST":
                     jobs.cancel(job_id)
                     return self._json({"cancelled": job_id})

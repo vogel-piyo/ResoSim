@@ -7,6 +7,7 @@
 
 import dataclasses
 import unittest
+from unittest import mock
 
 import _bootstrap  # noqa: F401  (sys.path 設定)
 
@@ -24,9 +25,11 @@ from game_data.character_builder import CharacterBuilder
 from game_data.factor_patterns.registry import NO_PSYCHOSCOPE
 from game_data.factors.factor_build import FactorBuild
 from game_data.jobs.twin_striker_crimson import TWIN_STRIKER_CRIMSON
-from game_data.job_passives.twin_striker_crimson import CrimsonGaugeConversion, start_boiling
+from game_data.job_passives.twin_striker_crimson import (
+    CrimsonGaugeConversion, notify_equipment, start_boiling,
+)
 from game_data.skills.twin_striker_crimson import (
-    AXE_RECOVERY, CROSS_RECOVERY, BlazeAxe, BurningCross, BurningRush, Ignition,
+    AXE_RECOVERY, CROSS_RECOVERY, BlazeAxe, BurningCross, BurningRush, FinalStrike, FlameSpin, Ignition,
 )
 from model.damage_context import NO_SKILL, DamageContext
 from scenarios.base_stat import BASE_STAT
@@ -212,7 +215,7 @@ def crimson_with_s4_raid(pieces):
 
 
 class S4RaidSetTest(unittest.TestCase):
-    """S4 のレイド装備の炎舞のセット効果（`equipment_series.S4CrimsonTwoPiece`/`FourPiece`。maxroll の S4 ガイド。仮）。"""
+    """S4 のレイド装備の炎舞のセット効果（`equipment_series.S4CrimsonTwoPiece`/`FourPiece`）。"""
 
     def test_series_goes_only_on_s4_levels(self):
         from game_data.equipment.equipment_kind import KYOMOU
@@ -226,6 +229,9 @@ class S4RaidSetTest(unittest.TestCase):
         with_set = Simulator(crimson_with_s4_raid(2))
         rush = with_set.character.skill("burning_rush")
         cross = with_set.character.skill("burning_cross")
+        for skill in (FinalStrike(), FlameSpin()):
+            self.assertAlmostEqual(
+                final_stat(with_set, skill).defense_ignore - final_stat(without, skill).defense_ignore, 0.30)
         self.assertAlmostEqual(
             final_stat(with_set, rush).defense_ignore - final_stat(without, rush).defense_ignore, 0.30)
         self.assertAlmostEqual(
@@ -242,22 +248,76 @@ class S4RaidSetTest(unittest.TestCase):
         self.assertIs(after.modifier, buff.modifier)
         self.assertAlmostEqual(after.expire_time - before, seconds)
 
-    def test_four_piece_shortens_the_recast_when_the_buff_is_gone(self):
-        def shortened(pieces):
-            """熱き戦意に入る前後の残りリキャストの差と、4部位の短縮の秒数（同じ戦闘・同じ時刻で比べる。
-            S4 のイグニッションのバフは発動の終わりから数えるので、戦闘の終わる時刻が攻撃速度で変わる）。"""
-            sim = Simulator(crimson_with_s4_raid(pieces), expected_damage=True)
-            run_actions(sim, [SkillAction("ignition")], until=20.0)
-            self.assertFalse(any(isinstance(a.modifier, Ignition.Buff) for a in sim.state.active_modifiers))
-            ignition = sim.character.skill("ignition")
-            seconds = 5.0 * (1 + sim.final_stat().fast)
-            before = sim.state.recasts.displayed_remaining(ignition, sim.state.time)
-            start_boiling(sim)
-            return before - sim.state.recasts.displayed_remaining(ignition, sim.state.time), seconds
+    @staticmethod
+    def _ignition_buff(sim):
+        return next((a for a in sim.state.active_modifiers if isinstance(a.modifier, Ignition.Buff)), None)
 
-        self.assertAlmostEqual(shortened(2)[0], 0.0, places=9)
-        difference, seconds = shortened(4)
-        self.assertAlmostEqual(difference, seconds, places=6)
+    def _buff_length(self, pieces, boil_at=None):
+        """イグニッションを0秒に押し、`boil_at` 秒に熱き戦意に入ったときの、バフの終わる時刻と延びる秒数。"""
+        sim = Simulator(crimson_with_s4_raid(pieces), expected_damage=True)
+        actions = [SkillAction("ignition")]
+        if boil_at is not None:
+            sim.gain_resource("crimson_gauge", 1e12)
+            if boil_at == 0:
+                start_boiling(sim)
+            else:
+                sim.schedule_periodic(boil_at, lambda s: start_boiling(s) or False)
+        run_actions(sim, actions, until=2.0)
+        return self._ignition_buff(sim).expire_time, 5.0 * (1 + sim.final_stat().fast)
+
+    def test_four_piece_extends_an_ignition_used_while_boiling(self):
+        plain, seconds = self._buff_length(4)
+        for boil_at in (0, 0.2, 0.9, 1.5):       # 押す前から／押してからバフが付くまで／付いた後
+            with self.subTest(boil_at=boil_at):
+                self.assertAlmostEqual(self._buff_length(4, boil_at)[0], plain + seconds)
+        without = self._buff_length(2)[0]
+        self.assertAlmostEqual(self._buff_length(2, 0)[0], without)
+
+    def test_four_piece_extends_an_ignition_whose_buff_comes_after_the_boiling(self):
+        """熱き戦意の間に押せば、バフが付く前に熱き戦意が終わっても延びる。"""
+        plain, seconds = self._buff_length(4)
+        sim = Simulator(crimson_with_s4_raid(4), expected_damage=True)
+        gauge = sim.state.resources.get("crimson_gauge")
+        gauge.current = gauge.maximum * 0.01        # 0.5秒後の1回の減少で0になる
+        start_boiling(sim)
+        sim.schedule_periodic(0.7, lambda s: s.execute_action(SkillAction("ignition")) and False)
+        run_actions(sim, [], until=3.0)
+        self.assertFalse(crimson_boiling(sim.state))
+        self.assertAlmostEqual(self._ignition_buff(sim).expire_time, plain + 0.7 + seconds)
+
+    def test_four_piece_shortens_the_recast_when_the_boiling_ends(self):
+        def remaining(pieces, boil):
+            """熱き戦意の終わる前後の、イグニッションの残りリキャスト（表示）。"""
+            sim = Simulator(crimson_with_s4_raid(pieces), expected_damage=True)
+            ignition = sim.character.skill("ignition")
+            run_actions(sim, [SkillAction("ignition")], until=20.0)
+            self.assertIsNone(self._ignition_buff(sim))
+            seen = [sim.state.recasts.displayed_remaining(ignition, sim.state.time)]
+            if boil:
+                start_boiling(sim)
+                seen.append(sim.state.recasts.displayed_remaining(ignition, sim.state.time))
+                notify_equipment(sim, "on_crimson_boiling_end")
+            seen.append(sim.state.recasts.displayed_remaining(ignition, sim.state.time))
+            return seen, 5.0 * (1 + sim.final_stat().fast)
+
+        (before, entered, ended), seconds = remaining(4, True)
+        self.assertAlmostEqual(entered, before)             # 入っただけでは縮まない
+        self.assertAlmostEqual(entered - ended, seconds, places=6)
+        (before, entered, ended), _ = remaining(2, True)
+        self.assertAlmostEqual(ended, before)
+
+    def test_the_end_of_the_boiling_is_notified_once(self):
+        sim = Simulator(crimson_with_s4_raid(4), expected_damage=True)
+        calls = []
+        piece = next(m for m in sim.character.equipment_modifiers if hasattr(m, "on_crimson_boiling_end"))
+        with mock.patch.object(type(piece), "on_crimson_boiling_end",
+                               lambda self, simulator: calls.append(simulator.state.time)):
+            gauge = sim.state.resources.get("crimson_gauge")
+            gauge.current = gauge.maximum * 0.10    # 4% ずつ3回で0
+            start_boiling(sim)
+            sim.schedule_periodic(10.0, lambda s: False)
+            run_actions(sim, [WaitAction(10.0), SkillAction("blazing_swing")], until=12.0)
+        self.assertEqual(calls, [3.0])
 
 
 class JapanesePreviewTest(unittest.TestCase):

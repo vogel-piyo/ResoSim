@@ -79,6 +79,7 @@ TWIN_STRIKER_FORMLESS = register_template(Template(
     rotation_step_skills=formless.ROTATION_STEP_SKILLS,
     setup=formless.setup,
     start_label=formless.SETUP_LABEL,
+    start_defaults=formless.START_DEFAULTS,
     duration=60,
     imagines=imagine_names(),
 ))

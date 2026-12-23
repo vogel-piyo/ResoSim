@@ -114,7 +114,7 @@ class KyoshokuFourPiece(Modifier):
 
 
 # ---------------------------------------------------------------------------
-# S4 のレイド装備のセット効果（maxroll の S4 の炎舞ガイド。グローバル版の英語の説明。仮）
+# S4 のレイド装備のセット効果（日本版のゲーム内の説明）
 #
 # 2部位: Wildfire Dance（迷狂炎舞＝バーニングラッシュ）と Great Crimson Lotus（大紅蓮丸＝フレイムスピン）が防御30%無視。
 # 4部位: Bloodboil（熱き戦意）の発動時に Endless Hellfire（無盡之炎魔＝イグニッション）の効果時間を 5秒×(1+ファスト%) 延長。
@@ -123,9 +123,9 @@ class KyoshokuFourPiece(Modifier):
 # ---------------------------------------------------------------------------
 
 class S4CrimsonTwoPiece(Modifier):
-    """S4 レイド・炎舞2部位: バーニングラッシュとフレイムスピンの防御力無視+30%。"""
+    """S4 レイド・炎舞2部位: バーニングラッシュ（最後の一撃を含む）とフレイムスピンの防御力無視+30%。"""
 
-    TARGET_SKILLS = ("burning_rush", "flame_spin")
+    TARGET_SKILLS = ("burning_rush", "final_strike", "flame_spin")
     DEFENSE_IGNORE = 0.30
 
     def modify_final(self, context):
@@ -134,35 +134,60 @@ class S4CrimsonTwoPiece(Modifier):
         context.final_stat.defense_ignore += self.DEFENSE_IGNORE
 
 
-class S4CrimsonFourPiece(Modifier):
-    """S4 レイド・炎舞4部位: 熱き戦意に入ったとき、イグニッションのバフが付いていればその効果時間を
-    5秒×(1+ファスト%) 延ばし、付いていなければイグニッションのリキャストを同じ秒数だけ縮める。
+class _BoilingIgnition:
+    def __init__(self):
+        self.boiling = False            # いま熱き戦意か
+        self.used_in_boiling = False    # 直前のイグニッションを熱き戦意の間に使ったか
 
-    **仮**: 「リキャスト中なら」は「バフが付いていない（＝リキャストだけが残っている）とき」と読んだ
-    （バフが付いている間もリキャストは進んでいるので、両方が成り立つときは延長とした）。リキャストの短縮は
-    基準時間の秒（`RecastManager.reduce`）。ファスト% は熱き戦意に入った時点の値（スキルに依らない
-    `FinalStat.fast`）。熱き戦意に入った合図は `on_crimson_boiling(simulator)`（`job_passives/twin_striker_crimson.py` の
-    `start_boiling` が呼ぶ）。
+
+class S4CrimsonFourPiece(Modifier):
+    """S4 レイド・炎舞4部位: 熱き戦意に入るとイグニッションの効果時間が 5秒×(1+ファスト%) 延びる（熱き戦意の間に
+    使ったイグニッションも）。熱き戦意が終わると、イグニッションのリキャストを同じ秒数だけ縮める。
+
+    **仮**: 1回のイグニッションが延びるのは熱き戦意1回につき1度。使ってからバフが付くまでの間に熱き戦意へ入った・
+    終わったときも延びる。リキャストの短縮は基準時間の秒（`RecastManager.reduce`）。ファスト% は延びる・縮む時点の値
+    （スキルに依らない `FinalStat.fast`）。合図は、熱き戦意の始まりと終わり（`job_passives/twin_striker_crimson.py` の
+    `start_boiling`）と、イグニッションを使ったとき・バフが付いたとき（`skills/twin_striker_crimson.py` の `Ignition`）。
     """
 
     TARGET_SKILL = "ignition"
     BUFF_QUALNAME = "Ignition.Buff"      # equipment から skills を import しないよう型の名前で探す
     SECONDS = 5.0
 
-    def on_crimson_boiling(self, simulator):
-        character = simulator.character
-        ignition = equipped_skill(character, self.TARGET_SKILL)
-        if ignition is None:
-            return
-        seconds = self.SECONDS * (1 + simulator.final_stat().fast)
+    @staticmethod
+    def _state(battle_state):
+        return state_of(battle_state, "_s4_crimson_four_piece", _BoilingIgnition)
+
+    def _seconds(self, simulator):
+        return self.SECONDS * (1 + simulator.final_stat().fast)
+
+    def _extend(self, simulator):
         state = simulator.state
         for active in state.active_modifiers:
             if type(active.modifier).__qualname__ == self.BUFF_QUALNAME:
                 remaining = active.expire_time - state.time
                 # 同じインスタンスで付け直す（火焔奥義の延長の数がバフのインスタンスにある）
-                simulator.buff_manager.refresh(active.modifier, remaining + seconds)
+                simulator.buff_manager.refresh(active.modifier, remaining + self._seconds(simulator))
                 return
-        state.recasts.reduce(ignition, seconds, state.time)
+
+    def on_crimson_boiling(self, simulator):
+        self._state(simulator.state).boiling = True
+        self._extend(simulator)
+
+    def on_ignition_use(self, simulator):
+        state = self._state(simulator.state)
+        state.used_in_boiling = state.boiling
+
+    def on_ignition_buff(self, simulator):
+        state = self._state(simulator.state)
+        if state.boiling or state.used_in_boiling:
+            self._extend(simulator)
+
+    def on_crimson_boiling_end(self, simulator):
+        self._state(simulator.state).boiling = False
+        ignition = equipped_skill(simulator.character, self.TARGET_SKILL)
+        if ignition is not None:
+            simulator.state.recasts.reduce(ignition, self._seconds(simulator), simulator.state.time)
 
 
 # ---------------------------------------------------------------------------
@@ -170,7 +195,7 @@ class S4CrimsonFourPiece(Modifier):
 #
 # S3（幻夢・虚蝕）: maxroll の S3 の双炎型ガイドとゲーム内の表示。幻夢の2/4部位はアクススパイラルの2つ（ゲーム内で確認）、
 # 虚蝕の2/4部位は双炎ランクで火属性攻撃力。過去のシーズンのレイド装備なので S4 でも働く（炎舞の幻夢・虚蝕と同じ扱い）。
-# S4（`s4_raid`）: maxroll の S4 の双炎型ガイド（グローバル版の英語の説明。仮）。
+# S4（`s4_raid`）: maxroll の S4 の双炎型ガイド（日本版のゲーム内の説明とも一致）。
 # セット効果は型ごとに違うので、`SetBonus.job` でその型のジョブにだけ働かせる（炎舞の効果は双炎型で働かない）。
 # ---------------------------------------------------------------------------
 

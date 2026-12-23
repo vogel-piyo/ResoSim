@@ -57,6 +57,7 @@
   0
  ],
  "oath_level": 64,
+ "oath_endurance_all_levels": true,
  "removed_nodes": [],
  "factors": [
   "twin_striker_s4_sixth_x7_g2",
@@ -402,7 +403,7 @@
   ],
   [
    "endurance",
-   42080
+   38680
   ]
  ],
  "battle": {

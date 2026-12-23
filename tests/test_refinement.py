@@ -11,7 +11,7 @@ from dataclasses import replace
 import _bootstrap  # noqa: F401  (sys.path 設定)
 
 from game_data.equipment.refinement import (
-    MAX_REFINEMENT_LEVEL, normalize_refinement, refinement_contributions, refinement_values,
+    MAX_REFINEMENT_LEVEL, REFINEMENT_ATTACK_FLOOR, normalize_refinement, refinement_contributions, refinement_values,
 )
 from optimizer.presets import PRESET, PRESETS
 from optimizer.spec import BuildSpec, build_character, refinement_of
@@ -50,6 +50,16 @@ class RefinementValueTest(unittest.TestCase):
         self.assertEqual(refinement_values("ring", 30), {"refinement_attack": 112})
         self.assertEqual(refinement_values("head", 30), {"refinement_defense": 560, "endurance_gear": 1120})
 
+    def test_magic_jobs_use_their_own_attack_values(self):
+        for level in range(1, MAX_REFINEMENT_LEVEL + 1):
+            self.assertEqual(refinement_values("weapon", level, "magic"),
+                             {"refinement_attack": _expected(level, 5, 7, 15, 21)})
+            self.assertEqual(refinement_values("ring", level, "magic"),
+                             {"refinement_attack": _expected(level, 3, 4, 9, 12)})
+            self.assertEqual(refinement_values("head", level, "magic"), refinement_values("head", level))
+        self.assertEqual(refinement_values("weapon", 30, "magic"), {"refinement_attack": 272})
+        self.assertEqual(refinement_values("ring", 30, "magic"), {"refinement_attack": 160})
+
     def test_levels_out_of_range_are_rejected(self):
         for level in (-1, 31, 1.5, "3"):
             with self.assertRaises(ValueError):
@@ -58,7 +68,7 @@ class RefinementValueTest(unittest.TestCase):
     def test_attack_goes_to_the_job_damage_type(self):
         levels = {"weapon": 30, "ring": 30}
         self.assertEqual(refinement_contributions(levels, TWIN_STRIKER_CRIMSON), {"atk_refinement": 336})
-        self.assertEqual(refinement_contributions(levels, MAGIC_JOB), {"matk_refinement": 336})
+        self.assertEqual(refinement_contributions(levels, MAGIC_JOB), {"matk_refinement": 432})
 
     def test_normalize_orders_slots_and_drops_zero(self):
         self.assertEqual(
@@ -76,15 +86,35 @@ class RefinementBuildTest(unittest.TestCase):
         self.assertIsNone(self.spec.refinement)
         self.assertEqual(refinement_of(self.spec), REFINEMENT)
         self.assertEqual(build_character(self.spec).stat.atk_refinement, 672)
-        self.assertEqual(build_character(replace(self.spec, refinement=())).stat.atk_refinement, 0)
+        self.assertEqual(build_character(replace(self.spec, refinement=())).stat.atk_refinement, REFINEMENT_ATTACK_FLOOR)
 
     def test_spec_adds_to_the_character_stat(self):
         base = build_character(replace(self.spec, refinement=())).stat
-        refined = build_character(replace(self.spec, refinement=(("weapon", 30), ("head", 10)))).stat
-        self.assertEqual(refined.atk_refinement - base.atk_refinement, 224)
+        refined = build_character(replace(self.spec, refinement=(("weapon", 30), ("ring", 30), ("head", 10)))).stat
+        self.assertEqual(refined.atk_refinement, 336)
         self.assertEqual(refined.refinement_defense - base.refinement_defense, 160)
         self.assertEqual(refined.endurance_gear - base.endurance_gear, 320)
         self.assertEqual(refined.endurance, base.endurance)
+
+    def test_attack_has_a_floor(self):
+        """精錬物攻・精錬魔攻の下限 290: 合計が満たなければ 290、超えていれば合計のまま。"""
+        def stat(refinement, **overrides):
+            return build_character(replace(
+                self.spec, refinement=refinement, stat_overrides=tuple(overrides.items()))).stat
+
+        self.assertEqual(REFINEMENT_ATTACK_FLOOR, 290)
+        self.assertEqual(stat((("weapon", 30),)).atk_refinement, 290)                   # 224
+        self.assertEqual(stat((("weapon", 30), ("ring", 30))).atk_refinement, 336)
+        self.assertEqual(stat((("weapon", 30),), atk_refinement=100).atk_refinement, 324)   # 基礎値も合計に入る
+        self.assertEqual(stat((), atk_refinement=289).atk_refinement, 290)
+        self.assertEqual(stat((), matk_refinement=100).matk_refinement, 290)
+        self.assertEqual(stat((), matk_refinement=300).matk_refinement, 300)
+
+    def test_base_value_can_be_fitted_below_the_floor(self):
+        """精錬の合計が下限に満たないビルドでも、表示値から基礎値を逆算できる。"""
+        data = builds.spec_to_json(replace(self.spec, refinement=()))
+        fitted = builds.fit_base_stat(data, "atk_refinement", 690)
+        self.assertAlmostEqual(fitted["display"], 690, delta=1)
 
     def test_empty_slot_keeps_its_level_but_has_no_effect(self):
         # 装備の無い部位の精錬は効かない（S4双炎型の護符あり・なしの測定）

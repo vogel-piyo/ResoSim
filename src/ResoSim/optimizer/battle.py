@@ -151,6 +151,13 @@ def start_ratios(spec):
     return {key[6:]: value for key, value in spec.battle if key in START_KEYS}
 
 
+def effective_start_ratios(spec, tpl):
+    """実際に当てる開始状態 `{名前: 割合}`: テンプレートの既定（`Template.start_defaults`）に spec の `start_<名前>` を重ねたもの。"""
+    ratios = dict(tpl.start_defaults)
+    ratios.update(start_ratios(spec))
+    return ratios
+
+
 def start_resources(job):
     """そのジョブの開始状態に出す名前（`START_RESOURCES` の順。画面の選択肢）。"""
     names = {d.name for d in job.resources}
@@ -166,7 +173,7 @@ def setup(spec, tpl):
     テンプレートの開始状態（`Template.setup`）の後に、`start_<リソース>` を書いたリソースだけ上書きする。
     何も書いていなければテンプレートの `setup` そのもの（従来とビット単位で同じ）。
     """
-    ratios = start_ratios(spec)
+    ratios = effective_start_ratios(spec, tpl)
     if not ratios:
         return tpl.setup
 

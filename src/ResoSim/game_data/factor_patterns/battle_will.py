@@ -80,7 +80,7 @@ class BattleWillCore(Modifier):
     MAX_STACKS = 10
 
     def on_battle_start(self, simulator):
-        if not has_node_modifier(simulator.character, PainResolve):
+        if not has_node_modifier(simulator.character, StandFirm):
             return
 
         def tick(sim):
@@ -89,7 +89,7 @@ class BattleWillCore(Modifier):
             _gain_stack(sim)
             return True
 
-        simulator.schedule_periodic(PainResolve.INTERVAL, tick)
+        simulator.schedule_periodic(StandFirm.INTERVAL, tick)
 
     def on_hit(self, context, result, simulator):
         if isinstance(context.skill, (WillShock, TenfoldRoar)):
@@ -118,13 +118,13 @@ class BattleWillCore(Modifier):
 
 
 class StandFirm(Modifier):
-    """不動蓄力: 被弾で発動間隔-1秒（被弾のモデルが無いので効かない）。"""
+    """不動蓄力: 静止中15秒ごとに戦意+1。"""
+
+    INTERVAL = 15.0
 
 
 class PainResolve(Modifier):
-    """傷痛奮起: 静止中15秒ごとに戦意+1。"""
-
-    INTERVAL = 15.0
+    """傷痛奮起: 被弾で発動間隔-1秒（被弾のモデルが無いので効かない）。"""
 
 
 class SixfoldQuake(Modifier):

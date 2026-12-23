@@ -57,6 +57,7 @@
   null
  ],
  "oath_level": 13,
+ "oath_endurance_all_levels": true,
  "factors": [
   "twin_striker_s4_sixth_x7_g2"
  ],

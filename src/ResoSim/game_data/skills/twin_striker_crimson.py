@@ -628,6 +628,15 @@ class Ignition(Skill):
         def modify_active_raw(self, context):
             context.working_stat.frame_energy_up += Ignition.FRAME_ENERGY_UP
 
+    @staticmethod
+    def _notify_equipment(simulator, hook_name):
+        # 関数の中で import する（job_passives との循環を避ける）
+        from game_data.job_passives.twin_striker_crimson import notify_equipment
+        notify_equipment(simulator, hook_name)
+
+    def on_use(self, simulator):
+        self._notify_equipment(simulator, "on_ignition_use")
+
     def on_finish(self, simulator):
         # 前のバフがまだ付いていれば霊火はもう2倍なので、重ねない
         if not count_active(simulator.state, self.Buff):
@@ -640,6 +649,7 @@ class Ignition(Skill):
             # 320紫 の記録では Endless Hellfire の効果時間（DurationMs 17000〜18500）が業炎の極意（発動の終わり）から消えるまでと一致し、
             # バフの付いた時刻からでは0.4〜0.7秒短い。5体 の記録（発動の終わりに付き 19.5秒）でも同じ
             simulator.buff_manager.refresh(self.Buff(), self.duration - self.BUFF_DELAY)
+            self._notify_equipment(simulator, "on_ignition_buff")
             return False   # 1回だけ
         simulator.schedule_periodic(self.BUFF_DELAY, apply, delay=self.BUFF_DELAY)
 
