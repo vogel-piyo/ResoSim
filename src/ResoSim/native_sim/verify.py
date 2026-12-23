@@ -129,7 +129,8 @@ def make_candidates(count, kinds, rng):
                        "infinite_thought_late_chant", "infinite_thought_late_chant:ultimate_start=5",
                        "imagine_basilisk", "imagine_raging_gold", "imagine_foreign_bandit_chief",
                        "imagine_clock_gazer:start=4", "beat_performer_finale:extension=3",
-                       "beat_performer_resonance:start=2:encore_interval=0", "imagine_tina:interval=30:refine=2"]
+                       "beat_performer_resonance:start=2:encore_interval=0", "imagine_tina:interval=30:refine=2",
+                       "imagine_valley_vanguard", "imagine_dream_host", "imagine_goblin_guard:start=3"]
             return spec.with_(allies=tuple(rng.sample(options, rng.randint(1, 3))))
         if kind == "mixed":
             for k in rng.sample(["abilities", "imagines", "patterns", "rotation", "battle", "consumables", "equipment",

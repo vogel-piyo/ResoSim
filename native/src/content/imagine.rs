@@ -30,14 +30,19 @@ pub struct ProcSpec {
     pub can_crit: bool,
     pub weight: f64,
     pub hit_delay: f64,
+    pub tag: Tag,
+    pub max_targets: Option<usize>,
 }
 
 impl ProcSpec {
     pub fn new(suffix: &'static str, ratio: f64) -> Self {
         ProcSpec { suffix, ratio, fixed: 0.0, count: 1, interval: 0.0, element: Some(Elem::Other), luck_effect: false,
-                   scaling: Scaling::Atk, always_crit: false, can_crit: true, weight: 1.0, hit_delay: 0.0 }
+                   scaling: Scaling::Atk, always_crit: false, can_crit: true, weight: 1.0, hit_delay: 0.0,
+                   tag: Tag::Single, max_targets: None }
     }
     pub fn fixed(mut self, v: f64) -> Self { self.fixed = v; self }
+    pub fn area(mut self) -> Self { self.tag = Tag::Area; self }
+    pub fn one_target(mut self) -> Self { self.max_targets = Some(1); self }
     pub fn luck(mut self) -> Self { self.luck_effect = true; self }
     pub fn element(mut self, e: Elem) -> Self { self.element = Some(e); self }
 }
@@ -75,7 +80,8 @@ pub enum ImagineKind {
     CabbageCruel { explosion: f64, icd: f64 },
     KokuraiVanguard { reduction: f64, max: f64, penalty: f64 },
     ScalingRemnant { raw: usize, rate_field: usize, bonus: usize, per_10k: f64, cap: f64, per_step: f64, step: f64, threshold: f64, class_dmg: f64, recast: f64 },
-    MoonAndHaze { curse: f64, icd: f64, curse_cls: u32 },
+    MoonAndHaze { curse: f64, icd: f64, curse_cls: u32, luck_crit: f64, drop: f64, per_drop: f64, max_drops: f64 },
+    StreamShadow { ratio: f64, interval: f64, burst_cls: u32 },
     Tonatiuh { echo: f64, crit_damage: f64, max: f64, duration: f64, echo_cls: u32 },
     ValleyVanguard { pulse: f64, interval: f64 },
     ValleyHunter { charge: f64 },
@@ -100,7 +106,7 @@ pub struct ImagineData {
 
 /// イマジンのバフの状態（スタックするバフ）
 #[derive(Clone, Copy, Debug, Default)]
-pub struct BuffCounts { pub hits: f64, pub stacks: f64, pub extensions: f64, pub own_hits: f64 }
+pub struct BuffCounts { pub hits: f64, pub stacks: f64, pub extensions: f64, pub own_hits: f64, pub atk_until: f64 }
 
 pub fn parse_target(target: &str) -> Option<StatTarget> {
     use crate::fields::FinalStat;
@@ -238,6 +244,8 @@ impl<'a> Sim<'a> {
         d.always_crit = spec.always_crit;
         d.can_crit = spec.can_crit;
         d.hit_delay = spec.hit_delay;
+        d.tag = spec.tag;
+        d.max_targets = spec.max_targets;
         self.skills[p].d = Rc::new(d);
         self.skills[p].damage_weight = spec.weight;
         self.skills[p].beh = SBeh::ImagineProc { source };
@@ -331,7 +339,10 @@ impl<'a> Sim<'a> {
         for &(t, v) in table { self.add_stat(ctx, t, v * strength); }
         if raw {
             if let ImagineKind::Boyce { atk, per, attack_speed, chant_speed, max, .. } = &d.kind {
-                self.add_adaptive_atk_up(ctx, (atk + counts.stacks * per) * strength);
+                // 延長されるのは速度のボーナスだけ（攻撃力アップは元の期限で切れる）
+                if counts.extensions == 0.0 || self.time < counts.atk_until {
+                    self.add_adaptive_atk_up(ctx, (atk + counts.stacks * per) * strength);
+                }
                 if counts.stacks >= *max {
                     ctx.ws.attack_speed_bonus += attack_speed * strength;
                     ctx.ws.chant_speed_bonus += chant_speed * strength;
@@ -360,6 +371,12 @@ impl<'a> Sim<'a> {
             ImagineKind::StormGoblinKing { luck_effect, .. } => {
                 if self.skills[ctx.skill].d.luck_effect { ctx.fs.dmg_bonus += luck_effect * strength; }
             }
+            ImagineKind::MoonAndHaze { luck_crit, drop, per_drop, max_drops, .. } => {
+                if self.skills[ctx.skill].d.luck_effect {
+                    let drops = pmin(*max_drops, (counts.hits / per_drop).floor());
+                    ctx.fs.crit += (luck_crit - drops * drop) * strength;
+                }
+            }
             ImagineKind::GoblinGuard { defense_down } => {
                 if self.ch.job.physical { ctx.fs.defense_down += defense_down * strength; }
             }
@@ -369,7 +386,11 @@ impl<'a> Sim<'a> {
                 let atk = if self.ch.job.physical { ctx.fs.atk } else { ctx.fs.atk_magic };
                 ctx.fs.atk_all_element += atk * per_step * steps * strength;
                 if rate >= *threshold && self.is_class_skill(ctx.skill) {
-                    if *class_dmg != 0.0 { ctx.fs.dmg_bonus += class_dmg * strength; }
+                    if *class_dmg != 0.0 {
+                        let amount = class_dmg * strength;
+                        ctx.fs.dmg_bonus += amount;
+                        ctx.fs.main_target_dmg_bonus += amount;
+                    }
                     if *recast != 0.0 { ctx.fs.recast_speed += recast * strength; }
                 }
             }
@@ -388,7 +409,18 @@ impl<'a> Sim<'a> {
         if !raw {
             match info.special {
                 1 => if self.skills[ctx.skill].d.luck_effect { ctx.fs.dmg_bonus += info.special_values[refine] * strength },
-                2 => if self.ch.job.physical { ctx.fs.defense_down += info.special_values[refine] * strength },
+                2 => if self.ch.job.physical {
+                    // 同じ効果は1つのみ有効: ゴブリン衛士（自分・味方）の分を超えるところだけ足す
+                    let mut other = 0.0;
+                    for &a in &self.actives {
+                        if let Beh::ImagineBuff { imagine, strength, .. } = self.mods[self.active_pool[a].modifier].beh {
+                            if let ImagineKind::GoblinGuard { defense_down } = self.idata(imagine).kind {
+                                other = pmax(other, defense_down * strength);
+                            }
+                        }
+                    }
+                    ctx.fs.defense_down += pmax(0.0, info.special_values[refine] - other) * strength;
+                },
                 _ => {}
             }
         }
@@ -459,6 +491,17 @@ impl<'a> Sim<'a> {
                 let attached_at = self.time + self.ch.job.imagine_buff_delay;
                 self.schedule_periodic(*interval, Periodic::DenvelDrain { skill: s, token, attached_at }, None);
             }
+            ImagineKind::StreamShadow { interval, .. } => {
+                self.imagine_default_use(s, d);
+                self.st.token_counter += 1;
+                let token = self.st.token_counter;
+                let st = self.ist(s);
+                st.token = token;
+                st.count = 0.0;
+                let start = self.ch.job.imagine_buff_delay;
+                let until = self.time + start + d.duration;
+                self.schedule_periodic(*interval, Periodic::StreamBurst { skill: s, token, until }, Some(start + interval));
+            }
             ImagineKind::GensaiNappo { forms, beat, .. } => {
                 let previous = self.ist(s).last_skill;
                 let kind = previous.map(|p| self.skills[p].d.stype);
@@ -503,6 +546,7 @@ impl<'a> Sim<'a> {
                     let (ratio, fixed, cls, duration) = goblins[g];
                     let mut spec = ProcSpec::new(NAMES[g], ratio).fixed(fixed);
                     spec.weight = weight;
+                    if g != 0 { spec = spec.area(); }
                     self.imagine_proc(s, spec);
                     let e = self.buff(Beh::GoblinBuff { imagine: s, strength: weight }, cls, H_ARAW | H_AFINAL);
                     self.refresh_buff(e, duration);
@@ -621,13 +665,39 @@ impl<'a> Sim<'a> {
         if self.events.is_empty() { return false; }
         match self.idata(s).kind {
             ImagineKind::ThunderOgre { lightning, reduction, .. } => {
-                self.imagine_proc(s, ProcSpec::new("lightning", lightning).element(Elem::Thunder));
+                self.imagine_proc(s, ProcSpec::new("lightning", lightning).element(Elem::Thunder).one_target());
                 self.reduce_recast(s, reduction);
             }
-            ImagineKind::ValleyVanguard { pulse, .. } => { self.imagine_proc(s, ProcSpec::new("pulse", pulse)); }
+            ImagineKind::ValleyVanguard { pulse, .. } => { self.imagine_proc(s, ProcSpec::new("pulse", pulse).area()); }
             _ => return false,
         }
         true
+    }
+
+    /// 渓流の異影のダミーが2秒ごとに出すダメージ
+    pub fn stream_burst(&mut self, s: usize, token: u64, until: f64) -> bool {
+        if self.ist(s).token != token || self.time > until + 1e-9 { return false; }
+        let ImagineKind::StreamShadow { ratio, burst_cls, .. } = self.idata(s).kind else { return false };
+        let taken = std::mem::replace(&mut self.ist(s).count, 0.0);
+        if taken > 0.0 {
+            let e = self.spawn(burst_cls);
+            self.skills[e].flat_damage = Some(taken * ratio);
+            self.set_single_attack(e, 0.0, 0.0);
+            self.trigger_skill(e, 0.0);
+        }
+        true
+    }
+
+    /// 主対象にだけ乗る汎用ダメージ（蝕花の残影）を、ほかの敵のダメージから引く
+    pub fn main_target_adjust(&self, ctx: &Ctx, damages: &mut [f64], indices: &[usize]) {
+        let extra = ctx.fs.main_target_dmg_bonus;
+        let region = 1.0 + ctx.fs.dmg_bonus + ctx.fs.skill_dmg_bonus;
+        if extra == 0.0 || region <= 0.0 { return; }
+        let Some(target) = &self.target else { return };
+        let lead = target.alive_indices()[0];
+        for (position, &index) in indices.iter().enumerate() {
+            if index != lead { damages[position] *= (region - extra) / region; }
+        }
     }
 
     pub fn bandit_burn_tick(&mut self, s: usize) -> bool {
@@ -687,7 +757,7 @@ impl<'a> Sim<'a> {
                 if self.is_own_proc(skill, s) { return; }
                 if self.ist(s).flag {
                     self.ist(s).flag = false;
-                    self.imagine_proc(s, ProcSpec::new("burst", burst));
+                    self.imagine_proc(s, ProcSpec::new("burst", burst).area());
                 }
                 if self.is_class_skill(skill) {
                     let st = self.ist(s);
@@ -859,7 +929,24 @@ impl<'a> Sim<'a> {
                     self.imagine_proc(s, spec);
                 }
             }
-            ImagineKind::MoonAndHaze { curse, icd, curse_cls } => {
+            ImagineKind::StreamShadow { burst_cls, .. } => {
+                if self.skills[skill].cls == burst_cls || !self.imagine_effect_active(s) { return; }
+                let tag = self.target_tag(skill);
+                let sk = &self.skills[skill];
+                if (sk.flat_damage.is_some() && tag != Tag::Full) || sk.target_indices.is_some() { return; }
+                let reached = result.target_damages.as_ref().map_or(1, |d| d.len());
+                for limit in [sk.d.max_targets, ctx.attack.and_then(|a| a.max_targets)] {
+                    if let Some(l) = limit { if l <= reached { return; } }
+                }
+                if reached > 0 { self.ist(s).count += result.primary_damage() * crate::sim::extra_target_rate(tag, reached); }
+            }
+            ImagineKind::MoonAndHaze { curse, icd, curse_cls, .. } => {
+                if self.skills[skill].d.luck_effect {
+                    if let Some(a) = self.imagine_active_buff(s) {
+                        let m = self.active_pool[a].modifier;
+                        if let Beh::ImagineBuff { counts, .. } = &mut self.mods[m].beh { counts.hits += 1.0; }
+                    }
+                }
                 if self.is_own_proc(skill, s) { return; }
                 if self.lucky_events(ctx, result, |sim: &Self| sim.ikey(s, "lucky")) != 0 && self.iready(s, CD_CURSE, icd) {
                     let name = format!("{}_curse", self.ch.names.names[self.skills[s].d.name as usize]);
@@ -942,7 +1029,11 @@ impl<'a> Sim<'a> {
                 let mut counts = match self.mods[m].beh { Beh::ImagineBuff { counts, .. } => counts, _ => return };
                 let mut extend = false;
                 if counts.stacks < max { counts.stacks += 1.0; }
-                else if counts.extensions < max_ext { counts.extensions += 1.0; extend = true; }
+                else if counts.extensions < max_ext {
+                    if counts.extensions == 0.0 { counts.atk_until = self.active_pool[a].expire_time; }
+                    counts.extensions += 1.0;
+                    extend = true;
+                }
                 if let Beh::ImagineBuff { counts: c, .. } = &mut self.mods[m].beh { *c = counts; }
                 if extend {
                     let remaining = self.active_pool[a].expire_time - self.time;
@@ -953,7 +1044,7 @@ impl<'a> Sim<'a> {
                 if skill == s || !(self.is_pressed_class_skill(skill, true) || self.skills[skill].d.stype == SkillType::Imagine) { return; }
                 if self.ist(s).flag {
                     self.ist(s).flag = false;
-                    self.imagine_proc(s, ProcSpec::new("tide", extra));
+                    self.imagine_proc(s, ProcSpec::new("tide", extra).one_target());
                 }
             }
             ImagineKind::FlameHorn { uses, cooldown, active_cooldown, .. } => {

@@ -24,6 +24,8 @@ from game_data.imagines.gold import (
     Basilisk, ClockGazer, ForeignBanditChief, Gatogriff, RagingGold, Tina, VenomineNest,
 )
 from game_data.imagines.imagine import DEFAULT_REFINE, receive_active, receive_party_share
+from game_data.imagines.new_s4 import DreamHost, ValleyVanguard
+from game_data.imagines.purple import GoblinGuard
 from game_data.modules.power_cores import KiwamiLuckCrit
 from model.modifier import Modifier
 
@@ -536,6 +538,28 @@ class AllyClockGazer(AllyImagine):
     STRENGTH = 1 / ClockGazer.SELF
 
 
+class AllyValleyVanguard(AllyImagine):
+    """渓谷の尖兵: 15秒間全属性ボーナス+%（自身と同じ値）。レジストで増える分は入れていない。【スタック不可】"""
+    name = "imagine_valley_vanguard"
+    display_name = "味方のイマジン: 渓谷の尖兵"
+    IMAGINE = ValleyVanguard
+
+
+class AllyDreamHost(AllyImagine):
+    """夢現の宿主: 15秒間攻撃力+%（自身と同じ値）。使った味方のバリアは最後まで残るものとする（仮）。【スタック不可】"""
+    name = "imagine_dream_host"
+    display_name = "味方のイマジン: 夢現の宿主"
+    IMAGINE = DreamHost
+
+
+class AllyGoblinGuard(AllyImagine):
+    """ゴブリン衛士: 命中した敵の物理防御力ダウン（10秒）。敵に付く効果なので、物理のジョブなら自分の攻撃にも効く。
+    常に自分と同じ敵に当たるものとする。【スタック不可】"""
+    name = "imagine_goblin_guard"
+    display_name = "味方のイマジン: ゴブリン衛士"
+    IMAGINE = GoblinGuard
+
+
 # ---------------------------------------------------------------- 味方のモジュール
 
 class AllyKiwamiLuckCrit(Ally):
@@ -585,6 +609,9 @@ ALLY_REGISTRY = (
     AllyVenomineNest,
     AllyForeignBanditChief,
     AllyClockGazer,
+    AllyValleyVanguard,
+    AllyDreamHost,
+    AllyGoblinGuard,
     AllyKiwamiLuckCrit,
     AttackingDummy,
     RealCombat,

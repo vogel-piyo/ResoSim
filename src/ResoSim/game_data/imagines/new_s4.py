@@ -9,10 +9,12 @@ S3 のイマジンと同じく、防御・回復だけの効果（シールド�
 効果は入れていない。各クラスの docstring に、落とした効果と仮に決めたことを書く。
 """
 
-from game_data.battle_helpers import counter, lucky_events, state_of
+from engine.battle.target import extra_target_rate
+from game_data.battle_helpers import counter, lucky_events, state_of, target_state
+from game_data.imagines.gold import _StackingBuff
 from game_data.imagines.imagine import (
     ADAPTIVE_ATK_UP, GOLD, MAIN_STATS, PURPLE, RECAST_90, RECAST_120, STEP_ACTIVE,
-    STEP_DAMAGE, STEP_PASSIVE, Hit, Imagine, ImagineProc, grow, is_class_skill,
+    STEP_DAMAGE, STEP_PASSIVE, Hit, Imagine, ImagineBuff, ImagineProc, grow, is_class_skill,
     is_own_proc, is_pressed_class_skill,
 )
 from game_data.skills.skill import Attack, Skill
@@ -75,8 +77,20 @@ class _ScalingRemnant(Imagine):
 
 
 class EclipseBloomShade(_ScalingRemnant):
-    """蝕花の残影（奥義！終焉の化身）。器用さ版。器用さ90%でクラススキルのメインターゲットへのダメージ+15〜30%
-    （汎用ダメージの区分とした。仮）。"""
+    """蝕花の残影（奥義！終焉の化身）。器用さ版。器用さ90%でクラススキルのメイン対象へのダメージ+15〜30%
+    （汎用ダメージの区分とした。仮）。ほかの敵へのダメージには乗らない。"""
+
+    class Buff(ImagineBuff):
+        def adjust_target_damages(self, context, damages, indices):
+            stat = context.final_stat
+            extra = stat.main_target_dmg_bonus
+            region = 1 + stat.dmg_bonus + stat.skill_dmg_bonus
+            if not extra or region <= 0:
+                return
+            lead = context.battle_state.target.alive_indices()[0]
+            for position, index in enumerate(indices):
+                if index != lead:
+                    damages[position] *= (region - extra) / region
 
     name = "eclipse_bloom_shade"
     display_name = "蝕花の残影"
@@ -89,13 +103,15 @@ class EclipseBloomShade(_ScalingRemnant):
 
     def threshold_effect(self, context, buff):
         if is_class_skill(context.skill):
-            context.final_stat.dmg_bonus += self.value(self.CLASS_DMG) * buff.strength
+            amount = self.value(self.CLASS_DMG) * buff.strength
+            context.final_stat.dmg_bonus += amount
+            context.final_stat.main_target_dmg_bonus += amount
 
 
 class PhantomBloomWreck(_ScalingRemnant):
     """幻花の残骸。ファスト版。ファスト90%でクラススキルのリキャスト加速+15〜30%（リキャスト速度とした。仮）。
 
-    パッシブのファストの伸びは記事のとおり凸で変わらない（1万ごと+0.4%）。
+    パッシブのファストは、生のファスト1万ごとに+0.4〜1%（上限6〜15%）。
     """
 
     name = "phantom_bloom_wreck"
@@ -104,7 +120,7 @@ class PhantomBloomWreck(_ScalingRemnant):
     RAW_FIELD = "fast_raw"
     RATE_FIELD = "fast"
     BONUS_FIELD = "fast_bonus"
-    PASSIVE_PER_10K = 0.004
+    PASSIVE_PER_10K = grow(0.004, STEP_PASSIVE)
     PASSIVE_CAP = grow(0.06, STEP_PASSIVE)
     RECAST_SPEED = grow(0.15, STEP_ACTIVE)
 
@@ -125,10 +141,12 @@ class MoonCurse(ImagineProc):
 
 
 class MoonAndHaze(Imagine):
-    """陽炎＆月影。アクティブ（20秒）は幸運+5〜10%。パッシブの月影の呪いは、幸運の一撃のたびに攻撃力34〜85%の
+    """陽炎＆月影。アクティブ（20秒）は幸運+5〜10%と、幸運効果の会心率+35〜70%（幸運効果のダメージ30回ごとに
+    -5.25〜10.5%、3回まで）。パッシブの月影の呪いは、幸運の一撃のたびに攻撃力34〜85%の
     魔法ダメージ（幸運効果・必ず会心・会心ダメージ50%で固定。0.1秒に1回）。
 
-    入れていないもの: アクティブの「幸運効果発生率」とその低下（何の発生率かが分からない）、陽炎の祝福（回復）。
+    「30回」は、アクティブの間に当たった幸運効果のヒット（月影の呪いも含む）を敵の数によらず1回と数える（仮）。
+    入れていないもの: 陽炎の祝福（回復）。
     """
 
     name = "moon_and_haze"
@@ -141,8 +159,26 @@ class MoonAndHaze(Imagine):
     ACTIVE = (("luck", grow(0.05, STEP_ACTIVE)),)
     CURSE = grow(0.34, STEP_PASSIVE)
     ICD = 0.1
+    LUCK_CRIT = grow(0.35, STEP_ACTIVE)
+    LUCK_CRIT_DROP = grow(0.0525, STEP_ACTIVE)
+    HITS_PER_DROP = 30
+    MAX_DROPS = 3
+
+    class Buff(_StackingBuff):
+        pass
+
+    def active_final(self, context, buff):
+        if context.skill.luck_effect:
+            drops = min(self.MAX_DROPS, buff.hits // self.HITS_PER_DROP)
+            context.final_stat.crit += (
+                self.value(self.LUCK_CRIT) - drops * self.value(self.LUCK_CRIT_DROP)
+            ) * buff.strength
 
     def on_hit(self, context, result, simulator):
+        if context.skill.luck_effect:
+            active = self.active_buff(simulator.state)
+            if active is not None:
+                active.modifier.hits += 1
         if is_own_proc(context.skill, self):
             return
         if lucky_events(context, result, simulator, self.state_key("lucky")) and self.ready(
@@ -220,15 +256,82 @@ class Tonatiuh(Imagine):
 
 # ---------------------------------------------------------------- 金（ボス）
 
+class StreamShadowBurst(Skill):
+    """渓流の異影のダミーが周囲へ与えるダメージ（受けたダメージの一定割合。倍率の連鎖を通さない）。"""
+
+    name = "stream_shadow_burst"
+    skill_type = None
+    can_be_lucky = False
+    by_summon = True
+    target_tag = "full"     # 周囲の敵すべてに同じ値
+
+    def __init__(self, damage):
+        self.flat_damage = damage
+        self.attacks = (Attack(ratio=0.0, fixed=0.0),)
+
+
 class StreamShadow(Imagine):
-    """渓流の異影。パッシブ: 筋力/知力/敏捷+6〜15%。アクティブの木杭（受けたダメージの一定割合を周囲へ）は、
-    敵の攻撃のモデルが無いので入れていない（攻撃は無い）。"""
+    """渓流の異影。パッシブ: 筋力/知力/敏捷+6〜15%。アクティブ: 15秒間の敵対の訓練用ダミーを置き、ダミーが
+    2秒ごとに、受けたダメージの3〜6%を周囲に与える。
+
+    **仮**: ダミーは敵のすぐそばに立つもう1体の敵とみなし、範囲に届く自分の攻撃（当たる敵の数に余りのあるもの）が、
+    体数による減り方のとおりに当たる。2秒ごとに出るのは、その2秒に受けた分。ダミーが増えることで元の敵への
+    ダメージが減ることは数えない。味方の攻撃も数えない。
+    """
 
     name = "stream_shadow"
     display_name = "渓流の異影"
     rarity = GOLD
     RECAST = RECAST_120
+    DURATION = 15
     PASSIVE = ((MAIN_STATS, grow(0.06, STEP_PASSIVE)),)
+    RATIO = grow(0.03, STEP_ACTIVE)
+    INTERVAL = 2.0
+
+    class _Dummy:
+        def __init__(self):
+            self.taken = 0.0
+            self.token = None
+
+    def _dummy(self, battle_state):
+        return state_of(battle_state, self.state_key("dummy"), self._Dummy)
+
+    def on_use(self, simulator):
+        super().on_use(simulator)
+        dummy = self._dummy(simulator.state)
+        dummy.taken = 0.0
+        dummy.token = token = object()      # 置き直したら前のダミーは消える
+        season = getattr(simulator.character.job, "season", None)
+        start = getattr(season, "imagine_buff_delay", 0.0)
+        until = simulator.state.time + start + self.duration
+
+        def burst(sim):
+            if dummy.token is not token or sim.state.time > until + 1e-9:
+                return False
+            taken, dummy.taken = dummy.taken, 0.0
+            if taken > 0:
+                sim.trigger_skill(StreamShadowBurst(taken * self.value(self.RATIO)))
+            return True
+
+        simulator.schedule_periodic(self.INTERVAL, burst, delay=start + self.INTERVAL)
+
+    def on_hit(self, context, result, simulator):
+        skill = context.skill
+        if isinstance(skill, StreamShadowBurst) or not self.effect_active(simulator.state):
+            return
+        season = getattr(context.character.job, "season", None)
+        tag = season.target_tag(skill) if season is not None else skill.target_tag
+        if skill.flat_damage is not None and tag != "full":
+            return      # 実ダメージの決まった追加発動は主対象だけに当たる
+        if skill.target_indices is not None:
+            return      # 当たる敵が決まっている攻撃
+        target = target_state(context.battle_state)
+        reached = 1 if target is None or not target.multi else len(result.target_damages)
+        for limit in (skill.max_targets, context.attack.max_targets):
+            if limit is not None and limit <= reached:
+                return
+        if reached:
+            self._dummy(simulator.state).taken += result.primary_damage * extra_target_rate(tag, reached)
 
 
 class WanderingTraveler(Imagine):
@@ -258,17 +361,17 @@ class ShellCultist(Imagine):
 
 
 class ValleyVanguard(Imagine):
-    """渓谷の尖兵。アクティブ（20秒）: 属性ボーナス+3.5〜7%（全属性ボーナスとした）。パッシブ: 戦闘中2秒ごとに
+    """渓谷の尖兵。アクティブ（15秒）: 属性ボーナス+3.5〜7%（全属性ボーナスとした）。パッシブ: 戦闘中2秒ごとに
     攻撃力160〜400%の範囲物理ダメージ。
 
-    入れていないもの: レジストごとの追加（被弾・レジストのモデルが無い）、「最大20回・最大時1.2」（意味が取れない）。
+    入れていないもの: レジストごとの追加（20回まで、上限で効果×1.2。被弾・レジストのモデルが無い）。
     """
 
     name = "valley_vanguard"
     display_name = "渓谷の尖兵"
     rarity = GOLD
     RECAST = RECAST_120
-    DURATION = 20
+    DURATION = 15
     HITS = (BOSS_HIT,)
     ACTIVE = (("all_element_bonus", grow(0.035, STEP_ACTIVE)),)
     PULSE = grow(1.60, STEP_PASSIVE)
@@ -278,7 +381,7 @@ class ValleyVanguard(Imagine):
         def pulse(sim):
             if sim.events.empty():
                 return False
-            self.proc(sim, "pulse", self.value(self.PULSE))
+            self.proc(sim, "pulse", self.value(self.PULSE), target_tag="area")
             return True
 
         simulator.schedule_periodic(self.INTERVAL, pulse)

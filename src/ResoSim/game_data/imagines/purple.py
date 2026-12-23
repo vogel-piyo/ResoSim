@@ -163,6 +163,7 @@ class VoidOgre(Imagine):
     name = "void_ogre"
     display_name = "虚蝕オーガ"
     rarity = PURPLE
+    target_tag = "single"
     RECAST = 60
     HITS = (Hit(grow(4.02, STEP_DAMAGE), 36, break_value=36),)
     PASSIVE = (("hp_up", grow(0.05, STEP_PASSIVE)),)
@@ -192,6 +193,7 @@ class MightyBoar(Imagine):
     name = "mighty_boar"
     display_name = "マイティボア"
     rarity = PURPLE
+    target_tag = "single"
     RECAST = RECAST_120
     DURATION = 20
     HITS = (Hit(grow(15.0, STEP_DAMAGE), 150, break_value=200),)
@@ -206,6 +208,7 @@ class GoblinGuard(Imagine):
     name = "goblin_guard"
     display_name = "ゴブリン衛士"
     rarity = PURPLE
+    target_tag = "single"
     RECAST = RECAST_120
     DURATION = 10
     HITS = (Hit(grow(6.0, STEP_DAMAGE), 60, break_value=99),)
@@ -253,6 +256,7 @@ class Troll(Imagine):
     name = "troll"
     display_name = "トロール"
     rarity = PURPLE
+    target_tag = "single"
     RECAST = RECAST_120
     HITS = (Hit(grow(9.0, STEP_DAMAGE), 90, break_value=1500),)
 
@@ -261,6 +265,7 @@ class BanditScoutCaptain(Imagine):
     name = "bandit_scout_captain"
     display_name = "山賊の斥候隊長"
     rarity = PURPLE
+    target_tag = "single"
     RECAST = RECAST_120
     DURATION = 20
     HITS = (Hit(grow(7.5, STEP_DAMAGE), 75, break_value=100),)
@@ -286,6 +291,7 @@ class MukuWarrior(Imagine):
     name = "muku_warrior"
     display_name = "ムークウォーリアー"
     rarity = PURPLE
+    target_tag = "single"
     RECAST = RECAST_120
     DURATION = 20
     always_crit = True
@@ -311,6 +317,7 @@ class MukuSmasher(ElementBonusImagine):
     name = "muku_smasher"
     display_name = "ムークスマッシャー"
     rarity = PURPLE
+    target_tag = "single"
     HITS = (Hit(grow(9.0, STEP_DAMAGE), 90, break_value=100),)
     ELEMENT_FIELD = "thunder_element_bonus"
 
@@ -351,6 +358,7 @@ class DarkMistSwordsmanCaptain(Imagine):
     name = "dark_mist_swordsman_captain"
     display_name = "暗霧剣士の隊長"
     rarity = PURPLE
+    target_tag = "single"
     RECAST = RECAST_120
     HITS = (
         Hit(grow(0.9, STEP_DAMAGE), 9, break_value=15),
@@ -458,6 +466,7 @@ class MukuScout(Imagine):
     name = "muku_scout"
     display_name = "ムークスカウト"
     rarity = PURPLE
+    target_tag = "single"
     RECAST = RECAST_120
     DURATION = 20
     # 発動から1ヒット目まで0.87秒（実測）。1回の発動で20ヒット（実測）で、倍率は等分。

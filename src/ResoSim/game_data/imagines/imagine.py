@@ -205,11 +205,14 @@ class Hit:
     delay: float = 0
     # 発動時間に対する割合でのヒットの位置（`Attack.at`）。None なら発動の終了＋delay
     at: float | None = None
+    # 当たる敵の数の上限（`Attack.max_targets`）。None なら全員
+    max_targets: int | None = None
 
     def attack(self, refine):
         return Attack(
             ratio=pick(self.ratio, refine), fixed=self.fixed,
             delay=self.delay, break_value=self.break_value, at=self.at,
+            max_targets=self.max_targets,
         )
 
 
@@ -249,7 +252,7 @@ class ImagineProc(Skill):
 
     def __init__(self, name, ratio, fixed=0.0, count=1, interval=0.0, element=NO_ELEMENT,
                  luck_effect=False, source=None, scaling="atk", always_crit=False,
-                 can_crit=True, weight=1.0, hit_delay=0.0):
+                 can_crit=True, weight=1.0, hit_delay=0.0, target_tag="single", max_targets=None):
         self.name = name
         self.attacks = tuple(
             Attack(ratio=ratio, fixed=fixed, delay=interval * i) for i in range(count)
@@ -262,6 +265,8 @@ class ImagineProc(Skill):
         self.can_crit = can_crit
         self.damage_weight = weight
         self.hit_delay = hit_delay
+        self.target_tag = target_tag
+        self.max_targets = max_targets
 
 
 def is_own_proc(skill, imagine):
@@ -309,6 +314,9 @@ class Imagine(Skill):
     # アップ）は乗らない（S4双炎型の3分間の実測で、乗せたムークスカウトの1ヒットはほかのスキルより約11%高く、
     # 汎用の区分の+15%と合う。流星火と同じ）。イマジンの効果が撃つ追加の攻撃（`ImagineProc`）はそのまま（仮）
     by_summon = True
+    # 複数の敵へのダメージのタグ（ゲームのスキルの表示の「範囲」「単体」）。範囲のものが多いので既定は範囲で、
+    # 単体のイマジンだけが "single" を書く。実測したムークボス・イゴレウス（範囲）・ヘヴンスカイ（単体）とも合う
+    target_tag = "area"
 
     # リキャスト（チャージを持つものはチャージ時間）。凸ごとの値か1つの数
     RECAST = 0

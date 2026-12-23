@@ -215,6 +215,7 @@ pub enum Periodic {
     PainResolve,
     DenvelDrain { skill: usize, token: u64, attached_at: f64 },
     ImaginePulse { skill: usize },
+    StreamBurst { skill: usize, token: u64, until: f64 },
     BanditBurn { skill: usize },
     AllyEvery { m: usize, act: u8, slot: usize },
     AllyLater { m: usize, act: u8 },
@@ -481,7 +482,11 @@ impl<'a> Sim<'a> {
     pub fn mod_on_kill(&mut self, m: usize, ctx: &Ctx) { self.kill_hook(m, ctx) }
     pub fn mod_adjust_target_damages(&self, m: usize, ctx: &Ctx, damages: &mut [f64], indices: &[usize]) {
         if m > usize::MAX / 2 { return; }
-        if let Beh::TwinStrikerPassive = self.mods[m].beh { self.ts_adjust(ctx, damages, indices); }
+        match self.mods[m].beh {
+            Beh::TwinStrikerPassive => self.ts_adjust(ctx, damages, indices),
+            Beh::ImagineBuff { .. } => self.main_target_adjust(ctx, damages, indices),
+            _ => {}
+        }
     }
 
     // ---------------------------------------------------------------- ローテーション・周期
@@ -502,6 +507,7 @@ impl<'a> Sim<'a> {
             Periodic::PainResolve => self.pain_resolve_tick(),
             Periodic::DenvelDrain { skill, token, attached_at } => self.denvel_drain(*skill, *token, *attached_at),
             Periodic::ImaginePulse { skill } => self.imagine_pulse(*skill),
+            Periodic::StreamBurst { skill, token, until } => self.stream_burst(*skill, *token, *until),
             Periodic::BanditBurn { skill } => self.bandit_burn_tick(*skill),
             Periodic::AllyEvery { m, act, slot } => self.ally_every_tick(*m, *act, *slot),
             Periodic::AllyLater { m, act } => self.ally_later_tick(*m, *act),

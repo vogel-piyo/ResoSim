@@ -33,7 +33,7 @@ BOSS_HIT = Hit(grow(15.0, STEP_DAMAGE), 150, break_value=100)
 # ======================================================================
 class Denvel(Imagine):
     """デンヴェル。アクティブ中は0.2秒ごとに最大HPの0.1%を失う代わりに与ダメージアップ
-    （最大HP100000ごとにさらにアップ、合計に上限）。パッシブはダメージ+%。
+    （最大HP134000ごとにさらにアップ、合計に上限）。パッシブはダメージ+%。
     最終ダメージ軽減は入れていない。"""
 
     name = "denvel"
@@ -47,7 +47,7 @@ class Denvel(Imagine):
     DMG = grow(0.05, STEP_ACTIVE)
     PER_HP = grow(0.03, STEP_ACTIVE)
     CAP = grow(0.20, STEP_ACTIVE)
-    HP_STEP = 100000
+    HP_STEP = 134000   # シーズンごとに変わる
     DRAIN_INTERVAL = 0.2
     DRAIN_RATE = 0.001
 
@@ -147,7 +147,7 @@ class Igoleus(Imagine):
 class GensaiNappo(Imagine):
     """幻災ナッポ。直前に使ったスキルで効果が変わる:
 
-    形態ごとの効果は下の  に書いてある。
+    形態ごとの効果は下の `FORMS` に書いてある（マスタリースキルの後のディバインナッポだけは対象1体に当たる）。
 
     パッシブは筋力/知力/敏捷+%と、クラススキルを使うたびに共鳴スキルのリキャスト短縮
     （1秒に1回。装備しているイマジンすべて——仮）。
@@ -160,7 +160,7 @@ class GensaiNappo(Imagine):
     PASSIVE = MAIN_STATS_PASSIVE
     FORMS = {
         "storm": (Hit(grow(20.0, STEP_DAMAGE), 200, break_value=100), 0.8125),
-        "divine": (Hit(grow(60.0, STEP_DAMAGE), 600, break_value=2000), 0.6875),
+        "divine": (Hit(grow(60.0, STEP_DAMAGE), 600, break_value=2000, max_targets=1), 0.6875),
         "gale": (Hit(grow(15.0, STEP_DAMAGE), 150, break_value=100), 0.25),
         "beat": (Hit(grow(45.0, STEP_DAMAGE), 450, break_value=300), 0.0),
     }
@@ -403,7 +403,8 @@ class Lolora(Imagine):
 
 class Boyce(Imagine):
     """ボイス。攻撃力アップ（20秒）。特殊攻撃のたびに追加アップ（5スタック）、上限で攻撃速度・
-    詠唱速度のボーナス。上限の後は特殊攻撃のたびに効果時間を3秒延長（5回まで）。"""
+    詠唱速度のボーナス。上限の後は特殊攻撃のたびに速度のボーナスを3秒延長
+    （5回まで。攻撃力アップの効果時間は延びない）。"""
 
     name = "boyce"
     display_name = "ボイス"
@@ -423,13 +424,14 @@ class Boyce(Imagine):
     EXTENSION = 3.0
 
     class Buff(_StackingBuff):
-        pass
+        atk_until = None   # 攻撃力アップの切れる時刻（延長したときだけ。None ならバフと同じ）
 
     def active_raw(self, context, buff):
         stat = context.working_stat
-        add_adaptive_atk_up(
-            context, (self.value(self.ATK) + buff.stacks * self.value(self.PER_STACK)) * buff.strength
-        )
+        if buff.atk_until is None or context.battle_state.time < buff.atk_until:
+            add_adaptive_atk_up(
+                context, (self.value(self.ATK) + buff.stacks * self.value(self.PER_STACK)) * buff.strength
+            )
         if buff.stacks >= self.MAX_STACKS:
             stat.attack_speed_bonus += self.value(self.ATTACK_SPEED) * buff.strength
             stat.chant_speed_bonus += self.value(self.CHANT_SPEED) * buff.strength
@@ -445,6 +447,8 @@ class Boyce(Imagine):
             buff.stacks += 1
         elif buff.extensions < self.MAX_EXTENSIONS:
             buff.extensions += 1
+            if buff.atk_until is None:
+                buff.atk_until = active.expire_time
             self.extend_buff(simulator, active, self.EXTENSION)
 
 
@@ -629,7 +633,7 @@ class BloodBowl(Imagine):
         count = state_of(context.battle_state, self.state_key("count"), self._Count)
         if count.armed:
             count.armed = False
-            self.proc(simulator, "burst", self.value(self.BURST))
+            self.proc(simulator, "burst", self.value(self.BURST), target_tag="area")
         if is_class_skill(skill):
             count.hits += 1
             if count.hits >= self.EVERY:
@@ -652,6 +656,7 @@ class RagingGold(Imagine):
     name = "raging_gold"
     display_name = "猛る金色"
     rarity = GOLD
+    target_tag = "single"
     RECAST = RECAST_120
     DURATION = 15
     LIGHTNING = grow(0.12, STEP_DAMAGE)
@@ -853,7 +858,7 @@ class StormGoblinKing(LuckEffectImagine):
 
 class ThunderOgre(Imagine):
     """サンダーオーガ。パッシブ: 10秒ごとに落雷（雷属性物理）。落雷のたびにアクティブの
-    リキャスト-0.5秒。被ダメージによる間隔の短縮・被ダメージ減少は入れていない。
+    リキャスト-0.5〜2秒。被ダメージによる間隔の短縮・被ダメージ減少は入れていない。
     アクティブの引き寄せの時間は分からないので、ダメージはすぐに出る（仮）。"""
 
     name = "thunder_ogre"
@@ -863,7 +868,7 @@ class ThunderOgre(Imagine):
     HITS = (Hit(grow(10.5, STEP_DAMAGE), 105, break_value=100),)
     LIGHTNING = grow(0.373, STEP_PASSIVE)
     INTERVAL = 10.0
-    REDUCTION = 0.5
+    REDUCTION = (0.5, 0.5, 0.5, 1.0, 1.0, 2.0)
 
     def on_battle_start(self, simulator):
         def strike(sim):
@@ -871,8 +876,8 @@ class ThunderOgre(Imagine):
             # いれば）撃たずに止まる。撃ってから確かめると PeriodicEvent が永久に続く
             if sim.events.empty():
                 return False
-            self.proc(sim, "lightning", self.value(self.LIGHTNING), element="thunder")
-            self.reduce_recast(sim, self.REDUCTION)
+            self.proc(sim, "lightning", self.value(self.LIGHTNING), element="thunder", max_targets=1)
+            self.reduce_recast(sim, self.value(self.REDUCTION))
             return True
 
         simulator.schedule_periodic(self.INTERVAL, strike)
@@ -882,6 +887,7 @@ class HeavenSky(Imagine):
     name = "heaven_sky"
     display_name = "ヘヴンスカイ"
     rarity = GOLD
+    target_tag = "single"
     RECAST = RECAST_120
     DURATION = 20
     element = "ice"
@@ -926,7 +932,7 @@ class KingGilmy(Imagine):
         armed = state_of(simulator.state, self.state_key("armed"), lambda: [False])
         if armed[0]:
             armed[0] = False
-            self.proc(simulator, "tide", self.value(self.EXTRA))
+            self.proc(simulator, "tide", self.value(self.EXTRA), max_targets=1)
 
     def effect_active(self, battle_state):
         return False
@@ -975,11 +981,19 @@ class _StormKingBuff(_GoblinBuff):
 
 
 class _GuardDebuff(_GoblinBuff):
+    """キングゴブリンの衛士の防御力ダウン。同じ効果は1つのみ有効なので、ゴブリン衛士（自分・味方）の
+    防御力ダウンが付いていれば、それを超える分だけ足す（強い方だけが効く）。"""
+
     def modify_active_final(self, context):
-        if context.character.job.damage_type == "physical":
-            context.final_stat.defense_down += (
-                self.imagine.value(GoblinGuard.DEFENSE_DOWN) * self.strength
-            )
+        if context.character.job.damage_type != "physical":
+            return
+        other = 0.0
+        for active in context.battle_state.active_modifiers:
+            buff = active.modifier
+            if isinstance(buff, GoblinGuard.Buff):
+                other = max(other, buff.imagine.value(GoblinGuard.DEFENSE_DOWN) * buff.strength)
+        amount = self.imagine.value(GoblinGuard.DEFENSE_DOWN)
+        context.final_stat.defense_down += max(0.0, amount - other) * self.strength
 
 
 class GoblinKing(Imagine):
@@ -1036,7 +1050,8 @@ class GoblinKing(Imagine):
             if weight <= 0:
                 continue
             ratio, fixed, buff_type, duration = self.GOBLINS[goblin]
-            self.proc(simulator, goblin, self.value(ratio), fixed=fixed, weight=weight)
+            self.proc(simulator, goblin, self.value(ratio), fixed=fixed, weight=weight,
+                      target_tag="single" if goblin == "guard" else "area")
             simulator.buff_manager.refresh(buff_type(self, weight), duration)
 
     def effect_active(self, battle_state):

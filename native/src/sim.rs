@@ -315,6 +315,16 @@ pub struct TargetState {
     pub defeated: Vec<bool>,
 }
 
+/// もう1体に当たるとしたときの倍率（`target.extra_target_rate`）
+pub fn extra_target_rate(tag: Tag, reached: usize) -> f64 {
+    let more = (reached + 1).min(5);
+    match tag {
+        Tag::Full => 1.0,
+        Tag::Area => MULTI_TARGET_DAMAGE[more] / MULTI_TARGET_DAMAGE[reached.min(5)],
+        Tag::Single => { let (full, rate) = SINGLE_TARGET_FALLOFF[more]; if full >= more { 1.0 } else { rate } }
+    }
+}
+
 impl TargetState {
     pub fn new(def: TargetDef) -> Self {
         let floor = def.max_hp * def.invulnerable_ratio;
@@ -1566,7 +1576,7 @@ impl<'a> Sim<'a> {
         AttackResult { damage, critical, lucky, target_damages: None, target_indices: None }
     }
 
-    fn target_tag(&self, skill: usize) -> Tag {
+    pub fn target_tag(&self, skill: usize) -> Tag {
         let s = &self.skills[skill];
         for &(name, tag) in &self.ch.job.target_tags {
             if name == s.d.name { return tag; }

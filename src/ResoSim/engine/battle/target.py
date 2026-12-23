@@ -38,6 +38,17 @@ RANK_LABELS = {"normal": "ノーマル", "elite": "精鋭", "boss": "ボス"}
 SINGLE_TARGET_FALLOFF = {1: (1, 1.0), 2: (2, 1.0), 3: (1, 0.633), 4: (1, 0.475), 5: (1, 0.38)}
 
 
+def extra_target_rate(tag, reached):
+    """`reached` 体に当たった攻撃がもう1体にも当たるとしたときの、その1体へのダメージの倍率（主対象のダメージに対する比）。"""
+    more = min(reached + 1, MAX_TARGETS)
+    if tag == "full":
+        return 1.0
+    if tag == "area":
+        return MULTI_TARGET_DAMAGE[more] / MULTI_TARGET_DAMAGE[min(reached, MAX_TARGETS)]
+    full, rate = SINGLE_TARGET_FALLOFF[more]
+    return 1.0 if full >= more else rate
+
+
 @dataclass(frozen=True)
 class Target:
     """対象の定義（戦闘をまたいで共有してよい不変の値）。"""

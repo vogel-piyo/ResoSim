@@ -52,7 +52,10 @@ class FinalStat:
     # 全部の効果を積んで crit_up を掛けた後の会心率で、StatCalculator が dmg_crit へ足す
     # （modify_final の途中で会心率を読むと、後から足されるイグニッションなどの会心が入らない）
     crit_excess_to_dmg_crit: list = field(default_factory=list)
-    # そのうち実際に dmg_crit へ足した量（炎舞ゲージはこの分を数えない。`CrimsonGaugeConversion`）
+    # dmg_bonus に入っている分のうち、主対象（生きている先頭の敵）へのダメージにだけ乗る分。ほかの敵の
+    # ダメージからは `adjust_target_damages` で引く（イマジン「蝕花の残影」）
+    main_target_dmg_bonus: float = 0
+    # crit_excess_to_dmg_crit のうち実際に dmg_crit へ足した量（炎舞ゲージはこの分を数えない。`CrimsonGaugeConversion`）
     crit_excess_dmg_crit: float = 0
     # 「攻撃速度に応じて〜」（炎舞［集中］・炎舞エリア・迅速）。(フィールド名, しきい値, 1あたり) の並びで、
     # 「最も高い率に+X」（ファストなら攻撃速度にも届く）を足した後の general_attack_speed で、StatCalculator が

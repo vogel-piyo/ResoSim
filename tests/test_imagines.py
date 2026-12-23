@@ -12,6 +12,7 @@ import unittest
 import _bootstrap  # noqa: F401  (sys.path 設定)
 
 from engine.actions import SkillAction, WaitAction
+from engine.battle.target import Target, TargetState
 from engine.damage_calculator import DamageCalculator
 from engine.rotation.rotation import Rotation
 from engine.simulator import Simulator
@@ -292,6 +293,55 @@ class ImagineEffectTest(unittest.TestCase):
         tough, _ = final_stat(crimson_character("flame_ogre", "emerald_horn"))
         self.assertGreater(tough.hp, plain.hp)
 
+    def test_scaling_remnant_passives_grow_with_refine(self):
+        """蝕花の残影・幻花の残骸のパッシブは「1万ごとの率」も上限も凸で伸びる
+        （幻花だけ1万ごとの率が無凸の値のままだった）。"""
+        from game_data.imagines.new_s4 import EclipseBloomShade, PhantomBloomWreck
+        for imagine in (EclipseBloomShade, PhantomBloomWreck):
+            gains = []
+            for refine in range(REFINES):
+                for raw in (50_000, 1_000_000):   # 上限の手前と、上限
+                    character = crimson_character(imagine(refine), "emerald_horn")
+                    _, context = final_stat(character)
+                    setattr(context.working_stat, imagine.RAW_FIELD, raw)
+                    setattr(context.working_stat, imagine.BONUS_FIELD, 0.0)
+                    character.skill(imagine.name).modify_raw(context)
+                    gains.append(getattr(context.working_stat, imagine.BONUS_FIELD))
+            with self.subTest(imagine=imagine.name):
+                for refine, step in enumerate((1.0, 1.3, 1.6, 1.9, 2.2, 2.5)):
+                    self.assertAlmostEqual(gains[2 * refine], 5 * 0.004 * step)
+                    self.assertAlmostEqual(gains[2 * refine + 1], 0.06 * step)
+
+    def test_boyce_extends_only_the_speed_bonus(self):
+        """ボイスの延長で延びるのは攻撃速度・詠唱速度だけで、攻撃力アップは元の20秒で切れる。"""
+        character = crimson_character("boyce", "emerald_horn")
+        simulator = Simulator(character)
+        boyce = character.skill("boyce")
+        axe = character.skill("blaze_axe")
+        plain, _ = final_stat(character)
+
+        def stat():
+            context = DamageContext(
+                battle_state=simulator.state, character=character, skill=NO_SKILL, attack=None)
+            return StatCalculator().build(context)
+
+        simulator.buff_manager.refresh(type(boyce).Buff(boyce), boyce.duration)
+        for _ in range(boyce.MAX_STACKS + 1):   # 上限まで＋延長1回
+            boyce.on_cast(axe, simulator)
+        simulator.state.time = boyce.duration - 0.1
+        self.assertGreater(stat().atk, plain.atk)
+        simulator.state.time = boyce.duration + 0.1
+        self.assertAlmostEqual(stat().atk, plain.atk)
+        self.assertGreater(stat().attack_speed, plain.attack_speed)
+        self.assertAlmostEqual(
+            boyce.active_buff(simulator.state).expire_time, boyce.duration + boyce.EXTENSION)
+
+    def test_thunder_ogre_reduction_grows_with_refine(self):
+        from game_data.imagines.gold import ThunderOgre
+        self.assertEqual(
+            [ThunderOgre(r).value(ThunderOgre.REDUCTION) for r in range(REFINES)],
+            [0.5, 0.5, 0.5, 1.0, 1.0, 2.0])
+
     def test_igoleus_converts_the_final_crit_rate(self):
         """イゴレウスの「会心率60%を超えた分を会心ダメージへ」は、全部の効果を積んだ後の会心率で決まる
         （イゴレウスのバフが先に付いていて、イグニッションの会心が後から足されても入る）。"""
@@ -340,6 +390,94 @@ class ImagineEffectTest(unittest.TestCase):
             StormGoblinKing(plains=(("muku_boss", 5),))
         king = StormGoblinKing(plains=(("goblin_archer", 3),))
         self.assertEqual(king.plains, (("goblin_archer", 3),))
+
+
+class ImagineTargetTest(unittest.TestCase):
+    """複数の敵に関わる効果。"""
+
+    def _run(self, *imagines, count=5, seed=0, allies=()):
+        builder = crimson_builder()
+        for name in imagines + CRIMSON_MASTERY:
+            builder.skill(name)
+        for ally in allies:
+            builder.ally(ally)
+        simulator = Simulator(builder.build(), seed=seed, expected_damage=True,
+                              target=Target(max_hp=1e12, count=count))
+        simulator.execute_action(crimson_rotation(imagines))
+        simulator.run(until=30)
+        return simulator
+
+    def test_area_imagines_hit_everyone_equally(self):
+        """範囲のイマジンは5体に71.8%ずつ、単体のイマジンは1体に100%・残りに38%。"""
+        for name, factor in (("lolora", 5 * 0.718), ("muku_warrior", 1 + 4 * 0.38)):
+            with self.subTest(imagine=name):
+                skill = crimson_character(name, "emerald_horn").skill(name)
+                state = TargetState(Target(max_hp=1e12, count=5))
+                self.assertAlmostEqual(sum(state.spread(1.0, skill)), factor)
+
+    def test_eclipse_bonus_only_reaches_the_main_target(self):
+        from game_data.imagines.new_s4 import EclipseBloomShade
+        character = crimson_character("eclipse_bloom_shade", "emerald_horn")
+        simulator = Simulator(character, target=Target(max_hp=1e12, count=3))
+        shade = character.skill("eclipse_bloom_shade")
+        context = DamageContext(battle_state=simulator.state, character=character,
+                                skill=character.skill("burning_cross"), attack=None)
+        StatCalculator().build(context)
+        buff = EclipseBloomShade.Buff(shade)
+        damages = [100.0, 100.0, 100.0]
+        buff.adjust_target_damages(context, damages, [0, 1, 2])
+        self.assertEqual(damages, [100.0] * 3)      # 90%に届いていなければ変わらない
+        region = 1 + context.final_stat.dmg_bonus + context.final_stat.skill_dmg_bonus
+        shade.threshold_effect(context, buff)
+        damages = [100.0 * (region + 0.30)] * 3
+        buff.adjust_target_damages(context, damages, [0, 1, 2])
+        self.assertAlmostEqual(damages[0], 100 * (region + 0.30))
+        self.assertAlmostEqual(damages[1], 100 * region)
+        self.assertAlmostEqual(damages[2], 100 * region)
+
+    def test_moon_and_haze_luck_effect_crit_drops_every_30_hits(self):
+        character = crimson_character("moon_and_haze", "goblin_archer")
+        moon = character.skill("moon_and_haze")
+        buff = type(moon).Buff(moon)
+        proc = ImagineProc("x", 1.0, luck_effect=True)
+        plain, _ = final_stat(character, skill=proc)
+        for hits, expected in ((0, 0.70), (29, 0.70), (30, 0.595), (90, 0.385), (300, 0.385)):
+            buff.hits = hits
+            boosted, _ = final_stat(character, skill=proc, active=[(buff, 20)])
+            self.assertAlmostEqual(boosted.crit - plain.crit, expected)
+        other, _ = final_stat(character)
+        same, _ = final_stat(character, active=[(buff, 20)])
+        self.assertAlmostEqual(same.crit, other.crit)   # 幸運効果でない攻撃には乗らない
+
+    def test_stream_shadow_dummy_returns_a_share_of_the_damage(self):
+        """ダミーのダメージは、置いてある間の合計の6%を超えず、7回まで。"""
+        simulator = self._run("stream_shadow", "emerald_horn", count=1)
+        burst = simulator.result.skill_damage["stream_shadow_burst"]
+        self.assertGreater(burst, 0)
+        self.assertLess(burst, 0.06 * (simulator.result.total_damage - burst))
+
+    def test_goblin_guard_defense_down_does_not_stack(self):
+        """キングゴブリンの衛士とゴブリン衛士の防御力ダウンは、強い方だけが効く（付いた順によらない）。"""
+        from game_data.imagines.gold import GoblinKing, _GuardDebuff
+        from game_data.imagines.purple import GoblinGuard
+        character = crimson_character("lolora", "emerald_horn")
+
+        def down(*buffs):
+            return final_stat(character, active=[(b, 10) for b in buffs])[0].defense_down
+
+        for king, guard, expected in ((5, 5, 2000), (5, 0, 2000), (0, 5, 2000), (0, 0, 1000)):
+            with self.subTest(king=king, guard=guard):
+                a, b = _GuardDebuff(GoblinKing(king)), GoblinGuard.Buff(GoblinGuard(guard))
+                self.assertAlmostEqual(down(a, b), expected)
+                self.assertAlmostEqual(down(b, a), expected)
+        self.assertAlmostEqual(down(_GuardDebuff(GoblinKing(5))), 2000)
+
+    def test_party_imagines_reach_the_player(self):
+        plain = self._run("lolora", "emerald_horn").result.total_damage
+        for ally in ("imagine_valley_vanguard", "imagine_dream_host", "imagine_goblin_guard"):
+            with self.subTest(ally=ally):
+                boosted = self._run("lolora", "emerald_horn", allies=(ally,)).result.total_damage
+                self.assertGreater(boosted, plain)
 
 
 class ImagineOptimizerTest(unittest.TestCase):

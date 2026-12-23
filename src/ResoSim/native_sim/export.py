@@ -188,7 +188,7 @@ def _extra_classes():
         rain.Lingering, rain.Gale, rain.Specialist, rain.Volley, rain.Raid, rain.ChasingArrows,
         battle_will.WillShock, battle_will.TenfoldRoar, battle_will.SixfoldQuake, illusion_collapse.IllusionImpact,
         illusion_collapse.ErosionBuff, imagine_manifest.BurstBuff,
-        imagine.ImagineProc, new_s4.MoonCurse, new_s4.TonatiuhEcho, gold.StormGoblinKing, purple.GoblinGuard,
+        imagine.ImagineProc, new_s4.MoonCurse, new_s4.TonatiuhEcho, new_s4.StreamShadowBurst, gold.StormGoblinKing, purple.GoblinGuard,
         allies.InfiniteThoughtLateChant.LateChantDouble, allies.BeatPerformerResonance.ResonanceDouble,
         allies.BeatPerformerResonance.ResonanceOverload, allies.BeatPerformerFinale.FinaleBuff,
         # 双炎型

@@ -83,7 +83,7 @@ fn expected_hooks(behaviour: &str) -> Option<&'static [&'static str]> {
         "Predator" => &["modify_raw", "modify_final", "modify_settled", "on_hit", "on_use"],
         "MukuScout" | "Igoleus" | "BloodBowl" | "Olvera" | "Lolora" | "Farfalla" | "RagingGold"
         | "ForeignBanditChief" | "StormGoblinKing" | "GoblinWarlord" | "KillerCrabSpider" | "GoblinArcher"
-        | "MukuWarrior" | "GilmyHunter" | "TrickElder" | "EvilHealer" | "KokuraiCommander" | "MoonAndHaze"
+        | "MukuWarrior" | "GilmyHunter" | "TrickElder" | "EvilHealer" | "KokuraiCommander" | "MoonAndHaze" | "StreamShadow"
             => &["modify_raw", "modify_final", "on_hit", "on_use"],
         "GensaiNappo" => &["modify_raw", "modify_final", "on_cast", "attacks_for", "on_use"],
         "FrenziedOverlord" | "Boyce" | "DeepGreenFang" | "DarkMistSwordsmanCaptain" | "DarkRiverFin"
@@ -94,7 +94,7 @@ fn expected_hooks(behaviour: &str) -> Option<&'static [&'static str]> {
         "CabbageCruel" => &["modify_raw", "modify_final", "on_hit", "attacks_for", "on_use"],
         "KokuraiVanguardCaptain" => &["modify_raw", "modify_final", "on_cast", "attacks_for", "on_use"],
         "ValleyHunter" => &["modify_raw", "modify_final", "on_cast", "can_use", "on_use"],
-        "ImagineProc" | "TonatiuhEcho" => &[],
+        "ImagineProc" | "TonatiuhEcho" | "StreamShadowBurst" => &[],
         "MoonCurse" => &["modify_settled"],
         // 双炎型（`formless.rs`）
         "FormlessRank" => &["modify_raw", "modify_final", "on_hit", "on_cast"],
@@ -154,7 +154,7 @@ const IMAGINE_BEHAVIOURS: &[&str] = &[
     "Imagine", "ElementBonusImagine", "Denvel", "GoblinKing", "Dogolman", "GoblinGuard", "EclipseBloomShade",
     "PhantomBloomWreck", "MukuScout", "Igoleus", "Predator", "BloodBowl", "Olvera", "Lolora", "Farfalla", "RagingGold",
     "ForeignBanditChief", "StormGoblinKing", "GoblinWarlord", "KillerCrabSpider", "GoblinArcher", "MukuWarrior",
-    "GilmyHunter", "TrickElder", "EvilHealer", "KokuraiCommander", "MoonAndHaze", "GensaiNappo", "FrenziedOverlord",
+    "GilmyHunter", "TrickElder", "EvilHealer", "KokuraiCommander", "MoonAndHaze", "StreamShadow", "GensaiNappo", "FrenziedOverlord",
     "Boyce", "DeepGreenFang", "DarkMistSwordsmanCaptain", "DarkRiverFin", "ThunderOgre", "ValleyVanguard", "KingGilmy",
     "FlameHorn", "Tonatiuh", "VoidOgre", "CabbageCruel", "KokuraiVanguardCaptain", "ValleyHunter",
 ];
@@ -262,7 +262,7 @@ impl<'j> Loader<'j> {
             "IllusionImpact" => SBeh::IllusionImpact,
             "ImagineProc" => SBeh::ImagineProc { source: NO_NAME },
             "MoonCurse" => SBeh::MoonCurse { source: NO_NAME },
-            "TonatiuhEcho" => SBeh::Plain,
+            "TonatiuhEcho" | "StreamShadowBurst" => SBeh::Plain,
             "SpiralBlow" => SBeh::SpiralBlow,
             "CrimsonBlow" | "CrimsonBlowStage2" => SBeh::CrimsonBlow,
             "EnergyReflux" => SBeh::EnergyReflux,
@@ -288,7 +288,7 @@ impl<'j> Loader<'j> {
         let buff_cls = self.classes.intern(&buff);
         let buff_info = self.classes.info.get(&buff_cls).cloned().ok_or_else(|| Unsupported(format!("Buff のクラス: {buff}")))?;
         let buff_beh = short(&buff_info.behaviour).to_string();
-        if !["ImagineBuff", "_StackingBuff", "Lolora.Buff", "RagingGold.Buff"].contains(&buff_beh.as_str()) {
+        if !["ImagineBuff", "_StackingBuff", "Lolora.Buff", "RagingGold.Buff", "EclipseBloomShade.Buff"].contains(&buff_beh.as_str()) {
             return unsupported(format!("イマジンのバフ: {buff_beh}"));
         }
         let buff_hooks = hook_bits(&buff_info.hooks);
@@ -300,7 +300,8 @@ impl<'j> Loader<'j> {
         }
         let attack_of = |h: &Value| -> Attack {
             let ratio = match &h["ratio"] { Value::Array(a) => vnum(&a[refine]), v => vnum(v) };
-            Attack { ratio, fixed: vnum(&h["fixed"]), delay: num(&h["delay"]).unwrap_or(0.0), at: num(&h["at"]), max_targets: None, tag: 0 }
+            Attack { ratio, fixed: vnum(&h["fixed"]), delay: num(&h["delay"]).unwrap_or(0.0), at: num(&h["at"]),
+                     max_targets: num(&h["max_targets"]).map(|x| x as usize), tag: 0 }
         };
         let elem = |e: &str| Some(Elem::parse(e));
         let kind = match behaviour {
@@ -392,7 +393,10 @@ impl<'j> Loader<'j> {
                     class_dmg: if eclipse { val("CLASS_DMG") } else { 0.0 }, recast: if eclipse { 0.0 } else { val("RECAST_SPEED") },
                 }
             }
-            "MoonAndHaze" => ImagineKind::MoonAndHaze { curse: val("CURSE"), icd: val("ICD"), curse_cls: self.class_id("MoonCurse") },
+            "MoonAndHaze" => ImagineKind::MoonAndHaze { curse: val("CURSE"), icd: val("ICD"), curse_cls: self.class_id("MoonCurse"),
+                                                        luck_crit: val("LUCK_CRIT"), drop: val("LUCK_CRIT_DROP"),
+                                                        per_drop: val("HITS_PER_DROP"), max_drops: val("MAX_DROPS") },
+            "StreamShadow" => ImagineKind::StreamShadow { ratio: val("RATIO"), interval: val("INTERVAL"), burst_cls: self.class_id("StreamShadowBurst") },
             "Tonatiuh" => ImagineKind::Tonatiuh { echo: val("ECHO"), crit_damage: val("CRIT_DAMAGE"), max: val("MAX_STACKS"),
                                                   duration: val("STACK_DURATION"), echo_cls: self.class_id("TonatiuhEcho") },
             "ValleyVanguard" => ImagineKind::ValleyVanguard { pulse: val("PULSE"), interval: val("INTERVAL") },
@@ -829,7 +833,8 @@ pub fn load(text: &str) -> Res<Character> {
                           ("WrathAxeStage4", c.wrath_follow[2]), ("WillShock", c.will_shock),
                           ("TenfoldRoar", c.tenfold_roar), ("IllusionImpact", c.illusion_impact),
                           ("ImagineProc", c.imagine_proc), ("MoonCurse", ld.class_id("MoonCurse")),
-                          ("TonatiuhEcho", ld.class_id("TonatiuhEcho"))] {
+                          ("TonatiuhEcho", ld.class_id("TonatiuhEcho")),
+                          ("StreamShadowBurst", ld.class_id("StreamShadowBurst"))] {
         let t = ld.template(suffix)?;
         cc.templates.insert(cls, t);
     }

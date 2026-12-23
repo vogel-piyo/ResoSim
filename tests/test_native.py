@@ -147,6 +147,21 @@ class NativeMatchesPythonTest(unittest.TestCase):
         steps = script.steps[:script.loop_from + 1] + extra + script.steps[script.loop_from + 1:]
         self.assert_same(spec.with_(rotation=script.replace_steps(steps)))
 
+    def test_imagines_with_multi_target_effects(self):
+        """複数の敵で変わるイマジンの効果（主対象だけのダメージ・ダミー・幸運効果の会心率）と味方のイマジン。"""
+        spec = start_spec()
+        for pair in (("eclipse_bloom_shade", "stream_shadow"), ("moon_and_haze", "goblin_archer")):
+            with self.subTest(imagines=pair):
+                self.assert_same(spec.with_(
+                    skills=pair + spec.skills[2:], battle=(("target", "dummies5"),),
+                    allies=("imagine_valley_vanguard", "imagine_dream_host", "imagine_goblin_guard")))
+
+    def test_goblin_guard_defense_down_does_not_stack(self):
+        spec = start_spec()
+        spec = spec.with_(skills=("goblin_king:3", "goblin_guard:2") + spec.skills[2:])
+        self.assert_same(spec)
+        self.assert_same(spec.with_(allies=("imagine_goblin_guard:refine=1:interval=15",)))
+
     def test_ally_imagine_shares_state_with_own_imagine(self):
         spec = _with_imagines(start_spec(), ["raging_gold", "foreign_bandit_chief"])
         self.assert_same(spec.with_(allies=("imagine_raging_gold", "imagine_foreign_bandit_chief")))
