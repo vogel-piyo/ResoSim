@@ -12,6 +12,7 @@
 出力の中身:
 
 - `index.html`・`app.js`・`build.js`・`style.css` … exe と同じ画面（`index.html` にだけ手を入れる）
+- `card.png` … URL を X などに貼ったときに出る画像
 - `backend.js`・`worker.mjs`・`runtime.mjs` … サーバーの代わり（`web/`）
 - `app.zip` … Python のソース、`resosim.wasm` … Rust の戦闘、`pyodide-<版>/` … Python 本体
 - `LICENSES.txt` … 同梱するもののライセンス。Pyodide に入っている部品の文は `web/licenses/`（`PYODIDE_LICENSES`）、
@@ -34,6 +35,7 @@ import sys
 import tarfile
 import urllib.request
 import zipfile
+from html import escape as html_escape
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -47,8 +49,15 @@ PYODIDE_URL = f"https://registry.npmjs.org/pyodide/-/pyodide-{PYODIDE_VERSION}.t
 PYODIDE_SHA512 = "74Wq1kXOC+CCEzAfxuRAO701nAcCMLjf8NrwvWpu8S41dVMXwXmLQ05dYB+F4e46AdnGo0oq7YHSVUpHsoarLQ=="
 PYODIDE_FILES = ("pyodide.mjs", "pyodide.asm.mjs", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json")
 
-WEB_FILES = ("backend.js", "worker.mjs", "runtime.mjs")
+WEB_FILES = ("backend.js", "worker.mjs", "runtime.mjs", "card.png")
 STATIC_FILES = ("app.js", "build.js", "style.css")
+
+# URL を X・Discord などに貼ったときに出るカード（`card_tags`）。画像は `web/card.png`（元は `web/card.html`）。
+# 画像と URL は、読みに来る側が相対の参照を解決しないので、公開する場所の URL で書く
+SITE_URL = "https://vogel-piyo.github.io/ResoSim/"
+CARD_TITLE = "ResoSim - スタレゾのビルドのダメージ計算と最適化"
+CARD_DESCRIPTION = ("「ブループロトコル：スターレゾナンス」のビルドを組み、与ダメージの計算とビルド・ローテーションの最適化ができる"
+                    "非公式ツールです。ツインストライカーの炎舞型・双炎型に対応しています。インストールは要りません。")
 
 PYTHON_VERSION, EMSCRIPTEN_VERSION = "3.14.2", "5.0.3"
 
@@ -152,14 +161,28 @@ def app_zip():
     return out.getvalue()
 
 
-def web_index(html, version, pyodide_dir):
-    """exe と同じ `index.html` を Web 版にする（印を付け、サーバーの代わりを先に読み、参照に版を付ける）。"""
+def card_tags(image_version):
+    """URL を貼ったときのカードと、検索結果の説明になる `<meta>`。画像を替えたら URL も変わる（`?v=`。覚えられた古い画像が残らないように）。"""
+    tags = [("name", "description", CARD_DESCRIPTION),
+            ("property", "og:type", "website"), ("property", "og:site_name", "ResoSim"), ("property", "og:locale", "ja_JP"),
+            ("property", "og:url", SITE_URL), ("property", "og:title", CARD_TITLE),
+            ("property", "og:description", CARD_DESCRIPTION),
+            ("property", "og:image", f"{SITE_URL}card.png?v={image_version}"),
+            ("property", "og:image:width", "1200"), ("property", "og:image:height", "630"),
+            ("property", "og:image:alt", CARD_TITLE),
+            ("name", "twitter:card", "summary_large_image")]
+    return "".join(f'<meta {kind}="{key}" content="{html_escape(value)}">\n' for kind, key, value in tags)
+
+
+def web_index(html, version, pyodide_dir, image_version):
+    """exe と同じ `index.html` を Web 版にする（印とカードを付け、サーバーの代わりを先に読み、参照に版を付ける）。"""
     def replace(text, old, new):
         if text.count(old) != 1:
             raise SystemExit(f"index.html に {old!r} が1つだけある前提が崩れています")
         return text.replace(old, new)
 
     html = replace(html, '<html lang="ja">', '<html lang="ja" data-web="1">')
+    html = replace(html, "<title>ResoSim</title>\n", f"<title>{html_escape(CARD_TITLE)}</title>\n{card_tags(image_version)}")
     html = replace(html, 'href="style.css"', f'href="style.css?v={version}"')
     html = replace(
         html, '<script src="app.js">',
@@ -179,7 +202,8 @@ def assemble(output, wasm, pyodide, rust=""):
     for name in sorted(files):
         digest.update(name.encode() + b"\0" + files[name])
     pyodide_dir = f"pyodide-{PYODIDE_VERSION}"
-    files["index.html"] = web_index(index, digest.hexdigest()[:12], pyodide_dir).encode("utf-8")
+    files["index.html"] = web_index(index, digest.hexdigest()[:12], pyodide_dir,
+                                    hashlib.sha256(files["card.png"]).hexdigest()[:12]).encode("utf-8")
     # BOM つき: 文字コードを付けずに配信されると、ブラウザが推測を誤って日本語が化ける
     files["LICENSES.txt"] = licenses(rust).encode("utf-8-sig")
     files.update({f"{pyodide_dir}/{name}": data for name, data in pyodide.items()})

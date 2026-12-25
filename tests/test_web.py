@@ -8,6 +8,8 @@ import contextlib
 import dataclasses
 import io
 import json
+import re
+import struct
 import sys
 import tempfile
 import threading
@@ -292,6 +294,15 @@ class BuildWebTest(unittest.TestCase):
             self.assertIn('data-web="1"', index)
             self.assertLess(index.index("backend.js?v="), index.index("app.js?v="))
             self.assertNotIn('="/', index)   # サブパス（/ResoSim/）に置くので絶対パスで参照しない
+            # URL を貼ったときのカード: 画像は公開する場所の絶対 URL で、書いた大きさの PNG が置かれる
+            meta = dict(re.findall(r'<meta (?:name|property)="([^"]+)" content="([^"]*)">', index))
+            self.assertEqual(meta["twitter:card"], "summary_large_image")
+            self.assertTrue(meta["og:image"].startswith(f"{build_web.SITE_URL}card.png?v="))
+            image = (output / "card.png").read_bytes()
+            self.assertEqual(image[:8], b"\x89PNG\r\n\x1a\n")
+            self.assertEqual(struct.unpack(">II", image[16:24]), (int(meta["og:image:width"]), int(meta["og:image:height"])))
+            for key in ("description", "og:title", "og:description", "og:url"):
+                self.assertTrue(meta[key], key)
             names = zipfile.ZipFile(io.BytesIO((output / "app.zip").read_bytes())).namelist()
             self.assertIn("webapp/web_backend.py", names)
             self.assertFalse([n for n in names if n.startswith("webapp/static") or "__pycache__" in n])
