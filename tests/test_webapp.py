@@ -24,6 +24,7 @@ import urllib.request
 from pathlib import Path
 
 import _bootstrap  # noqa: F401  (sys.path 設定)
+from version import VERSION
 from webapp import builds, conditions, paths, service, timeline
 from webapp.modules import InventoryStore
 from webapp.jobs import JobError, JobManager
@@ -386,6 +387,7 @@ class JobManagerTest(unittest.TestCase):
         done = wait_finished(jobs, meta["id"])
         self.assertEqual(done["status"], "succeeded")
         self.assertEqual(done["returncode"], 0)
+        self.assertEqual(done["version"], VERSION)
         text, offset = jobs.read_log(meta["id"])
         self.assertIn("start optimize preset_x", text)
         self.assertEqual(jobs.read_log(meta["id"], offset), ("", offset))

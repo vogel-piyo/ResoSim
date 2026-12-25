@@ -70,11 +70,14 @@ def make_candidates(count, kinds, rng):
 
     def battle(spec):
         options = [
-            (("target", "dummy"),), (("target", "dummy5"),), (("target", "dummy_attacking"),),
+            (("target", "dummy"),), (("target", "dummies5"),), (("target", "dummy_attacking"),),
             (("target", "enemy"), ("rank", rng.choice(["normal", "elite", "boss"])),
-             ("count", rng.randint(1, 5)), ("hp", rng.choice([1e6, 5e7, 3e8])), ("adaptability", 0.5)),
+             ("count", rng.randint(1, 5)), ("max_hp", rng.choice([1e6, 5e7, 3e8])), ("adaptability", 0.5)),
             (("duration", rng.choice([60, 120])),),
             (("start_crimson_gauge", rng.choice([0.0, 0.5, 0.95])), ("start_frame_energy", rng.choice([0.0, 1.0]))),
+            (("unity", 1),),
+            (("vow", rng.choice(["crit", "fast", "luck", "mastery", "versatility"])), ("vow_level", rng.randint(1, 6)),
+             ("unity", rng.randint(0, 1))),
             (("start_formless_rank", rng.choice([1 / 6, 0.5, 1.0])),),
         ]
         from optimizer.battle import normalize

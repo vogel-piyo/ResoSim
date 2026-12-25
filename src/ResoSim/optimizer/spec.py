@@ -19,7 +19,8 @@ from game_data.equipment.equipment_set import equipment_set
 from game_data.factors.factor_build import FactorBuild
 from game_data.imagines.registry import imagine_name
 from optimizer.battle import (
-    condition as battle_condition, duration as battle_duration, setup as battle_setup,
+    condition as battle_condition, duration as battle_duration,
+    party_effects as battle_party_effects, setup as battle_setup,
     target as battle_target,
 )
 
@@ -124,7 +125,17 @@ class BuildSpec:
         self.__dict__.update(state)
 
     def __getstate__(self):
-        return {**self.__dict__, OATH_ENDURANCE_KEY: True}
+        state = {**self.__dict__, OATH_ENDURANCE_KEY: True}
+        state.pop("_hash", None)   # 文字列のハッシュはプロセスごとに違う
+        return state
+
+    def __hash__(self):
+        # 最適化は同じ候補を何度も辞書で引くので、1度だけ求める
+        value = self.__dict__.get("_hash")
+        if value is None:
+            value = hash(tuple(getattr(self, name) for name in self.__dataclass_fields__))
+            object.__setattr__(self, "_hash", value)
+        return value
 
     @property
     def imagines(self):
@@ -356,6 +367,8 @@ def build_character(spec):
         # 味方のバフの欄に戦闘の状況を自分で書いてあれば、そちらを優先する
         if not any(isinstance(make_ally(name), BattleCondition) for name in spec.allies):
             builder.ally(condition)
+    for effect in battle_party_effects(spec):
+        builder.ally(effect)
     return builder.build()
 
 

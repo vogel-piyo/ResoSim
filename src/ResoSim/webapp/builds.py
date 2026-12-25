@@ -14,6 +14,7 @@
 """
 
 import json
+import math
 import os
 import re
 import sys
@@ -598,6 +599,29 @@ def saved_build(store, build_id):
     return record
 
 
+def open_record(record):
+    """ファイル・共有の URL のビルド（保存したビルドのファイルと同じ形）を確かめて、画面に渡す形にする。
+
+    読むのは名前・ビルド・プリセットだけ（保存した条件の id はそのパソコンだけのもの）。今の版に無いものを含めば ValueError。
+    """
+    from optimizer.presets import PRESETS
+
+    spec = record.get("spec")
+    if not isinstance(spec, dict):
+        raise ValueError("ResoSim のビルドのファイルではありません")
+    try:
+        spec_from_json(spec)
+        spec = with_module_items(spec)
+    except (KeyError, TypeError, AttributeError, IndexError) as error:
+        raise ValueError(f"ビルドの形が正しくありません（{type(error).__name__}: {error}）") from None
+    name, preset = record.get("name"), record.get("preset")
+    return {
+        "name": name[:200] if isinstance(name, str) else "", "spec": spec,
+        "preset": preset if isinstance(preset, str) and preset in PRESETS else None,
+        "measured": _valid_measurement(record.get("measured")),
+    }
+
+
 def _module_conditions():
     from webapp.service import module_conditions
 
@@ -1170,6 +1194,83 @@ def simulate(data, runs=32, pool=None, baseline=None):
 
 
 # ---------------------------------------------------------------------------
+# 保存したときの計算の記録（版が変わって計算の結果が変わったことに気づけるように）
+# ---------------------------------------------------------------------------
+# 同じ seed なら同じ値になる（DLL・WASM・Python でも同じ）ので、測り直した値が違えば計算が変わっている。
+
+MEASURE_RUNS = 64          # 画面の「平均ダメージを測る」の既定と同じ本数（同じ数字が出る）
+SLOW_MEASURE_RUNS = 8      # Rust の戦闘で回せないビルド
+SAME_VALUE = 1e-9          # これより小さい差（足す順番による最後の桁のずれ）は同じとみなす
+
+
+def _measurement(data, runs):
+    from version import VERSION
+
+    _check_runnable(spec_from_json(data))
+    result = _simulate_chunk(data, range(runs))
+    return {"version": VERSION, "runs": runs, "mean": result["mean"], "skills": dict(result["skill_damage"])}
+
+
+def measure_build(data):
+    """今の版で測った記録（版・本数・平均・スキル別のダメージ）。測れないビルドなら None。"""
+    from native_sim.runner import run_detail_native
+
+    try:
+        fast = run_detail_native(spec_from_json(data), (0,)) is not None
+        return _measurement(data, MEASURE_RUNS if fast else SLOW_MEASURE_RUNS)
+    except Exception:   # 組みかけのビルドも保存・書き出しはできる
+        return None
+
+
+def _valid_measurement(measured):
+    """ファイル・URL から読んだ記録を確かめる（形が違えば None＝記録なし）。"""
+    def number(value):
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
+
+    if not isinstance(measured, dict):
+        return None
+    version, runs, mean, skills = (measured.get(key) for key in ("version", "runs", "mean", "skills"))
+    if not (isinstance(version, str) and re.fullmatch(r"[0-9A-Za-z.+-]{1,20}", version)
+            and type(runs) is int and 1 <= runs <= MEASURE_RUNS and number(mean) and mean > 0
+            and isinstance(skills, dict) and len(skills) <= 200 and all(number(v) for v in skills.values())):
+        return None
+    return {"version": version, "runs": runs, "mean": mean, "skills": skills}
+
+
+def check_measurement(data, measured):
+    """保存したときの記録 `measured` と、同じ seed で今測った値を比べる。
+
+    `status` は same（同じ）・changed（変わった）・failed（今の版では計算できない）・unrecorded（記録が無い）。
+    """
+    from optimizer.report import skill_display_name
+    from version import VERSION
+
+    before = _valid_measurement(measured)
+    if before is None:
+        return {"status": "unrecorded", "version": VERSION}
+    result = {"before": {k: before[k] for k in ("version", "runs", "mean")}, "version": VERSION}
+    try:
+        after = _measurement(data, before["runs"])
+    except Exception as error:   # 規則が変わって組めなくなった・無くなったものを使っている
+        return {**result, "status": "failed", "error": str(error) or type(error).__name__}
+
+    def differs(a, b):
+        return abs(a - b) > SAME_VALUE * before["mean"]
+
+    skills = [
+        {"name": EXTRA_SKILL_NAMES.get(name) or skill_display_name(name), "before": a, "after": b}
+        for name in ({**before["skills"], **after["skills"]} if before["skills"] else ())   # 共有の URL は合計だけ
+        for a, b in [(before["skills"].get(name, 0.0), after["skills"].get(name, 0.0))] if differs(a, b)
+    ]
+    changed = bool(skills) or differs(before["mean"], after["mean"])
+    return {
+        **result, "status": "changed" if changed else "same", "mean": after["mean"],
+        "gain": after["mean"] / before["mean"] - 1,
+        "skills": sorted(skills, key=lambda row: -abs(row["after"] - row["before"])),
+    }
+
+
+# ---------------------------------------------------------------------------
 # 2つのビルドの違い（最適化の出発点と結果など）
 # ---------------------------------------------------------------------------
 
@@ -1452,8 +1553,8 @@ class BuildStore:
             raise ValueError(f"ビルドが見つかりません: {build_id}")
         return json.loads(read_text_retrying(path))
 
-    def save(self, name, spec, preset=None, build_id=None, condition=None):
-        """`preset` はビルドの最適化の条件の元のプリセット、`condition` は保存した条件を選んだときそのキー（"cond:<id>"）。"""
+    def save(self, name, spec, preset=None, build_id=None, condition=None, measured=None):
+        """`measured` は保存したときの計算の記録（`measure_build`）。`preset` はビルドの最適化の条件の元のプリセット、`condition` は保存した条件を選んだときそのキー（"cond:<id>"）。"""
         spec_from_json(spec)   # 形を確かめる
         if condition is not None and not re.fullmatch(r"cond:[A-Za-z0-9_-]{1,64}", str(condition)):
             raise ValueError("最適化の条件のキーが正しくありません")
@@ -1462,9 +1563,22 @@ class BuildStore:
         record = {"name": name or build_id, "saved": time.time(), "preset": preset, "spec": spec}
         if condition is not None:
             record["condition"] = condition
-        path = self._path(build_id)
-        write_text_atomic(path, json.dumps(record, ensure_ascii=False, indent=2))
+        if measured is not None:
+            record["measured"] = measured
+        self._write(build_id, record)
         return {"id": build_id, **record}
+
+    def _write(self, build_id, record):
+        write_text_atomic(self._path(build_id), json.dumps(record, ensure_ascii=False, indent=2))
+
+    def update_measured(self, build_id):
+        """保存したビルドの計算の記録を、今の版で測ったものにする（ビルドはそのまま）。"""
+        record = self.load(build_id)
+        measured = measure_build(record["spec"])
+        if measured is None:
+            raise ValueError("今の版では計算できないビルドです")
+        self._write(build_id, {**record, "measured": measured})
+        return measured
 
     def delete(self, build_id):
         path = self._path(build_id)

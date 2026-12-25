@@ -43,7 +43,7 @@ def main(argv):
     from game_data.modules.inventory import load_inventory
     from optimizer.evaluator import Evaluator
     from optimizer.module_search import (
-        combo_score, cross_conditions, format_cross, format_search, race_combos, search,
+        combo_score, cross_conditions, format_cross, format_search, race_combos, search_with_log,
     )
     from optimizer.module_values import CONDITIONS, format_table, measure
     from optimizer.presets import PRESETS
@@ -121,13 +121,24 @@ def main(argv):
     winners = []
     records = []
     with Evaluator(workers=workers, log=print) as evaluator:
+        tables = {}
         for name, spec in specs.items():
             print(f"[{labels[name]}]")
-            table = measure(
+            tables[name] = measure(
                 evaluator, spec, runs=runs,
                 cores=None if cores is None else tuple(cores.split(",")),
                 log=print,
             )
+        combos_of = {}
+        if items:
+            # 手持ちからの探索はシミュレーションと同じくらいかかるので、状況ごとの探索を並列に回す
+            print("[手持ちから一式を探す]")
+            found = evaluator.map(search_with_log, [(table, items, top) for table in tables.values()])
+            for name, (combos_of[name], lines) in zip(tables, found):
+                for line in lines:
+                    print(f"{line}（{labels[name]}）")
+        for name, spec in specs.items():
+            table = tables[name]
             section = (
                 f"■ {labels[name]}（条件: {', '.join(spec.allies) if spec.allies else 'なし'}）\n\n"
                 + format_table(table)
@@ -136,7 +147,8 @@ def main(argv):
                       **_table_record(table)}
             records.append(record)
             if items:
-                combos = search(table, items, top=top, log=print)
+                combos = combos_of[name]
+                print(f"[{labels[name]}]")
                 raced, base = race_combos(evaluator, spec, combos, current, log=print)
                 record["current"] = {"score": combo_score(table, current), "items": _items_record(current)}
                 record["combos"] = [

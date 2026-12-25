@@ -16,6 +16,7 @@ import dataclasses
 import enum
 import json
 import types
+from functools import lru_cache
 
 from engine.battle.battle_state import BattleState
 from engine.modifier_sources import character_modifiers, is_constant_raw, overrides
@@ -48,12 +49,15 @@ def qualname(cls):
 
 
 def behaviour_class(cls):
-    """振る舞いを決めるクラス: MRO で最初に関数を自分で定義しているクラス（数値だけのサブクラスは親へ）。"""
+    """振る舞いを決めるクラス: MRO で最初に関数を自分で定義しているクラス（数値だけのサブクラスは親へ）。
+
+    Python 3.14 は注釈を持つクラスに関数 `__annotate_func__` を付けるので、それは数えない。
+    """
     for klass in cls.__mro__:
         if klass in (object, Modifier):
             break
         if any(isinstance(v, (types.FunctionType, classmethod, staticmethod, property))
-               for k, v in klass.__dict__.items() if k not in ("__doc__", "__module__", "__qualname__")):
+               for k, v in klass.__dict__.items() if not k.startswith("__annotate")):
             return klass
     return cls
 
@@ -106,6 +110,11 @@ class _Encoder:
         return SKIP
 
     def class_props(self, cls, depth=0):
+        props, classes = _class_props(cls, depth)
+        self.classes.update(classes)
+        return dict(props)
+
+    def _read_class_props(self, cls, depth):
         out = {}
         for klass in reversed(cls.__mro__):
             if klass in (object,):
@@ -129,6 +138,10 @@ class _Encoder:
         return out
 
     def describe_class(self, cls):
+        return dict(_describe_class(cls))
+
+    @staticmethod
+    def _read_class(cls):
         return {
             "cls": qualname(cls),
             "behaviour": qualname(behaviour_class(cls)),
@@ -142,6 +155,18 @@ class _Encoder:
         out = self.describe_class(type(obj))
         out["props"] = self.instance_props(obj)
         return out
+
+
+# クラスの属性は戦闘でも最適化でも変わらないので、クラスごとに1度だけ読む（書き出しの時間の大半がここだった）
+@lru_cache(maxsize=None)
+def _class_props(cls, depth):
+    enc = _Encoder()
+    return enc._read_class_props(cls, depth), enc.classes
+
+
+@lru_cache(maxsize=None)
+def _describe_class(cls):
+    return _Encoder._read_class(cls)
 
 
 def _overrides_hook(cls, hook):

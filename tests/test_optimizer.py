@@ -1227,6 +1227,20 @@ class MoveMemoryTest(unittest.TestCase):
         self.assertAlmostEqual(t_threshold(2.0, 8), 2.43, places=2)
 
 
+class SpecHashTest(unittest.TestCase):
+
+    def test_remembered_hash_stays_in_the_process(self):
+        """覚えたハッシュは、変えたビルドにも pickle にも付いて行かない（文字列のハッシュはプロセスごとに違う）。"""
+        import pickle
+
+        spec = PRESETS["s4_twin_striker_crimson_320_3min"].start
+        hash(spec)
+        self.assertNotIn("_hash", spec.with_(consumables=()).__dict__)
+        loaded = pickle.loads(pickle.dumps(spec))
+        self.assertNotIn("_hash", loaded.__dict__)
+        self.assertEqual((loaded, hash(loaded)), (spec, hash(spec)))
+
+
 if __name__ == "__main__":
     unittest.main()
 

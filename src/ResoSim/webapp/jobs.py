@@ -31,6 +31,7 @@ import time
 import uuid
 from pathlib import Path
 
+from version import VERSION
 from webapp.paths import is_frozen, read_text_retrying, write_text_atomic
 
 
@@ -69,6 +70,21 @@ class JobError(Exception):
     def __init__(self, message, status=400):
         super().__init__(message)
         self.status = status
+
+
+def job_labels(name=None, memo=None):
+    """ジョブに付ける名前とメモを確かめ、書き込む分だけの辞書にする（None は変えない）。"""
+    labels = {}
+    for key, value, limit in (("name", name, NAME_LIMIT), ("memo", memo, MEMO_LIMIT)):
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            raise JobError("名前とメモは文字列にしてください")
+        value = value.strip()
+        if len(value) > limit:
+            raise JobError(f"{'名前' if key == 'name' else 'メモ'}は{limit}文字までです")
+        labels[key] = value
+    return labels
 
 
 class JobManager:
@@ -234,7 +250,8 @@ class JobManager:
             meta.update(status="failed", finished=time.time())
             self._write_meta(meta)
             raise JobError(f"ジョブを起動できませんでした: {error}", 500) from None
-        meta.update(status=RUNNING, pid=process.pid, started=time.time())
+        # 待ち行列は次の版に引き継がれることがあるので、版は始めたときのものを残す
+        meta.update(status=RUNNING, pid=process.pid, started=time.time(), version=VERSION)
         self._write_meta(meta)
         self._processes[job_id] = process
         threading.Thread(target=self._watch, args=(job_id, process, log), daemon=True).start()
@@ -264,15 +281,7 @@ class JobManager:
             meta = self.get(job_id)
             for key in FLAG_FILES:
                 meta.pop(key, None)
-            for key, value, limit in (("name", name, NAME_LIMIT), ("memo", memo, MEMO_LIMIT)):
-                if value is None:
-                    continue
-                if not isinstance(value, str):
-                    raise JobError("名前とメモは文字列にしてください")
-                value = value.strip()
-                if len(value) > limit:
-                    raise JobError(f"{'名前' if key == 'name' else 'メモ'}は{limit}文字までです")
-                meta[key] = value
+            meta.update(job_labels(name, memo))
             self._write_meta(meta)
             return self.get(job_id)
 

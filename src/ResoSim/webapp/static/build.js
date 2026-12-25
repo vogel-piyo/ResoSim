@@ -146,6 +146,72 @@
     document.title = `${title}${status.startsWith("●") ? " *" : ""} - ResoSim`;
   }
 
+  // ---- 計算が変わったことの知らせ（保存したときの記録と、同じ seed で今測った値を比べる） ------------
+  const mega = (v) => `${(v / 1e6).toFixed(2)}M`;
+  const percent = (g) => (Math.abs(g) < 0.00005 ? "0.01%未満の差" : `${g > 0 ? "+" : ""}${(g * 100).toFixed(2)}%`);
+  let checking = 0;   // 後から開いたビルドの結果だけを出す
+
+  function hideCheck() {
+    checking++;
+    $("b-check").classList.add("hidden");
+    $("b-check").replaceChildren();
+  }
+
+  // spec: 保存したままのビルド、measured: その記録、buildId: 記録を直せる保存したビルドなら id
+  async function checkCalculation({ spec, measured, buildId = null, name }) {
+    hideCheck();
+    const mine = checking;
+    let r;
+    try {
+      r = await api("/api/build/check", { method: "POST", body: { spec, measured } });
+    } catch (error) { r = { status: "error", error: error.message }; }
+    if (mine !== checking || r.status === "same") return;
+    if (r.status === "unrecorded" && !buildId) return;   // 記録を持たないファイル・URL
+    const title = `「${name || "名前なし"}」`;
+    const accept = async (event) => {
+      event.target.disabled = true;
+      try {
+        await api(`/api/builds/${buildId}/measured`, { method: "POST" });
+        if (mine === checking) hideCheck();
+        note(`${title}の計算の記録を、今の版（v${r.version}）の値にしました`);
+      } catch (error) { event.target.disabled = false; note(error.message, true); }
+    };
+    const button = (label) => (buildId
+      ? el("button", { onclick: accept, title: "ビルドの中身は変えず、比べる元の値だけを今の版で測ったものにします" }, label)
+      : el("button", { onclick: hideCheck }, "閉じる"));
+    const box = $("b-check");
+    box.classList.toggle("minor", r.status === "unrecorded");
+    const was = r.before ? `保存したとき（v${r.before.version}） ${mega(r.before.mean)}` : "";
+    if (r.status === "unrecorded") {
+      box.replaceChildren(
+        `${title}には保存したときの計算の記録が無いので、その後の更新で計算が変わったかは分かりません。 `,
+        button("今の値を記録する"));
+    } else if (r.status === "changed") {
+      box.replaceChildren(
+        el("strong", {}, `${title}を保存した後に、ResoSim の計算が変わりました`),
+        el("div", { class: "calc-values" }, `平均ダメージ: ${was} → 今（v${r.version}） ${mega(r.mean)}（`,
+          el("b", {}, percent(r.gain)), `。同じ${r.before.runs}本の平均）`),
+        el("p", { class: "note" }, "ビルドの中身は変わっていません。以前の数値とは比べられないので、ほかのビルドと比べるときは測り直してください。"),
+        r.skills.length ? el("details", {}, el("summary", {}, `値が変わったスキル（${r.skills.length}）`),
+          el("table", { class: "stats" }, el("thead", {}, el("tr", {}, el("th", {}, "スキル"),
+            el("th", { class: "num" }, "保存したとき"), el("th", { class: "num" }, "今"), el("th", { class: "num" }, "差"))),
+          el("tbody", {}, ...r.skills.map((s) => el("tr", {}, el("td", {}, s.name),
+            el("td", { class: "num" }, mega(s.before)), el("td", { class: "num" }, mega(s.after)),
+            el("td", { class: "num" }, s.before ? percent(s.after / s.before - 1) : "新しく出た")))))) : "",
+        button("確認した（今の値を記録する）"));
+    } else if (r.status === "failed") {
+      box.replaceChildren(
+        el("strong", {}, `${title}は、今の版（v${r.version}）では計算できません`),
+        el("div", { class: "calc-values" }, `${was}。${r.error}`));
+    } else {
+      box.replaceChildren(`${title}の計算が保存したときから変わったかを確かめられませんでした: ${r.error}`);
+    }
+    box.classList.remove("hidden");
+    if (r.status === "changed" || r.status === "failed") {
+      notify(r.status === "changed" ? `${title}の計算が、保存したときから変わっています（${percent(r.gain)}）` : `${title}は今の版では計算できません`, r.status === "failed");
+    }
+  }
+
   // 開いているビルドを置き換える前に、保存していない変更があれば確かめる
   function confirmDiscard(what) {
     if (B.clean === null || !isDirty()) return true;
@@ -263,6 +329,7 @@
     note(data.start
       ? `最適化（${job.id}）の結果を開きました。「比較」タブに出発点との違いがあります`
       : `最適化（${job.id}）の結果を開きました（出発点が保存されていない古いジョブなので比較はありません）`);
+    if (window.ResoSim.isOldVersion(job)) notify(window.ResoSim.oldVersionNote(job).textContent);
     showTab(data.start ? "compare" : "equipment");
   }
 
@@ -286,6 +353,7 @@
   // clean: 開いた時点のビルド（省略すると今のビルド＝変更なし。前回の編集を開き直すときは保存しておいたもの）
   async function setBuild(spec, { preset, condition = null, buildId = null, name = "", origin = null, clean } = {}) {
     await loadCatalog(spec.template);
+    hideCheck();
     fillModuleItems(spec);
     B.spec = spec;
     if (preset !== undefined) {
@@ -333,6 +401,7 @@
         const data = await api(`/api/builds/${value.slice(6)}`);
         await setBuild(data.spec, { preset: data.preset, condition: data.condition || null, buildId: data.id, name: data.name });
         note(`保存したビルド「${data.name}」を開きました`);
+        checkSaved(data);
       }
       fillSources();
       $("b-source").value = value;
@@ -340,6 +409,9 @@
       note(error.message, true);
     }
   }
+
+  const checkSaved = (record) => checkCalculation(
+    { spec: record.spec, measured: record.measured, buildId: record.id, name: record.name });
 
   // 上の欄に書き、画面の右下にも出す（タブの下の方で起きたエラーにも気づけるように）
   function note(text, isError = false) {
@@ -384,6 +456,7 @@
       });
       B.buildId = saved.id;
       B.origin = { kind: "build", label: name };
+      hideCheck();   // 今の版で測った記録と一緒に保存された
       markClean();
       save();
       renderCurrent();
@@ -396,6 +469,84 @@
     }
   }
 
+  // ---- ファイル・共有の URL（どちらも中身は保存したビルドのファイルと同じ形） ----------------
+  const SHARE_PREFIX = "#b=";
+  const SHARE_LIMIT = 100000;   // これより長い URL は開かない（ビルドは数千文字）
+
+  // 今のビルドと計算の記録（後で開いたときに、計算が変わっていれば分かるように）
+  async function recordOf(extra) {
+    const record = JSON.parse(JSON.stringify({ ...extra, preset: B.preset, spec: B.spec }));
+    const { measured } = await api("/api/build/measure", { method: "POST", body: { spec: record.spec } });
+    return measured ? { ...record, measured } : record;
+  }
+
+  async function exportBuild() {
+    const name = $("b-name").value.trim() || "ビルド";
+    let record;
+    try {
+      record = await recordOf({ name, saved: Date.now() / 1000 });
+    } catch (error) { note(`書き出せませんでした: ${error.message}`, true); return; }
+    const url = URL.createObjectURL(new Blob([JSON.stringify(record, null, 2)], { type: "application/json" }));
+    el("a", { href: url, download: `ResoSim_${name.replace(/[\\/:*?"<>|]/g, "_")}.json` }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    note(`「${name}」をファイルに書き出しました`);
+  }
+
+  // record を確かめてから開く（what は確かめの文・知らせに出す名前）
+  async function openRecord(record, what) {
+    if (!record || typeof record !== "object") throw new Error("ResoSim のビルドのファイルではありません");
+    const data = await api("/api/build/open", { method: "POST", body: record });
+    if (!confirmDiscard(`${what}を開く`)) return;
+    await setBuild(data.spec, { preset: data.preset, name: data.name, origin: { kind: "new", label: data.name } });
+    note(`${what}を開きました。残すときは「保存」してください`);
+    checkCalculation({ spec: data.spec, measured: data.measured, name: data.name });
+  }
+
+  async function importBuild(event) {
+    const file = event.target.files[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      let record;
+      try { record = JSON.parse(await file.text()); } catch (e) { throw new Error("JSON として読めません"); }
+      await openRecord(record, `ファイル「${file.name}」のビルド`);
+    } catch (error) { note(`ファイルを開けませんでした: ${error.message}`, true); }
+  }
+
+  const through = async (bytes, stream) =>
+    new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+
+  async function shareBuild() {
+    try {
+      const record = await recordOf({ name: $("b-name").value.trim() });
+      if (record.measured) record.measured.skills = {};   // 長い小数は縮まないので、URL には合計だけ入れる
+      const bytes = await through(new TextEncoder().encode(JSON.stringify(record)), new CompressionStream("deflate-raw"));
+      const code = btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(""))
+        .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      const url = location.href.split("#")[0] + SHARE_PREFIX + code;
+      try {
+        await navigator.clipboard.writeText(url);
+        note(`このビルドの URL をコピーしました（${url.length}文字）`);
+      } catch (e) { prompt("この URL をコピーしてください", url); }
+    } catch (error) { note(`URL を作れませんでした: ${error.message}`, true); }
+  }
+
+  // 開いた URL にビルドが入っていれば開く（# の後ろはサーバーへ送られない）
+  async function openShared() {
+    if (!location.hash.startsWith(SHARE_PREFIX)) return;
+    const code = location.hash.slice(SHARE_PREFIX.length);
+    history.replaceState(null, "", location.href.split("#")[0]);   // 読み込み直したときに編集中のビルドを置き換えない
+    try {
+      if (code.length > SHARE_LIMIT) throw new Error("URL が長すぎます");
+      let record;
+      try {
+        const packed = Uint8Array.from(atob(code.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+        record = JSON.parse(new TextDecoder().decode(await through(packed, new DecompressionStream("deflate-raw"))));
+      } catch (e) { throw new Error("URL が途中で切れているか、壊れています"); }
+      await openRecord(record, record.name ? `共有されたビルド「${record.name}」` : "共有されたビルド");
+    } catch (error) { note(`共有の URL を開けませんでした: ${error.message}`, true); }
+  }
+
   async function deleteBuild() {
     const value = $("b-source").value;
     if (!value.startsWith("build:")) { note("削除できるのは保存したビルドだけです（出発点で選んでください）", true); return; }
@@ -406,6 +557,7 @@
       B.buildId = null;
       B.origin = { kind: "new", label: "" };
       B.clean = null;
+      hideCheck();
       save();
       renderCurrent();
     }
@@ -2279,11 +2431,46 @@
       : `${what}のジョブを始めました（「最適化」タブの履歴でログも見られます）`);
   }
 
-  // 待っている・実行中の価値表の表示
-  function pendingNote(job) {
-    return el("p", { class: "note" }, job.status === "queued"
-      ? "待ち行列に入っています。前のジョブが終わると始まります…"
-      : `実行中です（${window.ResoSim.fmtTime(job.started || job.created)} 開始）…`);
+  // 価値表のジョブの状態を見に行く間隔。Web 版はこのタブの中で聞くだけなので短くし、進み具合を見せる
+  const POLL_MS = window.ResoSim.WEB ? 1000 : 4000;
+
+  // 待っている・実行中の価値表の表示。`poll` は中止した後に状態を見直す関数
+  function pendingNote(job, poll) {
+    const text = el("span", {}, pendingText(job));
+    text.dataset.job = job.id;
+    return el("p", { class: "note" }, text, " ", el("button", { type: "button", onclick: async () => {
+      try { await api(`/api/jobs/${job.id}/cancel`, { method: "POST" }); } catch (error) { note(error.message, true); }
+      poll();
+    } }, "中止"));
+  }
+
+  function pendingText(job) {
+    if (job.status === "queued") return "待ち行列に入っています。前のジョブが終わると始まります…";
+    const progress = job.progress ? `・シミュレーション ${job.progress.toLocaleString()} 本` : "";
+    return `実行中です（${window.ResoSim.fmtTime(job.started || job.created)} 開始${progress}）…`;
+  }
+
+  function updatePending(job) {
+    document.querySelectorAll("span[data-job]").forEach((n) => { if (n.dataset.job === job.id) n.textContent = pendingText(job); });
+  }
+
+  // 表が無いまま終わったジョブの説明（失敗ならログの最後の行）
+  async function endedText(job) {
+    if (job.status === "cancelled") return "中止しました";
+    let last = "";
+    try { last = (await api(`/api/jobs/${job.id}/log?offset=0`)).text.trim().split("\n").pop(); } catch (e) { /* ログなし */ }
+    return `価値表を作れませんでした${last ? `: ${last}` : ""}`;
+  }
+
+  // Web 版には履歴の画面が無いので、結果はここで消す
+  function deleteResult(job, done) {
+    if (!window.ResoSim.WEB || !job || jobPending(job)) return "";
+    return el("button", { type: "button", onclick: async () => {
+      if (!confirm(`${jobLabel(job)} の結果を消しますか？`)) return;
+      try { await api(`/api/jobs/${job.id}`, { method: "DELETE" }); } catch (error) { note(error.message, true); }
+      await window.ResoSim.refreshJobs();
+      done();
+    } }, "結果を消す");
   }
 
   function moduleJobs() {
@@ -2316,13 +2503,14 @@
       const changed = !(MOD.status && MOD.status.id === job.id && MOD.status.status === job.status);
       MOD.status = job;
       if (changed && B.tab === "modules") renderModules();
-      MOD.polling = setTimeout(pollModuleJob, 4000);
+      updatePending(job);
+      MOD.polling = setTimeout(pollModuleJob, POLL_MS);
       return;
     }
     MOD.status = job;
     await window.ResoSim.refreshJobs();
     if (job.has_values) await showModuleValues(job.id);
-    else renderModules();
+    else { MOD.error = await endedText(job); renderModules(); }
   }
 
   async function showModuleValues(id) {
@@ -2365,10 +2553,13 @@
     if (jobs.length) {
       box.append(el("div", { class: "build-bar" }, el("span", {}, "結果"),
         select(jobs.map((j) => ({ value: j.id, label: jobLabel(j) })), MOD.valuesJob,
-          (v) => { if (v) showModuleValues(v); else { MOD.valuesJob = null; MOD.values = null; renderModules(); } }, { empty: "選ぶ" })));
+          (v) => { if (v) showModuleValues(v); else { MOD.valuesJob = null; MOD.values = null; renderModules(); } }, { empty: "選ぶ" }),
+        deleteResult(jobs.find((j) => j.id === MOD.valuesJob), () => { MOD.valuesJob = null; MOD.values = null; renderModules(); })));
     }
     if (MOD.status && MOD.status.id === MOD.valuesJob && jobPending(MOD.status)) {
-      box.append(pendingNote(MOD.status));
+      box.append(pendingNote(MOD.status, pollModuleJob));
+    } else if (MOD.valuesJob && MOD.values && MOD.status && MOD.status.id === MOD.valuesJob) {
+      box.append(window.ResoSim.oldVersionNote(MOD.status));
     } else if (MOD.valuesJob && !MOD.values) {
       box.append(el("p", { class: "note" }, MOD.error || "この結果には表がありません（失敗したか中止した可能性があります。ログを見てください）"));
     }
@@ -2472,12 +2663,13 @@
     IMP.status = job;
     if (jobPending(job)) {
       if (changed) renderImprintValues();
-      IMP.polling = setTimeout(pollImprintJob, 4000);
+      updatePending(job);
+      IMP.polling = setTimeout(pollImprintJob, POLL_MS);
       return;
     }
     await window.ResoSim.refreshJobs();
     if (job.has_values) await showImprintValues(job.id);
-    else renderImprintValues();
+    else { IMP.error = await endedText(job); renderImprintValues(); }
   }
 
   async function showImprintValues(id) {
@@ -2502,12 +2694,14 @@
         select([16, 32, 64, 128].map((n) => ({ value: n, label: `${n}本` })), IMP.runs, (v) => { IMP.runs = Number(v); })),
       el("button", { onclick: startImprintValues }, "価値表を作る"),
       jobs.length ? select(jobs.map((j) => ({ value: j.id, label: jobLabel(j) })), IMP.job,
-        (v) => { if (v) showImprintValues(v); else { IMP.job = null; IMP.values = null; renderImprintValues(); } }, { empty: "結果を選ぶ" }) : ""),
+        (v) => { if (v) showImprintValues(v); else { IMP.job = null; IMP.values = null; renderImprintValues(); } }, { empty: "結果を選ぶ" }) : "",
+      deleteResult(jobs.find((j) => j.id === IMP.job), () => { IMP.job = null; IMP.values = null; renderImprintValues(); })),
       el("p", { class: "note" }, "今のビルドに、効果ごとに不朽の値の映痕を1つ足した差・今の映痕を1つ外した損・入れ替えを測ります。ほかのジョブの実行中に始めると待ち行列に入ります。映痕は乱数で手に入るので、出た映痕を評価する物差しとして使います。"));
-    if (pending) box.append(pendingNote(IMP.status));
+    if (pending) box.append(pendingNote(IMP.status, pollImprintJob));
     else if (IMP.job && !IMP.values) box.append(el("p", { class: "note" }, IMP.error || "この結果には表がありません（失敗したか中止した可能性があります。ログを見てください）"));
     const v = IMP.values;
     if (!v) return box;
+    if (IMP.status && IMP.status.id === IMP.job) box.append(window.ResoSim.oldVersionNote(IMP.status));
     box.append(el("p", { class: "note" }, `${v.description}・${v.runs}本・シミュレーション ${v.simulations.toLocaleString()} 本・${v.minutes.toFixed(1)}分。基準 ${(v.base_mean / 1e6).toFixed(2)}M に対する差`));
     const mine = new Set(B.spec.imprints.map((t) => parseImprint(t).name));
     for (const [category, title] of [["attribute", "ステータスタイプの映痕"], ["class", "クラスタイプの映痕"]]) {
@@ -2774,6 +2968,13 @@
   }
 
   async function init() {
+    await openInitial();
+    if (!window.ResoSim.WEB) return;
+    window.addEventListener("hashchange", openShared);
+    await openShared();
+  }
+
+  async function openInitial() {
     // 選択肢（プリセット一覧）が読めるまで待つ
     while (!window.ResoSim.state.options) await new Promise((r) => setTimeout(r, 50));
     while (window.ResoSim.state.builds === undefined) await new Promise((r) => setTimeout(r, 50));
@@ -2785,6 +2986,10 @@
     $("b-save").addEventListener("click", () => saveBuild(false));
     $("b-save-new").addEventListener("click", () => saveBuild(true));
     $("b-delete").addEventListener("click", deleteBuild);
+    $("b-export").addEventListener("click", exportBuild);
+    $("b-import").addEventListener("click", () => $("b-import-file").click());
+    $("b-import-file").addEventListener("change", importBuild);
+    $("b-share").addEventListener("click", shareBuild);
     $("b-simulate").addEventListener("click", simulate);
     $("b-set-base").addEventListener("click", () => {
       if (!B.spec) return;
@@ -2808,6 +3013,10 @@
         if (restored.compare) setCompare(restored.compare);
         if (restored.buildId) { fillSources(); $("b-source").value = `build:${restored.buildId}`; }
         note("前回編集していたビルドを開きました");
+        if (restored.buildId) {
+          // 編集中の変更ではなく、保存したままのビルドで比べる（ほかのタブで消していれば何もしない）
+          api(`/api/builds/${restored.buildId}`).then(checkSaved, () => {});
+        }
         return;
       } catch (e) { /* 読めなければプリセットから */ }
     }

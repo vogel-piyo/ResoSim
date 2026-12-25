@@ -1,5 +1,5 @@
 "use strict";
-// ResoSim GUI（MVP）。サーバーの API（webapp/server.py）を呼ぶだけで、計算はしない。
+// ResoSim GUI（MVP）。サーバーの API（webapp/server.py。Web 版は webapp/web_backend.py）を呼ぶだけで、計算はしない。
 
 const $ = (id) => document.getElementById(id);
 const STATUS_LABELS = {
@@ -7,7 +7,11 @@ const STATUS_LABELS = {
 };
 const state = { options: null, jobs: [], current: null, logOffset: 0, logText: "", timer: null };
 
+// Web 版（サーバーが無い）か。呼び出しは web/backend.js が Web Worker へ渡す
+const WEB = Boolean(document.documentElement.dataset.web);
+
 async function api(path, options = {}) {
+  if (window.ResoSimBackend) return window.ResoSimBackend.api(path, options);
   const init = { ...options, headers: { ...(options.headers || {}) } };
   if (init.method && init.method !== "GET") init.headers["X-ResoSim"] = "1";
   if (init.body && typeof init.body !== "string") {
@@ -118,13 +122,23 @@ function fmtTime(seconds) {
   return `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+// ジョブを計算した版。今の版と違えば（記録の無い以前のジョブも）、値が今と違いうることを oldVersionNote で出す
+const versionText = (job) => (job.version ? `v${job.version} で計算` : "版の記録なし");
+const isOldVersion = (job) => job.status === "succeeded" && job.version !== state.options.version;
+function oldVersionNote(job) {
+  if (!isOldVersion(job)) return "";
+  return el("div", { class: "old-version" }, job.version
+    ? `v${job.version} で計算した結果です。今の版（v${state.options.version}）で測ると、数値が違うことがあります。`
+    : `計算した版の記録が無い結果です。今の版（v${state.options.version}）で測ると、数値が違うことがあります。`);
+}
+
 function fmtDuration(seconds) {
   const m = Math.floor(seconds / 60), s = Math.floor(seconds % 60);
   return m ? `${m}分${s}秒` : `${s}秒`;
 }
 
 // ---- 戦闘の条件（ビルド画面と最適化の画面で共通。optimizer/battle.py） ------------
-// value は {duration, target, rank, season_strength, past_season, max_hp, count, adaptability}。
+// value は {duration, target, rank, season_strength, past_season, max_hp, count, adaptability, unity, vow, vow_level}。
 // rank は敵の種別（normal ノーマル / elite 精鋭 / boss ボス）。以前の elite（1/0）が残っていればボス／ノーマルと読む。
 // 空の項目はテンプレートの既定。onchange は新しい値を受け取る（呼んだ側が描き直す）。
 function battleEditor(value, onchange, { options, defaultDuration, templateTargetLabel, usesSeasonStrength, startLabel, startResources }) {
@@ -182,6 +196,25 @@ function battleEditor(value, onchange, { options, defaultDuration, templateTarge
     box.append(el("p", { class: "note" }, "かかしは祈り強度によるダメージの増減がありません。"
       + (kind === "dummies5" ? "かかし5体はノーマルです（精鋭打撃・焚攻・料理の「精鋭以上へ」も「対ボスダメージ」も乗らない）。" : "かかし1体は精鋭です（「対ボスダメージ」は乗らない）。")
       + (kind === "dummy_attacking" ? "攻撃してくるので極・HP変動は常時発動・極・適応力は付きません。" : "")));
+  }
+  // 極限空間の効果（団結の力・誓約の儀）。選ばなければ含めない
+  const unity = el("input", { type: "checkbox", onchange: (e) => set({ unity: e.target.checked ? 1 : null }) });
+  unity.checked = !!v.unity;
+  box.append(el("label", { class: "check" }, unity, `団結の力を含める（与ダメージ+${+(options.unity_up * 100).toFixed(2)}%。ほかの効果とは別に掛かる）`));
+  const vow = options.vow;
+  const vowStat = el("select", { onchange: (e) => set(e.target.value
+    ? { vow: e.target.value, vow_level: v.vow_level || vow.default_level } : { vow: null, vow_level: null }) },
+    el("option", { value: "" }, "含めない"),
+    ...vow.stats.map((s) => { const o = el("option", { value: s.name }, s.label); if (s.name === v.vow) o.selected = true; return o; }));
+  box.append(row("誓約の儀", vowStat));
+  if (v.vow) {
+    const level = v.vow_level || vow.default_level;
+    box.append(row("誓約レベル", el("select", { onchange: (e) => set({ vow_level: Number(e.target.value) }) },
+      ...Array.from({ length: vow.max_level }, (_, i) => i + 1).map((n) => {
+        const o = el("option", { value: n }, `Lv${n}（+${+(n * vow.per_level * 100).toFixed(2)}%）`);
+        if (n === level) o.selected = true;
+        return o;
+      }))));
   }
   // 開始状態（リソースの上限に対する割合。炎魂・双炎ランクは個数・段）。空欄はテンプレートの開始状態のまま。
   // 出すのはそのジョブのものだけ（startResources。炎舞ゲージは炎舞、双炎ランクは双炎型）
@@ -669,7 +702,8 @@ function fillStartJobs() {
     if (!job.has_result || !job.request) continue;
     const cond = job.request.condition_label || job.request.preset || job.id;
     results.append(el("option", { value: job.id },
-      job.name ? `${job.name}（${fmtTime(job.created)} の結果）` : `${fmtTime(job.created)} の結果（${cond}）`));
+      (job.name ? `${job.name}（${fmtTime(job.created)} の結果）` : `${fmtTime(job.created)} の結果（${cond}）`)
+        + (isOldVersion(job) ? `・${versionText(job)}` : "")));
   }
   if (results.children.length) select.append(results);
   // プリセットの出発点（すべてのジョブ・シーズン。選ぶと②の条件をそのジョブ・シーズンに合わせる）
@@ -949,7 +983,8 @@ async function refreshJobs() {
         job.memo ? el("div", { class: "job-memo" }, job.memo) : "",
         el("div", { class: "note" }, describeRequest(job.request))),
       el("td", {}, el("span", { class: `st ${job.status}` }, STATUS_LABELS[job.status] || job.status),
-        queuePos >= 0 ? el("div", { class: "note" }, `${queuePos + 1}番目`) : ""),
+        queuePos >= 0 ? el("div", { class: "note" }, `${queuePos + 1}番目`) : "",
+        job.status === "succeeded" ? el("div", { class: isOldVersion(job) ? "old-version" : "note" }, versionText(job)) : ""),
       el("td", { class: "actions" }, open, remove));
     if (job.id === state.current) row.classList.add("selected");
     return row;
@@ -1073,6 +1108,7 @@ function renderJob(job) {
     job.returncode ? `・終了コード ${job.returncode}` : "",
     job.name ? el("div", {}, job.title || job.id) : "",
     el("div", { class: "note" }, describeRequest(job.request)),
+    job.status === "succeeded" && !isOldVersion(job) ? el("div", { class: "note" }, versionText(job)) : oldVersionNote(job),
   );
   $("cancel-button").classList.toggle("hidden", job.status !== "running" && job.status !== "queued");
   $("cancel-button").textContent = job.status === "queued" ? "待ち行列から外す" : "中止";
@@ -1081,13 +1117,23 @@ function renderJob(job) {
   downloads.replaceChildren();
   if (job.has_result) {
     downloads.append(el("button", { onclick: () => openJobInEditor(job) }, "ビルド画面で開く（出発点と比べる）"));
-    downloads.append(el("a", { href: `/api/jobs/${job.id}/download/best.pkl` }, "最適解（best.pkl）"));
+    if (!WEB) downloads.append(el("a", { href: `/api/jobs/${job.id}/download/best.pkl` }, "最適解（best.pkl）"));
   }
-  if (job.has_report) downloads.append(el("a", { href: `/api/jobs/${job.id}/download/report.txt` }, "レポート（report.txt）"));
+  if (job.has_report && WEB) downloads.append(el("button", { onclick: () => saveReport(job) }, "レポートをファイルに保存"));
+  else if (job.has_report) downloads.append(el("a", { href: `/api/jobs/${job.id}/download/report.txt` }, "レポート（report.txt）"));
   if (!job.has_report) {
     $("report").textContent = job.status === "running" || job.status === "queued"
       ? "終わると結果が出ます。" : "結果はありません（ログを見てください）。";
   }
+}
+
+// Web 版: サーバーが無いので、レポートはここでファイルにする
+async function saveReport(job) {
+  try {
+    const url = URL.createObjectURL(new Blob([await api(`/api/jobs/${job.id}/report`)], { type: "text/plain" }));
+    el("a", { href: url, download: `${job.id}-report.txt` }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) { notify(error.message, true); }
 }
 
 // optimize.py のログから進み具合を読む
@@ -1179,11 +1225,18 @@ async function init() {
   await refreshBuilds();
   const running = state.jobs.find((j) => j.status === "running");
   if (running) selectJob(running.id);
+  if (WEB) {
+    const { autoWorkers, cores } = window.ResoSimBackend;
+    $("workers").placeholder = `自動（${autoWorkers}）`;
+    $("workers").max = cores;
+  }
+  if (WEB && !("Suspending" in WebAssembly)) $("slow-note").classList.remove("hidden");
   setInterval(refreshJobs, 10000);
 }
 
 window.ResoSim = {
   api, el, notify, battleEditor, showView, optimizeFromBuild, refreshBuilds, refreshJobs, refreshConditions,
-  resolveCondition, conditionLabel, state, fmtTime, imagineGroups, makeDraggable, STATUS_LABELS,
+  resolveCondition, conditionLabel, state, fmtTime, imagineGroups, makeDraggable, STATUS_LABELS, WEB,
+  versionText, isOldVersion, oldVersionNote,
 };
 init();

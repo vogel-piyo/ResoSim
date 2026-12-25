@@ -261,6 +261,29 @@ class ModuleSearchTest(unittest.TestCase):
         # 同じもの7個のうち、ほかの5個以上に負けるのは後ろの2個。会心5 は7個に負ける
         self.assertEqual(len(kept), 5)
 
+    def test_grow_matches_the_plain_search(self):
+        """合計を整数にまとめて1個ずつ足す段が、合計のタプルをそのまま足す素直な書き方と同じ状態を残すこと。"""
+        from optimizer.module_search import ComboScorer, _grow
+
+        scorer = ComboScorer(self._table())
+        items = [parse_module_item(f"会心{a} 筋力{b}") for a in range(1, 11) for b in (1, 4, 7, 10)]
+        items += [parse_module_item("知力10"), parse_module_item("会心7")]
+        vectors, links_of = [scorer.vector(i) for i in items], [i.link_level for i in items]
+        for beam in (20, 100_000):
+            states = plain = {scorer.empty(): (frozenset(), 0)}
+            for _ in range(4):
+                best = {}
+                for totals, (used, links) in plain.items():
+                    for index, vector in enumerate(vectors):
+                        if index in used:
+                            continue
+                        key, new = scorer.add(totals, vector), links + links_of[index]
+                        if key not in best or new > best[key][1]:
+                            best[key] = (used | {index}, new)
+                plain = dict(sorted(best.items(), key=lambda kv: scorer.smooth(kv[0], kv[1][1]), reverse=True)[:beam])
+                states = _grow(scorer, states, vectors, links_of, beam)
+                self.assertEqual(list(states.items()), list(plain.items()))
+
 
 class LinkTotalOverrideTest(unittest.TestCase):
     def _link(self, character):

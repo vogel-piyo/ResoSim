@@ -268,6 +268,7 @@ impl<'a> Sim<'a> {
                 if *physical { ctx.fs.physical_amp += amount; } else { ctx.fs.magic_amp += amount; }
             }
             B::LuckyAmpBonus { physical, amount } => if self.ch.job.physical == *physical { ctx.fs.lucky_amp += amount },
+            B::UnityPower { up } => ctx.fs.damage_multiplier *= 1.0 + up,
             B::VerdantOracle { rate } => {
                 ctx.fs.crit += rate;
                 ctx.fs.luck += rate;

@@ -179,9 +179,11 @@ def battle_argument(battle):
 def battle_options(job=None):
     """戦闘の条件の選択肢。`job` を渡すと開始状態はそのジョブのものだけ（炎舞ゲージは炎舞・双炎ランクは双炎型）。"""
     from optimizer.battle import (
-        DEFAULT_RANK, ENEMY_DEFAULTS, MAX_DURATION, RANK_LABELS, RANKS, START_COUNTS, START_RESOURCES, TARGET_KINDS,
+        DEFAULT_RANK, DEFAULT_VOW_LEVEL, ENEMY_DEFAULTS, MAX_DURATION, RANK_LABELS, RANKS, START_COUNTS, START_RESOURCES, TARGET_KINDS,
         start_resources,
     )
+
+    from game_data.allies import UnityPower, VowRite
 
     names = list(START_RESOURCES) if job is None else start_resources(job)
 
@@ -189,6 +191,11 @@ def battle_options(job=None):
         "targets": [{"name": n, "label": label} for n, label in TARGET_KINDS.items()],
         "ranks": [{"name": n, "label": RANK_LABELS[n]} for n in RANKS], "default_rank": DEFAULT_RANK,
         "enemy_defaults": ENEMY_DEFAULTS, "max_duration": MAX_DURATION,
+        "unity_up": UnityPower.DAMAGE_UP,
+        "vow": {
+            "stats": [{"name": n, "label": label} for n, label in VowRite.STATS.items()],
+            "per_level": VowRite.PER_LEVEL, "max_level": VowRite.MAX_LEVEL, "default_level": DEFAULT_VOW_LEVEL,
+        },
         "start_resources": [
             {"name": n, "label": START_RESOURCES[n], "count": START_COUNTS.get(n)} for n in names
         ],

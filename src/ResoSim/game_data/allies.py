@@ -443,6 +443,64 @@ class RealCombat(BattleCondition):
         return self.adaptability
 
 
+# ---------------------------------------------------------------- 極限空間（団結の力・誓約の儀）
+
+# `ALLY_REGISTRY` には入れない（戦闘の条件 `unity`・`vow` が載せる。`optimizer/battle.py`）
+
+class UnityPower(Ally):
+    """団結の力: 与ダメージ×1.25。ほかの区分と足し合わない独立した掛け算。
+
+    極限空間で、PTメンバーのロールの条件を満たすと常に付く（条件のモデルは無く、付くかどうかだけを選ぶ）。
+    幸運の一撃・祈り強度に比例する固定ダメージ・イマジンの攻撃にも掛かるものとした（仮）。与ダメージから決まる
+    追加発動（`Skill.flat_damage`）は、元のダメージに掛かっているので二重には掛からない。
+    """
+
+    name = "unity_power"
+    display_name = "団結の力"
+    DAMAGE_UP = 0.25
+
+    def modify_final(self, context):
+        context.final_stat.damage_multiplier *= 1 + self.DAMAGE_UP
+
+
+class VowRite(Ally):
+    """誓約の儀: 選んだステータス（会心・ファスト・幸運・器用さ・万能）の率+0.5%×誓約レベル（1〜6。戦闘中は変わらない）。
+
+    変換後の率へそのまま足す（鼓舞の率と同じ行き先。ファスト・器用さは速度・属性ボーナスへの換算より前）。
+    """
+
+    name = "vow_rite"
+    display_name = "誓約の儀"
+    PER_LEVEL = 0.005
+    MAX_LEVEL = 6
+    STATS = {"crit": "会心", "fast": "ファスト", "luck": "幸運", "mastery": "器用さ", "versatility": "万能"}
+
+    constant_raw = True
+
+    def __init__(self, stat, level):
+        super().__init__()
+        if stat not in self.STATS:
+            raise ValueError(f"誓約の儀のステータスが不明です: {stat}（{tuple(self.STATS)}）")
+        if level not in range(1, self.MAX_LEVEL + 1):
+            raise ValueError(f"誓約の儀のレベルは 1〜{self.MAX_LEVEL} にしてください")
+        self.stat = stat
+        self.level = int(level)
+        self.amount = self.PER_LEVEL * self.level
+
+    def describe(self):
+        return f"{self.display_name}（{self.STATS[self.stat]}+{self.amount * 100:g}%・Lv{self.level}）"
+
+    def modify_raw(self, context):
+        if self.stat in ("fast", "mastery"):
+            name = f"{self.stat}_bonus"
+            setattr(context.working_stat, name, getattr(context.working_stat, name) + self.amount)
+
+    def modify_final(self, context):
+        if self.stat not in ("fast", "mastery"):
+            stat = context.final_stat
+            setattr(stat, self.stat, getattr(stat, self.stat) + self.amount)
+
+
 # ---------------------------------------------------------------- 味方が使うイマジン
 
 class AllyImagine(Ally):

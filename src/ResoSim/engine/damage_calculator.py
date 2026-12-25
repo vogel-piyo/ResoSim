@@ -31,7 +31,7 @@ class DamageCalculator:
     def calculate(self, context):
         """ダメージ=基礎×汎用×万能×属性×増強×会心×シーズンダメージ×シーズン強度×団結×最終
 
-        このうち 団結 は対応するステータスが無いため未実装。シーズン強度（S4 の祈り強度）は
+        団結（団結の力）は `FinalStat.damage_multiplier` に入る（`allies.UnityPower`）。シーズン強度（S4 の祈り強度）は
         対象が祈り強度を持つときだけ掛かる（`_season_strength_multiplier`）。S4 では祈願防御係数も掛かる
         （`_season_defense_multiplier`。シーズンが `season_defense` を持つときだけ）。
         増強は物理/魔法増強強度（薬）から `FinalStat.physical_amp`/`magic_amp` が作る。

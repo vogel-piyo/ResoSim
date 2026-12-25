@@ -173,6 +173,61 @@ class BattleSettingsTest(unittest.TestCase):
         ))
         self.assertFalse(any(isinstance(a, RealCombat) for a in own.allies))
 
+    def test_unity_power_multiplies_every_hit(self):
+        # 与ダメージに比例してゲージが貯まるので、同じ攻撃どうし（影ではなく1ヒットの計算）で比べる
+        from engine.battle.battle_state import BattleState
+        from engine.damage_calculator import DamageCalculator
+        from engine.stat_calculator import StatCalculator
+        from model.damage_context import DamageContext
+
+        spec = preset_spec()
+        united = spec.with_(battle=battle.normalize({"unity": 1}))
+        self.assertEqual(battle.normalize({"unity": 0}), ())
+
+        def hits(s):
+            character = build_character(s)
+            calculator = StatCalculator()
+            damage = DamageCalculator(stat_calculator=calculator)
+            skill = character.skill("burning_cross")
+            context = DamageContext(battle_state=BattleState(), character=character, skill=skill, attack=skill.attacks[0])
+            calculator.build(context)
+            return [damage._calculate_damage(context, crit, lucky) for crit in (False, True) for lucky in (False, True)]
+
+        for before, after in zip(hits(spec), hits(united)):
+            self.assertAlmostEqual(after / before, 1.25, places=9)
+        self.assertIn("団結の力", battle.describe(united, template(united.template)))
+
+    def test_vow_rite_adds_to_the_chosen_rate(self):
+        from optimizer.stat_weights import status_screen_final
+
+        spec = preset_spec()
+        base = status_screen_final(build_character(spec))
+        for name in ("crit", "fast", "luck", "mastery", "versatility"):
+            for level in (1, 6):
+                chosen = spec.with_(battle=battle.normalize({"vow": name, "vow_level": level}))
+                final = status_screen_final(build_character(chosen))
+                for other in ("crit", "fast", "luck", "mastery", "versatility"):
+                    expected = 0.005 * level if other == name else 0.0
+                    if name == other == "crit":
+                        expected *= 1 + base.crit_up   # 会心率に掛かる割合は足した後に掛かる
+                    self.assertAlmostEqual(getattr(final, other) - getattr(base, other), expected, places=9)
+        self.assertEqual(dict(battle.normalize({"vow": "luck"}))["vow_level"], 6)
+        self.assertEqual(battle.normalize({"vow_level": 3}), ())
+        self.assertEqual(battle.normalize({"vow": ""}), ())
+        for bad in ({"vow": "strength"}, {"vow": "crit", "vow_level": 7}, {"vow": "crit", "vow_level": 0},
+                    {"vow": "crit", "vow_level": 1.5}):
+            with self.assertRaises(ValueError):
+                battle.normalize(bad)
+
+    def test_party_effects_survive_the_command_line_and_saved_builds(self):
+        from webapp.builds import spec_from_json, spec_to_json
+        from webapp.service import battle_argument
+
+        settings = battle.normalize({"unity": 1, "vow": "mastery", "vow_level": 4})
+        self.assertEqual(battle.parse(battle_argument(settings)), settings)
+        spec = preset_spec().with_(battle=settings)
+        self.assertEqual(spec_from_json(spec_to_json(spec)).battle, settings)
+
     def test_non_elite_enemies_lose_the_elite_bonuses(self):
         spec = preset_spec().with_(consumables=("suancai_fish_g2",))
         elite = spec.with_(battle=battle.normalize({"target": "enemy", "rank": "elite", "duration": 20}))

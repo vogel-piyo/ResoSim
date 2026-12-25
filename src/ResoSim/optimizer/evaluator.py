@@ -207,6 +207,19 @@ class Estimate:
         return diff, se
 
 
+# プロセスプールの代わりに並列で回す関数（`use_parallel`）
+_parallel = None
+
+
+def use_parallel(run_all):
+    """`Evaluator.map` をプロセスプールの代わりに `run_all(fn, 引数のタプルの並び) -> 結果の並び` で回す（None で戻す）。
+
+    プロセスを作れない Web 版で使う（`webapp/web_backend.py`）。
+    """
+    global _parallel
+    _parallel = run_all
+
+
 class Evaluator:
     """候補ごとの seed 別の結果をキャッシュし、足りない分だけ並列で回す。"""
 
@@ -221,6 +234,7 @@ class Evaluator:
         self.log = log or (lambda message: None)
         self._pool = None
         self._cache = {}
+        self._estimates = {}   # (spec, 本数, 目的) → 推定（同じ seed の値は変わらない）
         self.simulations = 0
 
     # ----------------------------------------------------------------
@@ -240,6 +254,8 @@ class Evaluator:
         arguments = list(arguments)
         if self.workers == 1 or len(arguments) == 1:
             return [fn(*args) for args in arguments]
+        if _parallel is not None:
+            return _parallel(fn, arguments)
         if self._pool is None:
             self._pool = ProcessPoolExecutor(self.workers)
         futures = [self._pool.submit(fn, *args) for args in arguments]
@@ -277,12 +293,17 @@ class Evaluator:
     def estimate(self, spec, runs, objective=None):
         """seed 0..runs-1 の推定。`objective`（`optimizer/objective.py`）を渡すと、その目的の値に
         直した seed ごとの値で作る（`mean` がその目的の値になり、対の比較もそのまま使える）。"""
+        found = self._estimates.get((spec, runs, objective))
+        if found is not None:
+            return found
         self.ensure([spec], runs)
         values = [self._cache[spec][seed] for seed in range(runs)]
         if objective is not None:
             values = list(objective.transform(values))
         stdev = statistics.stdev(values) if len(values) > 1 else 0.0
-        return Estimate(statistics.mean(values), stdev, len(values), tuple(values))
+        result = Estimate(statistics.mean(values), stdev, len(values), tuple(values))
+        self._estimates[(spec, runs, objective)] = result
+        return result
 
     def race(self, candidates, stages=(8, 32, 128), z=2.0, keep=(12, 4), measured=None,
              objective=None, baseline=None):

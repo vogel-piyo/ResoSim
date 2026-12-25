@@ -22,6 +22,7 @@ localhost/127.0.0.1 だけを受け付ける（DNS リバインディング対�
 | GET | `/api/build/preset?name=` | プリセットの出発点のビルド（`builds.preset_build`） |
 | GET | `/api/build/catalog?template=` | ビルド編集の選択肢と配置（`builds.catalog`） |
 | POST | `/api/build/evaluate` | 組めるかとステータス（本文はビルド） |
+| POST | `/api/build/open` | ファイル・共有の URL のビルドを確かめて画面の形にする（本文は保存したビルドのファイル。`builds.open_record`） |
 | POST | `/api/build/simulate` | 平均ダメージとスキル別の内訳（`{"spec": ビルド, "runs": 本数, "baseline"?: 比べるビルド}`） |
 | POST | `/api/build/fit` | 表示値（最大HP など）から基礎値を逆算したビルド（`{"spec", "key", "target"}`） |
 | POST | `/api/build/timeline` | 1本のシミュレーションの経過（`{"spec", "seed"}`。`timeline.timeline`） |
@@ -36,8 +37,13 @@ localhost/127.0.0.1 だけを受け付ける（DNS リバインディング対�
 | GET | `/api/jobs/<id>/values` | 価値表のジョブ（モジュール・映痕）の結果（`values.json`） |
 | GET/POST | `/api/builds` | 保存したビルドの一覧／保存（`{"name", "spec", "preset", "condition"?, "id"?}`） |
 | GET/DELETE | `/api/builds/<id>` | 読み込み／削除 |
+| POST | `/api/builds/<id>/measured` | 計算の記録を今の版で測ったものにする |
+| POST | `/api/build/measure` | 計算の記録を作る（`{"spec"}`。`builds.measure_build`） |
+| POST | `/api/build/check` | 保存したときの記録と今の計算を比べる（`{"spec", "measured"}`。`builds.check_measurement`） |
 | GET/POST | `/api/conditions` | 保存した最適化の条件の一覧／保存（`{"name", "condition", "id"?}`。`conditions.ConditionStore`） |
 | GET/DELETE | `/api/conditions/<id>` | 読み込み／削除 |
+
+ジョブを使わない API の中身は `api.py`（Web 版の `web_backend.py` と共用）。
 
 最適化は `start_spec`（画面で編集中のビルド）か `start_build`（保存したビルドの id）を出発点にできる。
 """
@@ -49,11 +55,10 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from webapp import builds, conditions, service
+from webapp import api, builds, conditions
 from webapp.modules import InventoryStore
-from webapp.timeline import timeline
 from webapp.jobs import JobError, JobManager
-from webapp.paths import data_dir, jobs_dir, read_text_retrying, static_dir
+from webapp.paths import data_dir, jobs_dir, static_dir
 
 
 ALLOWED_HOSTS = ("127.0.0.1", "localhost")
@@ -67,17 +72,16 @@ def _ignore_interrupt():
     signal.signal(signal.SIGINT, signal.SIG_IGN)
 
 
-class App:
-    """サーバーが共有する状態（ジョブの管理と、一度だけ作る選択肢）。"""
+class App(api.Core):
+    """サーバーが共有する状態（`api.Core` に、ジョブの管理とプロセスプールを足したもの）。"""
 
     def __init__(self, jobs=None, store=None, parallel=True, inventory=None, condition_store=None):
         self.jobs = jobs or JobManager(jobs_dir())
-        self.builds = store or builds.BuildStore(data_dir() / "gui_builds")
-        self.conditions = condition_store or conditions.ConditionStore(data_dir() / "gui_conditions")
-        self.inventory = inventory or InventoryStore(data_dir() / "gui_modules")
-        self._options = None
-        self._options_lock = threading.Lock()
-        self._catalogs = {}
+        super().__init__(
+            store or builds.BuildStore(data_dir() / "gui_builds"),
+            condition_store or conditions.ConditionStore(data_dir() / "gui_conditions"),
+            inventory or InventoryStore(data_dir() / "gui_modules"),
+        )
         self._parallel = parallel
         self._pool = None
         self._pool_lock = threading.Lock()
@@ -101,18 +105,6 @@ class App:
         if self._pool is not None:
             self._pool.shutdown(cancel_futures=True)
 
-    def catalog(self, name):
-        with self._options_lock:
-            if name not in self._catalogs:
-                self._catalogs[name] = builds.catalog(name)
-            return self._catalogs[name]
-
-    def options(self):
-        with self._options_lock:
-            if self._options is None:
-                self._options = service.options()
-            return self._options
-
     def _new_start_path(self):
         import uuid
         folder = data_dir() / "gui_starts"
@@ -129,53 +121,17 @@ class App:
         return path
 
     def start_module_values(self, body):
-        """モジュールの価値表（と手持ちからの選定）をジョブで回す。本文は `{"spec", "preset"?, "runs", ...}`。"""
-        spec = body.get("spec")
-        try:
-            parsed = builds.spec_from_json(spec)
-            items = builds.module_items_from_json(spec.get("module_items") or [])
-        except (ValueError, AttributeError) as error:
-            raise JobError(str(error)) from None
-        if not items:
-            raise JobError("モジュールを個体で入力してから回してください（今の一式との比較に使います）")
-        preset = body.get("preset") or service.preset_for_template(parsed.template)
-        files = {"current.json": json.dumps(builds.module_items_to_json(items), ensure_ascii=False)}
-        inventory = None
-        if body.get("inventory"):
-            if not self.inventory.exists():
-                raise JobError("手持ちのモジュールがまだ読み込まれていません")
-            # 待ち行列にいる間に手持ちを読み込み直しても変わらないよう、今の手持ちをジョブに写す
-            files["inventory.json"] = read_text_retrying(self.inventory.path)
-            inventory = "@JOB/inventory.json"
-        try:
-            argv = service.module_values_argv(
-                {**body, "preset": preset}, self._start_file(spec), parsed.allies, inventory,
-            )
-        except ValueError as error:
-            raise JobError(str(error)) from None
-        title = f"モジュールの価値表（{body.get('label') or preset}）" + ("・手持ちから選ぶ" if inventory else "")
-        request = {k: v for k, v in body.items() if k != "spec"}
-        request["preset"] = preset
-        return self.jobs.start("module_values", argv, request, title, files=files)
+        return self._start_values(api.module_values_job, body)
 
     def start_imprint_values(self, body):
-        """映痕の価値表をジョブで回す。本文は `{"spec", "preset"?, "runs", "label"?}`。"""
-        spec = body.get("spec")
+        return self._start_values(api.imprint_values_job, body)
+
+    def _start_values(self, prepare, body):
         try:
-            parsed = builds.spec_from_json(spec)
-        except (ValueError, AttributeError) as error:
-            raise JobError(str(error)) from None
-        if not parsed.imprints:
-            raise JobError("映痕を着けていないビルドです（S4 の心相儀で映痕を着けてから回してください）")
-        preset = body.get("preset") or service.preset_for_template(parsed.template)
-        try:
-            argv = service.imprint_values_argv({**body, "preset": preset}, self._start_file(spec))
+            job = prepare(self, body, self._start_file)
         except ValueError as error:
             raise JobError(str(error)) from None
-        title = f"映痕の価値表（{body.get('label') or preset}）"
-        request = {k: v for k, v in body.items() if k != "spec"}
-        request["preset"] = preset
-        return self.jobs.start("imprint_values", argv, request, title)
+        return self.jobs.start(**job)
 
     def start_optimize(self, body):
         """最適化のジョブを始める。出発点は `start_job`（前の結果）・`start_build`（保存したビルド）・
@@ -202,24 +158,10 @@ class App:
             else:
                 raise JobError("出発点のビルドを選んでください")
             start_template = load_spec(start_file).template
-            argv = service.optimize_argv(body, start_file=start_file, start_template=start_template)
+            job = api.optimize_job(body, start_file, start_template)
         except (ValueError, OSError) as error:
             raise JobError(str(error)) from None
-        try:
-            title = service.scope_info(body.get("scope"))["label"]
-        except ValueError:
-            title = "最適化"
-        if body.get("condition_label"):
-            # 保存した最適化の条件で回したときは、その名前を先に出す
-            title = f"{body['condition_label']}：{title}"
-        if start_job:
-            title += f"（{start_job} の結果から）"
-        elif start_spec is not None:
-            title += f"（{body.get('start_label') or '編集したビルド'}から）"
-        else:
-            title += f"（プリセット {start_preset} の出発点から）"
-        request = {k: v for k, v in body.items() if k != "start_spec"}
-        return self.jobs.start("optimize", argv, request, title)
+        return self.jobs.start(**job)
 
 
 def make_handler(app):
@@ -294,129 +236,18 @@ def make_handler(app):
                 content_type += "; charset=utf-8"
             self._send(HTTPStatus.OK, path.read_bytes(), content_type)
 
-        def _build_api(self, method, parts, query):
-            def arg(name):
-                value = (query.get(name) or [None])[0]
-                if not value:
-                    raise JobError(f"{name} を指定してください")
-                return value
-
-            try:
-                if parts == ["preset"] and method == "GET":
-                    return self._json(builds.preset_build(arg("name")))
-                if parts == ["catalog"] and method == "GET":
-                    return self._json(app.catalog(arg("template")))
-                if parts == ["evaluate"] and method == "POST":
-                    return self._json(builds.evaluate(self._body().get("spec")))
-                if parts == ["simulate"] and method == "POST":
-                    body = self._body()
-                    return self._json(builds.simulate(
-                        body.get("spec"), body.get("runs", 32), app.pool(), baseline=body.get("baseline"),
-                    ))
-                if parts == ["fit"] and method == "POST":
-                    body = self._body()
-                    return self._json(builds.fit_base_stat(body.get("spec"), body.get("key"), body.get("target")))
-                if parts == ["timeline"] and method == "POST":
-                    body = self._body()
-                    return self._json(timeline(body.get("spec"), body.get("seed") or 0))
-                if parts == ["diff"] and method == "POST":
-                    body = self._body()
-                    return self._json(builds.spec_diff(body.get("before"), body.get("after")))
-                if parts == ["pattern"] and method == "POST":
-                    body = self._body()
-                    return self._json({"spec": builds.change_pattern(body.get("spec"), body.get("pattern"))})
-                if parts == ["oath_level"] and method == "POST":
-                    body = self._body()
-                    return self._json({"spec": builds.change_oath_level(body.get("spec"), body.get("level"))})
-                if parts == ["removed_nodes"] and method == "POST":
-                    body = self._body()
-                    return self._json({"spec": builds.change_removed_nodes(body.get("spec"), body.get("removed"))})
-            except ValueError as error:
-                raise JobError(str(error)) from None
-            return self._error(HTTPStatus.NOT_FOUND, "API が見つかりません")
-
-        def _builds_api(self, method, parts):
-            try:
-                if not parts:
-                    if method == "GET":
-                        return self._json({"builds": app.builds.list()})
-                    if method == "POST":
-                        body = self._body()
-                        saved = app.builds.save(
-                            body.get("name"), body.get("spec"), body.get("preset"), body.get("id"),
-                            condition=body.get("condition"),
-                        )
-                        return self._json(saved, HTTPStatus.CREATED)
-                if len(parts) == 1:
-                    if method == "GET":
-                        return self._json({"id": parts[0], **builds.saved_build(app.builds, parts[0])})
-                    if method == "DELETE":
-                        app.builds.delete(parts[0])
-                        return self._json({"deleted": parts[0]})
-            except ValueError as error:
-                raise JobError(str(error)) from None
-            return self._error(HTTPStatus.NOT_FOUND, "API が見つかりません")
-
-        def _conditions_api(self, method, parts):
-            try:
-                if not parts:
-                    if method == "GET":
-                        return self._json({"conditions": app.conditions.list()})
-                    if method == "POST":
-                        body = self._body()
-                        saved = app.conditions.save(body.get("name"), body.get("condition"), body.get("id"))
-                        return self._json(saved, HTTPStatus.CREATED)
-                if len(parts) == 1:
-                    if method == "GET":
-                        return self._json({"id": parts[0], **app.conditions.load(parts[0])})
-                    if method == "DELETE":
-                        app.conditions.delete(parts[0])
-                        return self._json({"deleted": parts[0]})
-            except ValueError as error:
-                raise JobError(str(error)) from None
-            return self._error(HTTPStatus.NOT_FOUND, "API が見つかりません")
-
-        def _modules_api(self, method, parts):
-            try:
-                if parts == ["inventory"]:
-                    if method == "GET":
-                        return self._json(app.inventory.load())
-                    if method == "POST":
-                        return self._json(app.inventory.save(self._body().get("text") or ""))
-                    if method == "DELETE":
-                        app.inventory.delete()
-                        return self._json({"deleted": True})
-                if parts == ["conditions"] and method == "GET":
-                    return self._json({"conditions": service.module_conditions(),
-                                       "runs": list(service.MODULE_RUN_CHOICES)})
-                if parts == ["values"] and method == "POST":
-                    return self._json(app.start_module_values(self._body()), HTTPStatus.CREATED)
-            except ValueError as error:
-                raise JobError(str(error)) from None
-            return self._error(HTTPStatus.NOT_FOUND, "API が見つかりません")
-
-        def _imprints_api(self, method, parts):
-            if parts == ["values"] and method == "POST":
-                return self._json(app.start_imprint_values(self._body()), HTTPStatus.CREATED)
-            return self._error(HTTPStatus.NOT_FOUND, "API が見つかりません")
-
         def _api(self, method, parts, query):
             jobs = app.jobs
-            if parts[:1] == ["imprints"]:
-                return self._imprints_api(method, parts[1:])
-            if parts[:1] == ["modules"]:
-                return self._modules_api(method, parts[1:])
-            if parts[:1] == ["build"]:
-                return self._build_api(method, parts[1:], query)
-            if parts[:1] == ["builds"]:
-                return self._builds_api(method, parts[1:])
-            if parts[:1] == ["conditions"]:
-                return self._conditions_api(method, parts[1:])
-            if parts == ["options"] and method == "GET":
-                return self._json(app.options())
-            if parts == ["rotation_pools"] and method == "GET":
-                from optimizer.rotation_pool import pool_names
-                return self._json({"pools": pool_names()})
+            try:
+                result = api.handle(app, method, parts, query, self._body)
+            except ValueError as error:
+                raise JobError(str(error)) from None
+            if result is not None:
+                return self._json(result[1], result[0])
+            if parts == ["modules", "values"] and method == "POST":
+                return self._json(app.start_module_values(self._body()), HTTPStatus.CREATED)
+            if parts == ["imprints", "values"] and method == "POST":
+                return self._json(app.start_imprint_values(self._body()), HTTPStatus.CREATED)
             if parts == ["jobs"]:
                 if method == "GET":
                     return self._json({"jobs": jobs.list(), "running": jobs.running(), "queued": jobs.queued()})

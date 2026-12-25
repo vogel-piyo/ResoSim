@@ -14,6 +14,8 @@
 | `max_hp` | 敵の最大HP（敵1体あたり） |
 | `count` | 敵の数（1〜5） |
 | `adaptability` | 実戦での極・適応力の稼働率（0〜1。`allies.RealCombat`） |
+| `unity` | 団結の力（与ダメージ×1.25。1/0。`allies.UnityPower`） |
+| `vow` / `vow_level` | 誓約の儀: 選んだステータス（`crit`/`fast`/`luck`/`mastery`/`versatility`）の率+0.5%×レベル（1〜6。既定6。`allies.VowRite`） |
 | `start_<リソース>` | 開始状態: そのリソースの上限に対する割合（0〜1。`START_RESOURCES`）。書いたものだけ、テンプレートの開始状態（`Template.setup`）の後に上書きする。`start_formless_rank` は双炎ランク（0〜1 × 6。リソースではなくバフ。`set_start_rank`） |
 
 かかし（`dummy`/`dummy_attacking`/`dummies5`）は測定用の対象をそのまま使う。祈り強度の補正は掛からず
@@ -51,7 +53,8 @@ START_COUNTS = {"frame_soul": 5, "formless_rank": 6}
 START_KEYS = tuple(f"start_{name}" for name in START_RESOURCES)
 # 敵の種別（`Target.rank`）。既定はボス
 DEFAULT_RANK = "boss"
-KEYS = ("duration", "target", "rank", *ENEMY_DEFAULTS, *START_KEYS)
+DEFAULT_VOW_LEVEL = 6
+KEYS = ("duration", "target", "rank", *ENEMY_DEFAULTS, "unity", "vow", "vow_level", *START_KEYS)
 MAX_DURATION = 600
 
 
@@ -96,6 +99,13 @@ def normalize(battle):
             raise ValueError("敵の祈り強度は 0 以上にしてください")
         if not 0 <= result["adaptability"] <= 1:
             raise ValueError("極・適応力の稼働率は 0〜1 にしてください")
+    if float(items.get("unity") or 0):
+        result["unity"] = 1
+    if items.get("vow"):
+        from game_data.allies import VowRite
+        level = items.get("vow_level")
+        vow = VowRite(items["vow"], DEFAULT_VOW_LEVEL if level in (None, "") else float(level))
+        result["vow"], result["vow_level"] = vow.stat, vow.level
     for key in START_KEYS:
         value = items.get(key)
         if value in (None, ""):
@@ -209,6 +219,19 @@ def condition(spec):
     return None
 
 
+def party_effects(spec):
+    """極限空間の効果（団結の力・誓約の儀）のうち、選んであるものの `Ally` の並び（無ければ空）。"""
+    settings = dict(spec.battle)
+    effects = []
+    if settings.get("unity"):
+        from game_data.allies import UnityPower
+        effects.append(UnityPower())
+    if settings.get("vow"):
+        from game_data.allies import VowRite
+        effects.append(VowRite(settings["vow"], settings["vow_level"]))
+    return effects
+
+
 NO_TARGET_LABEL = "対象のモデルなし（対象のHPを見る効果は常に最大）"
 
 
@@ -251,6 +274,7 @@ def describe(spec, tpl):
             enemy += "・過去のシーズン"
         enemy += f"・極・適応力の稼働率 {settings['adaptability'] * 100:g}%"
         parts.append(enemy)
+    parts.extend(effect.describe() for effect in party_effects(spec))
     ratios = start_ratios(spec)
     if ratios:
         parts.append("開始: " + "・".join(

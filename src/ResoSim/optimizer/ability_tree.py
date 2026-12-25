@@ -34,6 +34,23 @@ class AbilityTree:
             else len(self.nodes)
         )
         self.unlock = max(0, pattern.second_half_unlock_points - fixed)
+        # ノードの集合をビットで表したもの（最適化が何百万回も確かめるので、集合の演算より速く）
+        self._bit = {node_id: 1 << i for i, node_id in enumerate(self.nodes)}
+        self._parent_mask = {n: self._mask(parents) for n, parents in self.parents.items()}
+        self._first_mask = self._mask(n for n in self.nodes if self.section(n) == FIRST_HALF)
+        self._ancestor_mask = {}
+        for node_id in self.nodes:
+            seen, stack = {node_id}, [node_id]
+            while stack:
+                for parent in self.parents[stack.pop()]:
+                    if parent not in seen:
+                        seen.add(parent)
+                        stack.append(parent)
+            self._ancestor_mask[node_id] = self._mask(seen)
+        self._paths = {}
+
+    def _mask(self, node_ids):
+        return sum(self._bit[n] for n in node_ids)
 
     # ----------------------------------------------------------------
     def is_named(self, node_id):
@@ -59,11 +76,18 @@ class AbilityTree:
         """`CharacterBuilder.ability` が受け付ける選択か（ポイント・解放条件・親）。"""
         if len(selected) > self.budget:
             return False
-        if any(not self._reachable(n, selected) for n in selected):
-            return False
+        return self._is_valid(selected, self._mask(selected))
+
+    def _is_valid(self, selected, mask):
+        """`is_valid` の、ポイントの上限を除いた分（`mask` は `selected` のビット）。"""
+        parent_mask = self._parent_mask
+        for n in selected:
+            parents = parent_mask[n]
+            if parents and not parents & mask:
+                return False
         # 親をたどると必ず根に着く（DAG なので「どれも選ばれた親を持つ」で十分）
-        has_second = any(self.section(n) == SECOND_HALF for n in selected)
-        return not has_second or self._first_count(selected) >= self.unlock
+        has_second = mask & ~self._first_mask
+        return not has_second or (mask & self._first_mask).bit_count() >= self.unlock
 
     def addable(self, selected):
         """今の選択に1つ足せるノード。"""
@@ -104,6 +128,16 @@ class AbilityTree:
     # ----------------------------------------------------------------
     def _path(self, target, selected, forbidden=frozenset()):
         """target を選ぶために足すノード（target 自身を含む）の最短の列。無ければ None。"""
+        # 道は target とその先祖のうちどれを選んでいるかだけで決まるので、覚えておく
+        relevant = self._ancestor_mask[target]
+        key = (target, self._mask(selected) & relevant, self._mask(forbidden) & relevant)
+        if key not in self._paths:
+            if len(self._paths) > 200_000:
+                self._paths.clear()
+            self._paths[key] = self._find_path(target, selected, forbidden)
+        return self._paths[key]
+
+    def _find_path(self, target, selected, forbidden):
         if target in selected:
             return []
         queue = [(target, [target])]
@@ -121,13 +155,15 @@ class AbilityTree:
         return None
 
     def _prune(self, selected, keep):
+        """`keep` のほかに外せるノードを外す（`selected` はどのノードも選んだ親を持つこと）。"""
         selected = set(selected)
         changed = True
         while changed:
             changed = False
             for node_id in sorted(selected - keep):
                 trial = selected - {node_id}
-                if all(self._reachable(n, trial) for n in trial):
+                # 外して道が切れうるのは、その子だけ
+                if all(self._reachable(c.id, trial) for c in self.nodes[node_id].children if c.id in trial):
                     selected = trial
                     changed = True
         return selected
@@ -226,19 +262,20 @@ class AbilityTree:
         （`is_valid`）だけで、名前付きのノードと `forbidden` は動かさない。
         """
         selected = set(selected)
+        values = {n: value(n) for n in sorted(self.nodes) if not self.is_named(n)}
         while True:
             best = None
+            mask = self._mask(selected)
+            free = [n for n in values if n not in selected and n not in forbidden]
             for out in sorted(selected):
-                if self.is_named(out):
+                if out not in values:
                     continue
                 trial = selected - {out}
-                for into in sorted(self.nodes):
-                    if into in selected or into in forbidden or self.is_named(into):
-                        continue
-                    gain = value(into) - value(out)
+                for into in free:
+                    gain = values[into] - values[out]
                     if gain <= 1e-12 or (best is not None and gain <= best[0]):
                         continue
-                    if self.is_valid(trial | {into}):
+                    if self._is_valid(trial | {into}, mask - self._bit[out] + self._bit[into]):
                         best = (gain, out, into)
             if best is None:
                 return selected

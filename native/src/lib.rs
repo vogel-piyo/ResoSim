@@ -149,6 +149,23 @@ pub extern "C" fn resosim_free(ptr: *mut u8, len: usize) {
     unsafe { drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len))); }
 }
 
+/// WASM 版（`web/runtime.mjs`）が入力を書く領域を確保する。8バイト境界（seed の u64 も置ける）。
+/// `resosim_dealloc` に同じ長さで返すこと。確保できなければ null
+#[no_mangle]
+pub extern "C" fn resosim_alloc(len: usize) -> *mut u8 {
+    match std::alloc::Layout::from_size_align(len.max(1), 8) {
+        Ok(layout) => unsafe { std::alloc::alloc(layout) },
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// `resosim_alloc` で確保した領域を返す
+#[no_mangle]
+pub extern "C" fn resosim_dealloc(ptr: *mut u8, len: usize) {
+    if ptr.is_null() { return; }
+    unsafe { std::alloc::dealloc(ptr, std::alloc::Layout::from_size_align_unchecked(len.max(1), 8)); }
+}
+
 /// ビルドしたときの `src/` の中身のハッシュ（`build.rs`。NUL 終端の16桁の16進）。
 /// Python が手元のソースと比べ、違えば古い DLL として使わない
 #[no_mangle]

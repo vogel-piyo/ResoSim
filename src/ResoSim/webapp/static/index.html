@@ -8,7 +8,7 @@
   // テーマは描く前に当てる（読み込みの途中で色が変わらないように。選ぶのは app.js の applyTheme）
   try { var t = localStorage.getItem("resosim.theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
 </script>
-<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
@@ -18,6 +18,7 @@
     <button data-view="optimize">最適化</button>
   </nav>
   <span id="running-badge" class="badge hidden">最適化を実行中</span>
+  <span class="badge web-only">Web 版（試作）</span>
   <label class="theme-pick"><span>テーマ</span>
     <select id="theme">
       <option value="system">システムと同じ</option>
@@ -36,9 +37,14 @@
       <button id="b-save">保存</button>
       <button id="b-save-new">別名で保存</button>
       <button id="b-delete" class="danger" title="左の「ビルドを開く」で選んでいる保存したビルドを削除">削除</button>
+      <button id="b-export" class="web-only" title="今のビルドを JSON のファイルに書き出す（exe 版でも「ファイルを開く」で読めます）">ファイルに書き出す</button>
+      <button id="b-import" title="ビルドの JSON（Web 版で書き出したもの・exe の results/gui_builds のファイル）を開く">ファイルを開く</button>
+      <input id="b-import-file" type="file" accept=".json,application/json" class="hidden" aria-label="ビルドのファイル">
+      <button id="b-share" class="web-only" title="今のビルドが入った URL をコピーする">共有の URL をコピー</button>
       <button id="b-set-base" title="今のビルドを「比較」タブの基準にする">比較の基準にする</button>
     </div>
     <div id="b-current" class="current-build"></div>
+    <div id="b-check" class="calc-check hidden" role="status"></div>
     <p id="b-note" class="note"></p>
     <div class="tabs" id="b-tabs">
       <button data-tab="equipment" class="active">装備</button>
@@ -73,9 +79,11 @@
       <button id="b-simulate">平均ダメージを測る</button>
     </div>
     <div id="b-sim" class="note">ビルドの平均ダメージとスキル別の内訳を測ります（seed を固定した平均）。</div>
-    <h2>最適化</h2>
-    <p class="note">このビルドを出発点にして「最適化」タブで最適化します。</p>
-    <button id="b-optimize">このビルドから最適化する</button>
+    <div>
+      <h2>最適化</h2>
+      <p class="note">このビルドを出発点にして「最適化」タブで最適化します。</p>
+      <button id="b-optimize">このビルドから最適化する</button>
+    </div>
   </aside>
 </main>
 <main id="view-optimize" class="view hidden">
@@ -153,13 +161,15 @@
       <label class="row"><span>ローテーションの手法</span><select id="method"></select></label>
       <label class="row"><span>目的</span><select id="objective"></select></label>
       <label class="row"><span>ローテーションのプール</span><input id="rotation-pool" list="rotation-pools" placeholder="空欄はテンプレートごとの既定"><datalist id="rotation-pools"></datalist></label>
-      <p class="note" id="rotation-pool-note">過去の最適化で見つかったローテーションを出発点の候補にし、この回で見つかったものを書き足すファイル（results/rotation_pool/&lt;名前&gt;.json）。新しい名前なら空のプールから始めます。</p>
+      <p class="note" id="rotation-pool-note">過去の最適化で見つかったローテーションを出発点の候補にし、この回で見つかったものを書き足すファイル<span class="no-web">（results/rotation_pool/&lt;名前&gt;.json）</span><span class="web-only">（このブラウザの中に残ります）</span>。新しい名前なら空のプールから始めます。</p>
 
       <fieldset>
         <legend>実行</legend>
         <label class="check"><input type="checkbox" id="quick"> 動作確認（--quick。本数を減らす）</label>
         <label class="check"><input type="checkbox" id="ranking" checked> ランキングを出す</label>
         <label class="row"><span>並列数</span><input id="workers" type="number" min="1" placeholder="自動"></label>
+        <p class="note web-only">このタブを閉じるか読み込み直すと、実行中の最適化は消えます。終わった結果は残ります。</p>
+        <p id="slow-note" class="error hidden">このブラウザは計算を複数のコアに分けられないので、最適化にはとても時間がかかります。Chrome・Edge 137 以降、Firefox 153 以降、Safari 27 以降（iPhone・iPad は iOS・iPadOS 27 以降）で開くと速くなります。</p>
       </fieldset>
 
       <p id="form-error" class="error hidden"></p>
@@ -213,8 +223,12 @@
     <p id="history-empty" class="note">まだジョブはありません</p>
   </section>
 </main>
+<footer class="web-only web-footer">
+  <p>非公式のファンメイドのツールです。ゲームの名称・用語・データの権利はゲームの運営会社に帰属します。数値の多くは実測や公開されている情報から推定したもので、ゲームと一致する保証はありません。</p>
+  <p>計算はすべてこのブラウザの中で行い、ビルドや手持ちのモジュールを外へ送りません。保存したビルドや最適化・価値表の結果はこのブラウザの中だけにあり、ブラウザのデータを消すと無くなります（残したいものは「ファイルに書き出す」）。Safari（iPhone・iPad を含む）では、7日間使わないだけで消えることがあります。<a href="LICENSES.txt">ライセンス</a></p>
+</footer>
 <div id="toasts" class="toasts" aria-live="polite"></div>
-<script src="/app.js"></script>
-<script src="/build.js"></script>
+<script src="app.js"></script>
+<script src="build.js"></script>
 </body>
 </html>

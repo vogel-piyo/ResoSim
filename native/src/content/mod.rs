@@ -125,6 +125,7 @@ pub enum Beh {
     AmpBonus { physical: bool, amount: f64, cond: AmpCond },
     LuckyAmpBonus { physical: bool, amount: f64 },
     VerdantOracle { rate: f64 },
+    UnityPower { up: f64 },
     // ---- 双炎型（`formless.rs`）
     FormlessRank,
     FormlessRankBuff { rank: f64 },

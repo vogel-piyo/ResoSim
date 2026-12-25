@@ -15,6 +15,7 @@
 厳密な最適ではない（ビーム探索）が、点数が同じ一式は合計が違っても区別せずに並べる。
 """
 
+import heapq
 from dataclasses import dataclass
 
 from game_data.modules.module import LINK_THRESHOLDS, effect_level
@@ -89,22 +90,89 @@ class ComboScorer:
         return self.exact(totals, sum(item.link_level for item in items))
 
 
-def _dominates(a, b, scorer):
-    """a が b 以上（価値の付く効果すべてとリンク合計で）。"""
-    pa, pb = dict(scorer.vector(a)), dict(scorer.vector(b))
-    return a.link_level >= b.link_level and all(pa.get(i, 0) >= level for i, level in pb.items())
+def _dominates(a, b):
+    """a が b 以上（価値の付く効果すべてとリンク合計で）。どちらも `(効果の番号 → リンクレベル, リンク合計)`。"""
+    if a[1] < b[1]:
+        return False
+    mine = a[0]
+    for i, level in b[0].items():
+        if mine.get(i, 0) < level:
+            return False
+    return True
+
+
+# 合計（効果ごとに 0〜20）を1つの整数にまとめるときの、効果1つぶんのビット数
+_BITS = 5
+
+
+def _grow(scorer, states, vectors, links_of, beam):
+    """状態に1個ずつ足し、補った価値の高い `beam` 個を残す（同じ合計はリンクの多い方。同じなら先に出た方）。
+
+    組み合わせは百万通りほどになるので、合計を整数にまとめて足し算だけで作る。補った価値は足しながら
+    求めた近似（足す順で最後の桁が変わる）で足切りし、残りうるものだけを `scorer.smooth` で並べる。
+    """
+    parts = sorted({part for vector in vectors for part in vector})
+    number = {part: k for k, part in enumerate(parts)}
+    width = max((len(v) for v in vectors), default=0)
+    empty = len(parts)   # 効果の少ないモジュールの空き（何も足さない）
+    rows = [
+        (index, links_of[index], tuple(number[p] for p in vector) + (empty,) * (width - len(vector)))
+        for index, vector in enumerate(vectors)
+    ]
+    best = {}
+    states = list(states.items())
+    for state_index, (totals, (used, links)) in enumerate(states):
+        base = sum(t << (_BITS * i) for i, t in enumerate(totals))
+        smooth = scorer.smooth(totals, links)
+        keys, gains = [], []
+        for i, level in parts:
+            new = min(CAP, totals[i] + level)
+            keys.append((new - totals[i]) << (_BITS * i))
+            gains.append(scorer.smooth_table[i][new] - scorer.smooth_table[i][totals[i]])
+        keys.append(0)
+        gains.append(0.0)
+        for index, item_links, row in rows:
+            if index in used:
+                continue
+            key = base
+            for k in row:
+                key += keys[k]
+            new_links = links + item_links
+            kept = best.get(key)
+            if kept is None or new_links > kept[0]:
+                score = smooth + item_links * scorer.link
+                for k in row:
+                    score += gains[k]
+                best[key] = (new_links, state_index, index, score)
+    entries = list(best.items())
+    if len(entries) > beam:
+        floor = heapq.nlargest(beam, (entry[3] for _, entry in entries))[-1]
+        floor -= 1e-9 * max(1.0, abs(floor))
+        entries = [item for item in entries if item[1][3] >= floor]
+    mask = (1 << _BITS) - 1
+    shifts = [_BITS * i for i in range(len(scorer.names))]
+    grown = [
+        (tuple([(key >> shift) & mask for shift in shifts]), new_links, state_index, index)
+        for key, (new_links, state_index, index, _) in entries
+    ]
+    grown.sort(key=lambda item: scorer.smooth(item[0], item[1]), reverse=True)
+    return {
+        totals: (states[state_index][1][0] | {index}, links)
+        for totals, links, state_index, index in grown[:beam]
+    }
 
 
 def prune(items, scorer):
     """ほかの `MAX_EQUIPPED` 個以上に負けている（同じものは先に出た方を残す）ものを除く。"""
     kept = []
+    levels = [(dict(scorer.vector(item)), item.link_level) for item in items]
     for index, item in enumerate(items):
         beaten = 0
-        for other_index, other in enumerate(items):
-            if other_index == index or not _dominates(other, item, scorer):
+        for other_index in range(len(items)):
+            if other_index == index or not _dominates(levels[other_index], levels[index]):
                 continue
             # 同じ中身どうしは先に出た方が勝つ（互いに負けとして両方消えないように）
-            if _dominates(item, other, scorer) and other_index > index:
+            if other_index > index and _dominates(levels[index], levels[other_index]):
                 continue
             beaten += 1
             if beaten >= MAX_EQUIPPED:
@@ -126,18 +194,7 @@ def search(table, items, top=10, beam=2000, polish=60, log=None):
     # ---- ビーム探索（状態 = 合計 → (使った番号の集合, リンク合計)。同じ合計はリンクの多い方）
     states = {scorer.empty(): (frozenset(), 0)}
     for _ in range(min(MAX_EQUIPPED, len(candidates))):
-        best = {}
-        for totals, (used, links) in states.items():
-            for index, vector in enumerate(vectors):
-                if index in used:
-                    continue
-                key = scorer.add(totals, vector)
-                new_links = links + links_of[index]
-                kept = best.get(key)
-                if kept is None or new_links > kept[1]:
-                    best[key] = (used | {index}, new_links)
-        ranked = sorted(best.items(), key=lambda kv: scorer.smooth(kv[0], kv[1][1]), reverse=True)
-        states = dict(ranked[:beam])
+        states = _grow(scorer, states, vectors, links_of, beam)
 
     # ---- 上位を1個ずつの差し替えで磨く
     def exact(indices):
@@ -179,6 +236,12 @@ def search(table, items, top=10, beam=2000, polish=60, log=None):
         key = (totals, sum(links_of[i] for i in indices))
         combos.setdefault(key, ModuleCombo(tuple(candidates[i] for i in indices), score))
     return sorted(combos.values(), key=lambda c: c.score, reverse=True)[:top]
+
+
+def search_with_log(table, items, top):
+    """別のプロセスで回す `search`。ログは出さずに、`(一式の並び, ログの行)` で返す。"""
+    lines = []
+    return search(table, items, top=top, log=lines.append), lines
 
 
 def combo_score(table, items):

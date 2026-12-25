@@ -81,7 +81,12 @@ def load_pool(path):
     path = Path(path)
     if not path.exists():
         return []
-    return [_decode(item) for item in json.loads(path.read_text(encoding="utf-8"))]
+    return decode_pool(path.read_text(encoding="utf-8"))
+
+
+def decode_pool(text):
+    """プールのファイルの中身 → ローテーションの並び。"""
+    return [_decode(item) for item in json.loads(text)]
 
 
 def save_pool(path, scripts, limit=MAX_POOL):

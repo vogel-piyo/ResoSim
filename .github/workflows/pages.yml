@@ -1,0 +1,46 @@
+# Web 版（build_web.py）を作り、Python の戦闘と同じ値になることを確かめてから GitHub Pages に置く。
+# 手動で始める（Actions の画面の「Run workflow」）。リポジトリの Settings → Pages の Source は「GitHub Actions」にしておく。
+name: pages
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: pages
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: テスト
+        run: |
+          cargo build --release --locked --manifest-path native/Cargo.toml
+          python -m unittest discover -s tests
+      - name: Web 版を作る
+        run: |
+          rustup target add wasm32-unknown-unknown
+          python build_web.py
+      - name: Python の戦闘と同じ値か
+        run: node web/verify.mjs dist/web
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist/web
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

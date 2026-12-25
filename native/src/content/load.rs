@@ -56,7 +56,8 @@ fn expected_hooks(behaviour: &str) -> Option<&'static [&'static str]> {
         | "FinalRateBonus" | "AmpBonus" | "SkillTypeAmpBonus" | "ChannelAmpBonus" | "BuffActiveAmpBonus"
         | "LuckyAmpBonus" => &["modify_final"],
         "RawRateBonus" | "InfiniteThought" | "AllyKiwamiLuckCrit" => &["modify_raw"],
-        "VerdantOracle" => &["modify_raw", "modify_final"],
+        "VerdantOracle" | "VowRite" => &["modify_raw", "modify_final"],
+        "UnityPower" => &["modify_final"],
         "InfiniteThoughtLateChant" | "BeatPerformerResonance" => &["modify_raw", "on_battle_start"],
         "BeatPerformerFinale" | "AllyImagine" => &["on_battle_start"],
         // スキル
@@ -535,6 +536,16 @@ impl<'j> Loader<'j> {
                 Beh::AmpBonus { physical, amount: p.f("amount"), cond }
             }
             "LuckyAmpBonus" => Beh::LuckyAmpBonus { physical: p.s("damage_type") == Some("physical"), amount: p.f("amount") },
+            "UnityPower" => Beh::UnityPower { up: p.f("DAMAGE_UP") },
+            // ファスト・器用さの分は `modify_raw`（定数。ひな形に入っている）
+            "VowRite" => match p.s("stat") {
+                Some("fast") | Some("mastery") => Beh::Inert,
+                Some(name) => {
+                    let Some(field) = crate::fields::FinalStat::field_index(name) else { return unsupported("VowRite.stat") };
+                    Beh::FinalRateBonus { field, amount: p.f("amount") }
+                }
+                None => return unsupported("VowRite.stat"),
+            },
             "VerdantOracle" => Beh::VerdantOracle { rate: p.f("RATE") * p.f("MULTIPLIER") },
             "KiwamiDamageAmp" => Beh::KiwamiDamageAmp { amount: module_value("_stack_dmg"), chance: p.f("CHANCE"), duration: p.f("DURATION"), cap: p.f("CAP") },
             "KiwamiHpWave" => Beh::KiwamiHpWave { amount: module_value("_highest_stat"), duration: p.f("DURATION") },

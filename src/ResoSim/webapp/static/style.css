@@ -49,6 +49,11 @@ a { color: var(--accent); }
 .note { color: var(--muted); font-size: 12px; }
 .error { color: var(--bad); white-space: pre-wrap; }
 .hidden { display: none !important; }
+/* Web 版（`<html data-web>`。build_web.py が付ける）だけに出すもの・出さないもの */
+html[data-web] .no-web, html:not([data-web]) .web-only { display: none !important; }
+.web-footer { padding: 4px 16px 24px; font-size: 12px; color: var(--muted); }
+.web-loading { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center; background: var(--bg); color: var(--text); }
+.web-loading.failed strong { color: var(--bad); }
 .badge { background: var(--accent); color: var(--accent-text); border-radius: 10px; padding: 1px 8px; font-size: 12px; }
 .job-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .job-head h2 { margin: 0; overflow-wrap: anywhere; }
@@ -328,6 +333,12 @@ b.good { color: var(--good); }
 .current-build .cb-preset > span { color: var(--muted); white-space: nowrap; }
 .current-build .cb-preset select { width: auto; max-width: 320px; }
 @media (max-width: 600px) { .current-build .cb-preset { margin-left: 0; } .current-build .cb-preset select { max-width: 100%; } }
+.old-version { color: var(--warn); font-size: 12px; }
+/* 保存したときから計算が変わったことの知らせ */
+.calc-check { margin: 6px 0 2px; padding: 8px 10px; border: 1px solid var(--warn); border-left-width: 4px; border-radius: 6px; }
+.calc-check.minor { border-color: var(--line); color: var(--muted); font-size: 12px; }
+.calc-check .calc-values { margin: 4px 0; overflow-wrap: anywhere; }
+.calc-check details { margin: 4px 0; }
 fieldset.primary { border-color: var(--accent); }
 fieldset.primary > legend { color: var(--text); font-weight: 600; }
 /* 最適化の条件 */

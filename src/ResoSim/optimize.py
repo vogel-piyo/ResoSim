@@ -49,7 +49,8 @@
 `--battle` は戦闘の条件（`optimizer/battle.py`。`キー=値` のカンマ区切り）: `duration`（秒）・`target`
 （`dummy`＝かかし1体／`dummy_attacking`＝攻撃してくるかかし1体／`dummies5`＝かかし5体／`enemy`＝敵）と、
 敵のときの `rank`（`normal`/`elite`/`boss`。既定 `boss`）・`season_strength`・`past_season`（1/0）・`max_hp`・`count`・`adaptability`。
-書かなければテンプレートのまま。味方のバフと同じく条件として全候補に付く。
+`unity=1` で団結の力（与ダメージ×1.25）、`vow=crit,vow_level=6` で誓約の儀（`crit`/`fast`/`luck`/`mastery`/`versatility`
+のどれか1つの率+0.5%×レベル。1〜6）を含める。書かなければテンプレートのまま。味方のバフと同じく条件として全候補に付く。
 
 `--oath-level 40` は心相晶のレベル（S4。1〜100）。耐久力・祈り強度を足し、解放されていない段（分岐・因子の枠・
 最終ノード）を使わない（`factor_patterns/oath.py`）。最適化は動かさない。

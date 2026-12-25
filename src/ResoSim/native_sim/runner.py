@@ -11,6 +11,8 @@ PyInstaller の展開先（`_internal/`。`build_exe.py` が DLL を入れる）
 `resosim_source_hash`）。リポジトリの DLL（`native/target/release/`）を読むときは手元のソースのハッシュ（`source_hash`）と
 比べ、違えば（ソースを更新してビルドし直していない）読まずに Python で回し、理由を `stale_reason` に残して警告する。
 Python とずれた振る舞いで評価が回るのを防ぐため。exe は DLL を同時にビルドするので比べない。
+
+**Web 版**（Pyodide）では DLL を読めないので、同じ Rust を WASM にしたものを呼ぶ関数を `use_backend` で渡す。
 """
 
 import ctypes
@@ -85,8 +87,26 @@ def _stale(lib, path):
     return None
 
 
-@lru_cache(maxsize=1)
+# DLL の代わりに戦闘を回す関数（`use_backend`）
+_backend = None
+
+
+def use_backend(run):
+    """DLL の代わりに `run(ビルドの JSON, seed の並びの JSON, 指定の JSON) -> (戻り値, 文字列)` で回す（None で戻す）。
+
+    戻り値は `resosim_run_ex` と同じ（0 成功で文字列は結果の JSON、1 未対応、2 内部エラーで文字列はメッセージ）。
+    """
+    global _backend
+    _backend = run
+
+
 def library():
+    """Rust の戦闘（`use_backend` で渡したものか、読み込んだ DLL。無ければ None）。"""
+    return _backend or _load_library()
+
+
+@lru_cache(maxsize=1)
+def _load_library():
     """読み込んだ DLL（無ければ None。古い DLL も None）。"""
     global stale_reason
     if os.environ.get("RESOSIM_NATIVE", "1") == "0":
@@ -129,9 +149,24 @@ def _exported(spec):
     return export_spec(spec).encode("utf-8")
 
 
+def _run_backend(data, seeds, options):
+    """`use_backend` の関数で回す（`run_json_ex` と同じ結果）。"""
+    global last_unsupported
+    code, text = _backend(data.decode("utf-8"), json.dumps(list(seeds)), json.dumps(options))
+    if code == 1:
+        last_unsupported = text
+        return None
+    if code != 0:
+        raise NativeError(text)
+    return json.loads(text)["runs"]
+
+
 def run_json(data, seeds):
     """書き出した JSON（bytes）を seed ごとに回す。未対応なら None。"""
     global last_unsupported
+    if _backend is not None:
+        runs = _run_backend(data, seeds, {})
+        return None if runs is None else [run["total"] for run in runs]
     lib = library()
     if lib is None:
         return None
@@ -158,13 +193,16 @@ def run_json_ex(data, seeds, *, detail=False, probe=False, shadow=False, expecte
     （`Simulator(expected_damage=True)`。出来事も確率を積む）で回す。
     """
     global last_unsupported
+    options = {"detail": detail, "probe": probe, "shadow": shadow, "expected": expected}
+    if _backend is not None:
+        return _run_backend(data, seeds, options)
     lib = library()
     if lib is None:
         return None
     seeds = list(seeds)
     n = len(seeds)
     seed_array = (ctypes.c_uint64 * n)(*seeds)
-    options = json.dumps({"detail": detail, "probe": probe, "shadow": shadow, "expected": expected}).encode("utf-8")
+    options = json.dumps(options).encode("utf-8")
     out = ctypes.c_void_p()
     out_len = ctypes.c_size_t()
     err = ctypes.create_string_buffer(4096)
