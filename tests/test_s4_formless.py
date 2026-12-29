@@ -4,7 +4,7 @@
   ラースアクス・クリムゾンブロウの続きの段は同じスキルとして数える
 - ランク1段ごとにツインラッシュ・ラースアクス・アクススパイラルのリキャスト速度+2%（他のスキルには効かない）
 - アビリティ「クリムゾンブロウ」で、ランクを6回獲得するかバーニングギアでスパイラルブロウがクリムゾンブロウへ
-  派生し、派生している間はスパイラルブロウを押せない。クリムゾンブロウの後に灼炎（火属性ボーナス+10%）
+  派生し、派生している間はスパイラルブロウを押せない。クリムゾンブロウの後に熾炎（火属性ボーナス+10%）
 - イラプションはアビリティが決めた発動元からだけ出る（［破攻］で通常攻撃・特殊攻撃、［極意］でマスタリースキル）。
   幸運の一撃は「イラプション・破」で出るようになり、そのイラプションだけの幸運の一撃倍率が乗る。
   ［幸運］で確率が上がり、会心確率が半分になる
@@ -15,6 +15,7 @@
 """
 
 
+import math
 import unittest
 
 import _bootstrap  # noqa: F401  (sys.path 設定)
@@ -496,7 +497,8 @@ class AbilityTest(unittest.TestCase):
         self.assertAlmostEqual(boosted.crit, plain.crit * FlameAxePact.CRIT_RATE)
 
     def test_flame_wheel_return_cuts_the_longest_recast(self):
-        actions = [SkillAction("wrath_axe"), SkillAction("twin_rush", delay=1.0)]
+        # ラースアクスのリキャストは続きの段の受付時間が過ぎてから始まるので、その後で獲得する
+        actions = [SkillAction("wrath_axe"), SkillAction("twin_rush", delay=6.0)]
         with_ability = run(actions, ("flame_wheel_return",))
         without = run(actions)
         axe = equipped_skill(without.character, "wrath_axe")
@@ -508,8 +510,8 @@ class AbilityTest(unittest.TestCase):
             places=6,
         )
 
-    def test_flame_wheel_return_counts_a_recovering_charge(self):
-        # ツインラッシュはチャージが1つ残っていても、戻っている途中の2つ目のチャージの残りで比べる
+    def test_flame_wheel_return_ignores_a_usable_twin_rush(self):
+        # ツインラッシュはチャージが1つ残っていれば残り0とみなすので、短くならない
         actions = [SkillAction("twin_rush"), SkillAction("spiral_blow", delay=1.0)]
         with_ability = run(actions, ("flame_wheel_return",))
         without = run(actions)
@@ -517,9 +519,8 @@ class AbilityTest(unittest.TestCase):
         now = without.state.time
         self.assertEqual(without.state.recasts.charges(rush, now), 1)
         self.assertAlmostEqual(
-            without.state.recasts.displayed_charge_remaining(rush, now)
-            - with_ability.state.recasts.displayed_charge_remaining(rush, now),
-            FlameWheelReturn.REDUCTION,   # ツインラッシュはランクの無い状態の最初のスキルなので、スパイラルブロウの1回だけ
+            without.state.recasts.displayed_charge_remaining(rush, now),
+            with_ability.state.recasts.displayed_charge_remaining(rush, now),
             places=6,
         )
 
@@ -701,13 +702,28 @@ class OniBiAndFlareBurstTest(unittest.TestCase):
     """鬼火・狂炎・フレアバースト・流星火（skills/twin_striker_formless_effects.py）。"""
 
     def test_oni_bi_caps_at_ten_and_overflow_hits(self):
-        from game_data.skills.twin_striker_formless_effects import apply_oni_bi, oni_bi_stacks
+        from game_data.skills.twin_striker_formless_effects import apply_oni_bi, oni_bi_interval, oni_bi_stacks
         sim = simulator()
         apply_oni_bi(sim, 12)
         self.assertEqual(oni_bi_stacks(sim.state), 10)
         sim.run()
-        # 上限を超えた2スタックぶんの即時ダメージと、2秒ごとのダメージ（10秒で5回）
-        self.assertEqual(sim.result.skill_count.get("oni_bi", 0), 2 + 5)
+        # 上限に届いた付与の即時ダメージ（スタック数によらず1回）と、付いた瞬間から期限（10秒）の前まで間隔ごとのダメージ
+        ticks = math.ceil(10 / oni_bi_interval(sim) - 1e-9)
+        self.assertEqual(sim.result.skill_count.get("oni_bi", 0), 1 + ticks)
+
+    def test_oni_bi_immediate_hit_once_per_application_from_the_tenth_stack(self):
+        from game_data.skills.twin_striker_formless_effects import apply_oni_bi
+        sim = simulator()
+        hits = []
+        original = sim.trigger_skill
+        sim.trigger_skill = lambda skill, delay=0: (hits.append(skill.attacks[0].ratio / 0.35), original(skill, delay))
+        apply_oni_bi(sim, 8)
+        self.assertEqual([round(h) for h in hits], [8])       # 2秒ごとのダメージの1回目は付いた瞬間
+        apply_oni_bi(sim, 1)
+        self.assertEqual(len(hits), 1)                        # 9スタックではまだ出ない
+        apply_oni_bi(sim, 1)
+        apply_oni_bi(sim, 3)
+        self.assertEqual([round(h) for h in hits], [8, 1, 1])
 
     def test_twelve_kyouen_trigger_flare_burst(self):
         from game_data.skills.twin_striker_formless_effects import add_kyouen, kyouen_stacks
@@ -729,14 +745,13 @@ class OniBiAndFlareBurstTest(unittest.TestCase):
         trigger_flare_burst(sim)
         self.assertAlmostEqual(events[-1].damage_up, 4 * 0.05)
 
-    def test_double_inferno_applies_three_stacks_per_spin(self):
+    def test_double_inferno_applies_three_stacks_per_hit(self):
         from game_data.skills.twin_striker_formless_effects import oni_bi_stacks
         for until in (0.8, 0.95, 1.1):
             sim = run([SkillAction("axe_spiral")], ("double_inferno",), until=until)
             hits = sim.result.skill_count.get("axe_spiral", 0)
             self.assertGreater(hits, 0)
-            spins = (hits + 1) // 2
-            self.assertEqual(oni_bi_stacks(sim.state), min(10, 3 * spins), (until, hits))
+            self.assertEqual(oni_bi_stacks(sim.state), min(10, 3 * hits), (until, hits))
 
     def test_inferno_stacks_per_cast_and_per_spin(self):
         from game_data.skills.twin_striker_formless_effects import oni_bi_stacks
@@ -1140,3 +1155,70 @@ class EquipmentTablesTest(unittest.TestCase):
                     ability_pattern=TWIN_STRIKER_FORMLESS_ABILITY_TREE,
                 ).stat(BASE_STAT)
                 builder.equipment(equipment_set(weapon)).build()
+
+
+class SixthSenseX1LuckTest(unittest.TestCase):
+    def test_guaranteed_crit_does_not_reach_the_lucky_strike(self):
+        """第六感X1 はイラプション本体だけを必ず会心にし、幸運の一撃の会心率（会心率＋lucky_crit）は変えない。"""
+        from types import SimpleNamespace
+        from game_data.factors.twin_striker import SixthSenseX1
+        stat = SimpleNamespace(crit=0.16, lucky_crit=-0.4)
+        SixthSenseX1.modify_final(None, SimpleNamespace(skill=SimpleNamespace(name="eruption"), final_stat=stat))
+        self.assertEqual(stat.crit, 1.0)
+        self.assertAlmostEqual(stat.crit + stat.lucky_crit, 0.16 - 0.4)
+
+
+class FiveTargetsTest(unittest.TestCase):
+    """かかし5体の実測から決めた当たり方。"""
+
+    def _hits(self, scenario):
+        from engine import attack_resolver
+        hits = {}
+        original = attack_resolver.AttackResolver.resolve
+
+        def resolve(resolver, simulator, skill, attack):
+            result = original(resolver, simulator, skill, attack)
+            hits.setdefault(skill.name, []).append((attack, result))
+            return result
+
+        attack_resolver.AttackResolver.resolve = resolve
+        try:
+            scenario.run(seed=0)
+        finally:
+            attack_resolver.AttackResolver.resolve = original
+        return hits
+
+    def test_reach_and_flare_burst_bonus(self):
+        from dataclasses import replace
+        from scenarios.twin_striker_formless_auto_flare_burst_luck_5dummies import SCENARIO as luck
+        from scenarios.twin_striker_formless_auto_eruption_luck_5dummies import SCENARIO as plain
+        hits = self._hits(replace(luck, duration=60))
+        counts = {name: {len(r.target_damages) for _, r in rows} for name, rows in hits.items()}
+        self.assertEqual(counts["oni_bi"], {1})
+        self.assertEqual(counts["crimson_blow_2"], {1})
+        self.assertEqual(counts["crimson_blow"], {5})
+        self.assertEqual([counts[f"wrath_axe{s}"] for s in ("", "_2", "_3", "_4")], [{1, 3}, {5}, {3}, {5}])
+        first, second = (hits["wrath_axe"][i][1] for i in (0, 1))
+        self.assertEqual((len(first.target_damages), len(second.target_damages)), (1, 3))
+
+        def ratio(rows):
+            damages = rows[-1][1].target_damages
+            return damages[1] / damages[0]
+
+        # フレアバースト［幸運］の上乗せは鬼火の付いた主対象だけに乗るので、ほかの敵は単体タグの 0.38倍より低い
+        self.assertAlmostEqual(ratio(hits["flare_burst"]), 0.276, delta=0.01)
+        self.assertAlmostEqual(ratio(self._hits(replace(plain, duration=60))["flare_burst"]), 0.38, delta=0.01)
+
+
+class LuckySoulTest(unittest.TestCase):
+    def test_rank_raises_only_the_lucky_strike(self):
+        """双炎・幸運はランク1段階につき、幸運の一撃のダメージの汎用の区分にだけ+2%。"""
+        from types import SimpleNamespace
+        from game_data.abilities.twin_striker_formless import FormlessLuckySoul
+        sim = simulator()
+        for rank in (0, 3):
+            if rank:
+                sim.buff_manager.add(FormlessRankBuff(rank), 10)
+            stat = SimpleNamespace(lucky_dmg_bonus=0.0)
+            FormlessLuckySoul().modify_final(SimpleNamespace(final_stat=stat, battle_state=sim.state))
+            self.assertAlmostEqual(stat.lucky_dmg_bonus, 0.02 * rank)

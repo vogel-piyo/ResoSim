@@ -9,6 +9,7 @@
 """
 
 import unittest
+from unittest import mock
 
 import _bootstrap  # noqa: F401  (sys.path 設定)
 
@@ -19,7 +20,7 @@ from game_data.ability_patterns.twin_striker_crimson import TWIN_STRIKER_CRIMSON
 from game_data.character_builder import CharacterBuilder
 from game_data.factor_patterns.registry import NO_PSYCHOSCOPE
 from game_data.jobs.twin_striker_crimson import TWIN_STRIKER_CRIMSON
-from game_data.skills.twin_striker_common import AxeSpiral, BurningGear, WrathAxe
+from game_data.skills.twin_striker_common import AxeSpiral, BurningGear, TwinRush, WrathAxe
 from scenarios.base_stat import BASE_STAT
 from scenarios.twin_striker_crimson import press_wrath_axe_follow_up
 
@@ -68,6 +69,36 @@ class WrathAxeTest(unittest.TestCase):
         for name, count in (("wrath_axe", 2), ("wrath_axe_2", 2), ("wrath_axe_3", 2), ("wrath_axe_4", 2)):
             self.assertEqual(hits(sim, name), count, name)
 
+    def test_grade_changes_only_the_damage(self):
+        for cls in (WrathAxe, TwinRush, AxeSpiral, BurningGear):
+            for grade in range(6):
+                low = cls(grade)
+                self.assertEqual((low.recast, low.charge_time), (cls.recast, cls.charge_time), (cls, grade))
+
+    def test_recast_starts_at_the_last_stage(self):
+        seen = {}
+
+        def note(key):
+            def record(sim):
+                axe = next(s for s in sim.character.skills if s.name == "wrath_axe")
+                recasts, now = sim.state.recasts, sim.state.time
+                seen[key] = (recasts.held(axe, now), recasts.displayed_remaining(axe, now))
+            return Call(record)
+
+        run([SkillAction("wrath_axe"), FOLLOW, FOLLOW, note("third"), FOLLOW, WaitAction(1.0), note("after")],
+            setup=set_frame_energy(100))
+        self.assertEqual(seen["third"], (True, WrathAxe.recast))
+        self.assertFalse(seen["after"][0])
+        self.assertLess(seen["after"][1], WrathAxe.recast)
+        self.assertGreater(seen["after"][1], WrathAxe.recast - 5)
+
+    def test_recast_starts_when_the_follow_up_window_closes(self):
+        seen = []
+        run([SkillAction("wrath_axe"), WaitAction(6.0), Call(lambda sim: seen.append(
+            sim.state.recasts.held(next(s for s in sim.character.skills if s.name == "wrath_axe"), sim.state.time)))],
+            setup=set_frame_energy(100))
+        self.assertEqual(seen, [False])
+
     def test_only_first_stage_without_frame_energy(self):
         sim = run([SkillAction("wrath_axe"), FOLLOW], setup=set_frame_energy(84))
         self.assertEqual(sim.result.resource_spent.get("frame_energy", 0), 0)
@@ -82,6 +113,28 @@ class WrathAxeTest(unittest.TestCase):
 
 
 class AxeSpiralTest(unittest.TestCase):
+    def test_only_the_basic_attack_waits_for_the_recovery(self):
+        """最後まで回した後、通常攻撃は後隙が明けるまで押せない。止められるスキルはすぐ押せる。"""
+        sim = Simulator(character(), seed=0, expected_damage=True)
+        swing, rush = sim.character.skill("blazing_swing"), sim.character.skill("twin_rush")
+        ended = []
+        spiral = sim.character.skill("axe_spiral")
+        original = type(spiral).on_channel_end
+
+        def record(skill, simulator):
+            original(skill, simulator)
+            ended.append((swing.can_use(simulator), swing.usable_by_waiting(simulator), rush.can_use(simulator)))
+            wait = simulator.timing.by_attack_speed(simulator, skill, skill.END_RECOVERY)
+            now = simulator.state.time
+            simulator.state.time = now + wait
+            ended.append(swing.can_use(simulator))
+            simulator.state.time = now
+
+        with mock.patch.object(type(spiral), "on_channel_end", record):
+            sim.execute_action(Rotation([SkillAction("axe_spiral")]))
+            sim.run()
+        self.assertEqual(ended, [(False, True, True), True])
+
     def test_spins_until_stamina_runs_out(self):
         sim = run([SkillAction("axe_spiral")])
         maximum = sim.state.resources.get("stamina").maximum
@@ -197,9 +250,10 @@ class SkillGradeTest(unittest.TestCase):
                 self.assertIs(type(cls(grade)), type(graded))
                 self.assertIs(type(cls(cls.DEFAULT_GRADE)), cls)
         self.assertAlmostEqual(sum(a.ratio for a in TwinRush(0).attacks), 5.00)
-        self.assertAlmostEqual(BurningGear(0).RECAST_SPEED, 0.1248)
-        with self.assertRaises(ValueError):
-            TwinRush(4)
+        self.assertAlmostEqual(BurningGear(0).RECAST_SPEED, 0.12)
+        for grade, level in ((7, 30), (-1, 30), (6, 0), (6, 31)):
+            with self.assertRaises(ValueError):
+                TwinRush(grade, level)
 
     def test_wrath_axe_follow_ups_use_the_grade_of_the_first_stage(self):
         from game_data.skills.twin_striker_common import WrathAxe

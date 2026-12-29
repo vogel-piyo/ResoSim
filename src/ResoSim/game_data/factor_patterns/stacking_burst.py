@@ -7,7 +7,7 @@
 分岐の選択肢と効果は下のノードの定義に書いてある。
 
 **仮**:
-- シーズンレベルは最大とし、力溜め+112・ブラスト+700（深層累積で+840）
+- シーズンレベルは最大とし、力溜め+112・ブラスト+700（深層蓄積で+840）
 - 力溜めの8秒はスタックを得るたびに全部が更新される
 - 接敵の「近接ダメージのカウント+7」は、近接の攻撃（`Skill.is_melee`）の1ヒットを1＋7＝8回と数えるものとした
   （双炎型の3分間の実測で、通常攻撃・特殊攻撃の約2ヒットで力溜めが1つ付き、力溜め7つ＝ブラストが13ヒットごとだった。
@@ -181,7 +181,7 @@ class Double(Modifier):
 
 
 class DeepStore(Modifier):
-    """深層累積: 力溜めの上限+2（ブラストに要る数も+2）、ブラストの攻撃力が840に。"""
+    """深層蓄積: 力溜めの上限+2（ブラストに要る数も+2）、ブラストの攻撃力が840に。"""
 
     EXTRA = 2
     BURST_ATK = 840
@@ -216,7 +216,7 @@ STACKING_BURST = oath_pattern(
                node(f"{PREFIX}_surge", "激動", Surge()),
                node(f"{PREFIX}_double", "二重", Double())),
         branch(PREFIX, "e",
-               node(f"{PREFIX}_deep_store", "深層累積", DeepStore()),
+               node(f"{PREFIX}_deep_store", "深層蓄積", DeepStore()),
                node(f"{PREFIX}_afterglow", "余韻", Afterglow())),
     ),
     capstone=node(f"{PREFIX}_final", "終", Finale()),

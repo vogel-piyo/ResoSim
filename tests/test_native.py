@@ -127,6 +127,11 @@ class NativeMatchesPythonTest(unittest.TestCase):
     def test_five_targets(self):
         self.assert_same(start_spec().with_(battle=battle.normalize({"target": "dummies5"})))
 
+    def test_axe_targets(self):
+        for settings in ({"target": "dummies5", "axe_targets": 4}, {"target": "enemy", "count": 10, "axe_targets": 10}):
+            with self.subTest(settings=settings):
+                self.assert_same(start_spec().with_(battle=battle.normalize(settings)))
+
     def test_timed_allies(self):
         spec = start_spec().with_(allies=(
             "beat_performer_resonance", "infinite_thought_late_chant", "imagine_tina", "imagine_venomine_nest",
@@ -162,6 +167,15 @@ class NativeMatchesPythonTest(unittest.TestCase):
         self.assert_same(spec)
         self.assert_same(spec.with_(allies=("imagine_goblin_guard:refine=1:interval=15",)))
 
+    def test_hp_wave(self):
+        for start in (start_spec(), formless_spec()):
+            for pattern in (None, "element_symphony"):
+                spec = start if pattern is None else presets.with_factor_pattern(start, pattern)
+                spec = spec.with_(modules=(("kiwami_hp_wave", 20), ("kiwami_damage_amp", 16), ("crit_focus", 12)))
+                for allies in ((), ("real_combat",)):
+                    with self.subTest(template=spec.template, pattern=pattern, allies=allies):
+                        self.assert_same(spec.with_(allies=allies))
+
     def test_ally_imagine_shares_state_with_own_imagine(self):
         spec = _with_imagines(start_spec(), ["raging_gold", "foreign_bandit_chief"])
         self.assert_same(spec.with_(allies=("imagine_raging_gold", "imagine_foreign_bandit_chief")))
@@ -195,9 +209,13 @@ class NativeFormlessTest(unittest.TestCase):
         self.assert_same(formless_spec())
 
     def test_five_targets_and_enemies(self):
-        for target in ({"target": "dummies5"}, {"target": "enemy", "rank": "elite", "count": 3}):
+        for target in ({"target": "dummies5"}, {"target": "enemy", "rank": "elite", "count": 3}, {"target": "enemy", "count": 20}):
             with self.subTest(target=target):
                 self.assert_same(formless_spec().with_(battle=battle.normalize(target)))
+
+    def test_skill_reach(self):
+        settings = {"target": "enemy", "count": 10, "swing_targets": 5, "twin_rush_targets": 7, "wrath_axe_targets": 10}
+        self.assert_same(formless_spec().with_(battle=battle.normalize(settings)))
 
     def test_start_rank(self):
         """戦闘の条件の開始状態の双炎ランク（Rust は戦闘の開始で付ける）。"""
@@ -222,6 +240,9 @@ class NativeFormlessTest(unittest.TestCase):
             # ヒットの無いアクススパイラル・派生中のスパイラルブロウのボタン（クリムゾンブロウ）
             (("axe_tap",), ("press", "spiral_blow"), ("axe_tap",), ("use", "spiral_blow"),
              ("if", ("ready", "spiral_blow"), ("axe_tap",))),
+            # アクススパイラルの回転を中止できない手（イマジン・通常攻撃など）は終わるまで待つ
+            (("press", "axe_spiral"), ("press", "heaven_sky"), ("press", "axe_spiral"), ("imagines",),
+             ("press", "axe_spiral"), ("basic_cancel", "twin_rush"), ("press", "axe_spiral"), ("press", "energy_reflux")),
         ):
             with self.subTest(extra=extra):
                 self.assert_same(formless_with_steps(extra))

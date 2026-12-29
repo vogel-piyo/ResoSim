@@ -8,7 +8,10 @@
 入れてあり、何を落としているかは各クラスの docstring に書いてある。
 """
 
-from game_data.battle_helpers import add_stacks, count_active, roll_chance, target_is_elite
+from game_data.battle_helpers import (
+    target_state,
+    add_stacks, count_active, highest_rate, primary_rates, roll_chance, state_of, target_is_elite,
+)
 from game_data.modules.module import (
     ADAPTIVE_ATK,
     ADAPTIVE_ATK_UP,
@@ -264,15 +267,24 @@ class DamageAmpStack(Modifier):
 
     タイマーはスタック全体で1つで、付くたびに（上限でも）効果時間が戻る
     （`battle_helpers.add_stacks`。アビリティの `SoulFlameStack` と同じ形）。
+
+    **敵に付くデバフ**で、敵ごとに1つのインスタンス（`target` は付いた敵の番号。None なら対象が1体・対象のモデルなし）。
+    ステータスには主対象に付いている分だけを足し、ほかの敵のダメージは `KiwamiDamageAmp.adjust_target_bonuses` が直す
+    （特殊攻撃のスタックと同じ形）。
     """
 
     affects_recast_speed = False
 
-    def __init__(self, amount, stacks=1):
+    def __init__(self, amount, stacks=1, target=None):
         self.amount = amount
         self.stacks = stacks
+        self.target = target
 
     def modify_active_final(self, context):
+        if self.target is not None:
+            target = target_state(context.battle_state)
+            if target is not None and self.target != (target.alive_indices() or [0])[0]:
+                return
         context.final_stat.dmg_bonus += self.amount * self.stacks
 
 
@@ -282,8 +294,9 @@ class KiwamiDamageAmp(Module):
     Lv5/Lv6: ダメージを与えたとき20%の確率で、その対象へ与えるダメージ
     +1.65%/+2.75%。最大4スタック、持続8秒。
 
-    「その対象へ」は対象が1体しかいないので区別せず `dmg_bonus` に積む。
-    抽選は `roll_chance`（期待値モードでは確率を積んで1に届くごとに1回）。
+    **当たった敵ごとに抽選し、その敵に付く**（かかし5体の実測で、同じヒットの中の敵ごとの値がスタックの段に分かれ、
+    4スタックに届くまでのヒット数から求めた率は1体・1ヒットあたり約19%）。`dmg_bonus` の区分に入る。
+    抽選は `roll_chance`（期待値モードでは敵ごとに確率を積んで1に届くごとに1回）。
     """
 
     name = "kiwami_damage_amp"
@@ -307,12 +320,30 @@ class KiwamiDamageAmp(Module):
         # 期待値モードで確率つき（damage_weight < 1）に必ず撃たれる発動は、実際には
         # その確率ぶんしか命中しないので、抽選の確率も同じ重みで割り引く。
         # 上限でも抽選する（当たれば効果時間が戻る）
-        count = roll_chance(
-            simulator, self.CHANCE * context.skill.damage_weight,
-            simulator.state, "_kiwami_damage_amp",
-        )
-        add_stacks(simulator, DamageAmpStack, lambda n: DamageAmpStack(amount, n),
-                   count, self.CAP, self.DURATION)
+        chance = self.CHANCE * context.skill.damage_weight
+        state = simulator.state
+        key = "_kiwami_damage_amp"
+        # 複数体（または撃破のある対象）なら当たった敵ごと、それ以外は1回
+        for index in (None,) if result.target_damages is None else result.target_indices:
+            if index is None or not simulator.accumulate_events:
+                count = roll_chance(simulator, chance, state, key)
+            else:
+                count = roll_chance(simulator, chance, state, f"{key}_{index}")
+            add_stacks(simulator, DamageAmpStack, lambda n, i=index: DamageAmpStack(amount, n, i),
+                       count, self.CAP, self.DURATION, match=lambda m, i=index: m.target == i)
+
+    def adjust_target_bonuses(self, context, bonuses, indices):
+        """スタックの付き方の、主対象との差（ステータスには主対象の分だけが入っている）。"""
+        stacks = {
+            active.modifier.target: active.modifier.amount * active.modifier.stacks
+            for active in context.battle_state.active_modifiers
+            if isinstance(active.modifier, DamageAmpStack) and active.modifier.target is not None
+        }
+        if not stacks:
+            return
+        lead = stacks.get(context.battle_state.target.alive_indices()[0], 0.0)
+        for position, index in enumerate(indices):
+            bonuses[position] += stacks.get(index, 0.0) - lead
 
 
 class KiwamiAdaptability(Module):
@@ -401,16 +432,34 @@ class HpWaveStack(Modifier):
     """極・HP変動のバフ（最も高いステータス1つ +X）。
 
     「会心/器用さ/ファスト/万能/幸運のうち最も高いもの」は**変換後の率**で比べ、
-    そこへ加算する（`FinalStat.add_to_highest_primary`。行き先は全部の効果を積んだ後に
-    決まり、ファストなら速度、器用さなら属性ボーナスまで届く）——出典の「+6%」を
-    率への加算と読んだもので、**仮**（生値への乗算という読み方もありうる）。
+    そこへ加算する（ファストなら速度、器用さなら属性ボーナスまで届く）。率への加算であることはゲームのステータス画面で確認。
+
+    **行き先（`target`）は付いた時点で決まり、切れて付き直すまで動かない**（ゲーム内で確認。器用さ 26.12% に+10%が付いている間に
+    ファストが 20.46% → 33.46% へ上がっても器用さのままで、付き直すとファストへ移った）。None なら今の率で決める。
     """
 
-    def __init__(self, amount):
+    def __init__(self, amount, target=None):
         self.amount = amount
+        self.target = target
 
     def modify_active_final(self, context):
-        context.final_stat.add_to_highest_primary(self.amount)
+        _add_wave(context.final_stat, self.target, self.amount)
+
+
+def _add_wave(stat, target, amount):
+    if target is None:
+        stat.add_to_highest_primary(amount)
+    else:
+        stat.primary_rate_additions.append((target, amount))
+
+
+class _HpWaveState:
+    """HPが常に変化する状況での極・HP変動の行き先。"""
+
+    def __init__(self):
+        self.target = None
+        self.until = 0.0
+        self.measuring = False      # 行き先を決めるために率を測っている間（自分の分を足さない）
 
 
 class KiwamiHpWave(Module):
@@ -426,7 +475,7 @@ class KiwamiHpWave(Module):
     木人ではHPがほとんど動かない（ラッシュのHP払いと回復だけ。付いているのはダメージの約3割）。
     実戦・攻撃してくるかかしではHPが常に変化するので、戦闘の状況 `real_combat`/`dummy_attacking`
     （`game_data/allies.py`。`keeps_hp_changing = True` を持つもの）が載っていれば
-    **常時発動**として扱う。
+    **常時発動**として扱い、行き先は効果時間（5秒）ごとに決め直す（切れるとすぐ付き直すとみなす。仮）。
     """
 
     name = "kiwami_hp_wave"
@@ -447,8 +496,35 @@ class KiwamiHpWave(Module):
     def modify_final(self, context):
         if self._always_active(context.character):
             amount = self.value("_highest_stat")
-            if amount:
-                context.final_stat.add_to_highest_primary(amount)
+            state = self._state(context.battle_state)
+            if amount and not state.measuring:
+                _add_wave(context.final_stat, state.target, amount)
+
+    @staticmethod
+    def _state(battle_state):
+        return state_of(battle_state, "kiwami_hp_wave", _HpWaveState)
+
+    def on_cast(self, skill, simulator):
+        self._retarget(simulator)
+
+    def on_hit(self, context, result, simulator):
+        self._retarget(simulator)
+
+    def _retarget(self, simulator):
+        """HPが常に変化する状況で、効果時間が過ぎていれば行き先を決め直す。"""
+        if not self._always_active(simulator.character) or not self.value("_highest_stat"):
+            return
+        state = self._state(simulator.state)
+        now = simulator.state.time
+        if state.target is not None and now < state.until:
+            return
+        state.measuring = True
+        try:
+            rates, _ = primary_rates(simulator)
+        finally:
+            state.measuring = False
+        state.target = highest_rate(rates)
+        state.until = now + self.DURATION
 
     def on_resource_gain(self, name, gained, simulator):
         # 自分の見ているリソース以外は名前で弾く（ハンドラの再入を防ぐ規約）
@@ -467,7 +543,8 @@ class KiwamiHpWave(Module):
             return
         if count_active(simulator.state, HpWaveStack):
             return
-        simulator.buff_manager.add(HpWaveStack(amount), self.DURATION)
+        rates, _ = primary_rates(simulator)
+        simulator.buff_manager.add(HpWaveStack(amount, highest_rate(rates)), self.DURATION)
 
 
 class KiwamiHpDrain(Module):

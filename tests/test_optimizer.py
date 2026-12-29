@@ -16,6 +16,7 @@ from game_data.character_builder import CharacterBuilder
 from game_data.equipment.equipment_set import equipment_set
 from game_data.equipment.equipment_slot import EquipmentSlot
 from game_data.factors.factor_type import FactorType
+from optimizer import battle
 from optimizer.ability_tree import AbilityTree
 from optimizer.equipment_search import (
     SERIES_STEPS, allocate_profiles, apply_moves, best_moves, contributions,
@@ -29,7 +30,9 @@ from optimizer.spec import (
     build_character, build_rotation, build_scenario, factor_capacities, ordered_abilities,
 )
 from optimizer.stat_model import RateModel, allocations
-from optimizer.stat_weights import ShadowAttackResolver, inert_fields, timing_fields
+from optimizer.stat_weights import (
+    ShadowAttackResolver, inert_fields, run_shadow, run_shadow_python, timing_fields,
+)
 from scenarios import twin_striker_crimson as crimson
 
 
@@ -380,6 +383,19 @@ class ShadowTest(unittest.TestCase):
         # 同じキャラクターの影は本来と一致し、会心を足した影は増える
         self.assertAlmostEqual(resolver.shadow_totals["same"], plain, delta=plain * 1e-9)
         self.assertGreater(resolver.shadow_totals["crit"], plain)
+
+    def test_shadow_counts_every_target_that_was_hit(self):
+        """複数の敵でも、影の値は当たった敵ぜんぶの合計で比べる（主対象1体ぶんだと重みが大きく負になる）。"""
+        spec = _current_spec()
+        deltas = (("crit_raw", 0.0), ("atk", 100.0))
+        for conditions in ({"target": "dummies5"}, {"target": "enemy", "count": 4, "rank": "elite"}):
+            with self.subTest(conditions):
+                several = spec.with_(battle=battle.normalize(conditions))
+                for run in (run_shadow_python, run_shadow):
+                    base, shadow = run(several, range(1), deltas)
+                    self.assertEqual(shadow["crit_raw"], base)     # 変化0の影は基準と一致する（重みは0）
+                    self.assertGreater(shadow["atk"], base)
+                    self.assertLess(shadow["atk"], base * 1.1)
 
     def test_field_classification(self):
         spec = _current_spec()

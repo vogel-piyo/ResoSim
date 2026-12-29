@@ -27,6 +27,9 @@ class Simulator:
             self.state.target = TargetState(target)
         self.result = SimulationResult()
         self.events = EventQueue()
+        # 戦闘を打ち切る時刻の指定（`run` が書く。`deadline` で読む）
+        self.run_until = None
+        self.run_from_first_hit = False
         # このシミュレーション専用の乱数源。会心/幸運の判定と、発動効果（proc）などの
         # 乱数を使う Modifier は必ずこれを使う（modifier からは simulator.random(用途) で辿れる）。
         # seed を渡せば実行が完全に再現するので、テストやビルド比較に使える。
@@ -100,14 +103,12 @@ class Simulator:
         `from_first_hit=True` なら `until` を**最初のヒットから**数える（ゲームのダメージの
         計測は最初のヒットで始まる。3分間の実測がそう）。ヒットが出るまでは打ち切らない。
         """
+        self.run_until = until
+        self.run_from_first_hit = from_first_hit
         while not self.events.empty():
-            if until is not None:
-                deadline = until
-                if from_first_hit:
-                    first = self.result.first_hit_time
-                    deadline = float("inf") if first is None else first + until
-                if self.events.peek_time() > deadline:
-                    break
+            deadline = self.deadline()
+            if deadline is not None and self.events.peek_time() > deadline:
+                break
             event = self.events.pop()
             if self.debug_log is not None:
                 self.debug_log.log_event(event, "execute")
@@ -115,6 +116,23 @@ class Simulator:
             self.advance(dt)
             event.execute(self)
     
+    def deadline(self):
+        """戦闘を打ち切る時刻。決まっていなければ None（戦闘時間が無い・最初のヒットから数えるのにまだヒットが無い）。"""
+        if self.run_until is None or not self.run_from_first_hit:
+            return self.run_until
+        first = self.result.first_hit_time
+        return None if first is None else first + self.run_until
+
+    def battle_continues(self):
+        """ローテーションの周回を続けてよいか（戦闘が必ずどこかで打ち切られるか）。
+
+        戦闘時間が無ければ偽。最初のヒットから数えるのにまだヒットが無ければ、戦闘時間が過ぎるまで
+        （一度もヒットしないローテーションでも終わるように）。
+        """
+        if self.run_until is None:
+            return False
+        return self.deadline() is not None or self.state.time <= self.run_until
+
     def advance(self, dt):
         self.state.advance(dt)
 

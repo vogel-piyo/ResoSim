@@ -17,7 +17,7 @@ import time
 import traceback
 from concurrent.futures import ProcessPoolExecutor
 
-KINDS = ("start", "abilities", "imagines", "mastery", "patterns", "factors", "rotation", "battle", "consumables",
+KINDS = ("start", "ranks", "abilities", "imagines", "mastery", "patterns", "factors", "rotation", "battle", "consumables",
          "imprints", "equipment", "allies", "mixed")
 
 
@@ -40,6 +40,7 @@ def make_candidates(count, kinds, rng):
     from optimizer.optimizer import factor_candidates, imagine_candidates
     from optimizer.spec import template
     from game_data.consumables import useful_consumables
+    from game_data.skills.skill_grades import GradedSkill
     opt, preset = _optimizer()
     start = preset.start
     tpl = template(start.template)
@@ -69,10 +70,11 @@ def make_candidates(count, kinds, rng):
         return spec.with_(rotation=script)
 
     def battle(spec):
+        from optimizer.battle import REACH_SKILLS, normalize
         options = [
-            (("target", "dummy"),), (("target", "dummies5"),), (("target", "dummy_attacking"),),
+            (("target", "dummy"),), (("target", "dummies5"), *((key, rng.randint(1, 4)) for key in REACH_SKILLS)), (("target", "dummy_attacking"),),
             (("target", "enemy"), ("rank", rng.choice(["normal", "elite", "boss"])),
-             ("count", rng.randint(1, 5)), ("max_hp", rng.choice([1e6, 5e7, 3e8])), ("adaptability", 0.5)),
+             ("count", rng.randint(1, 12)), *((key, rng.randint(1, 12)) for key in REACH_SKILLS), ("max_hp", rng.choice([1e6, 5e7, 3e8])), ("adaptability", 0.5)),
             (("duration", rng.choice([60, 120])),),
             (("start_crimson_gauge", rng.choice([0.0, 0.5, 0.95])), ("start_frame_energy", rng.choice([0.0, 1.0]))),
             (("unity", 1),),
@@ -80,7 +82,6 @@ def make_candidates(count, kinds, rng):
              ("unity", rng.randint(0, 1))),
             (("start_formless_rank", rng.choice([1 / 6, 0.5, 1.0])),),
         ]
-        from optimizer.battle import normalize
         try:
             return spec.with_(battle=normalize(rng.choice(options)))
         except Exception:
@@ -113,6 +114,11 @@ def make_candidates(count, kinds, rng):
         if kind == "mastery":
             swaps = list(opt.mastery_swaps(spec))
             return rng.choice(swaps)[1] if swaps else spec
+        if kind == "ranks":
+            names = [c.name for c in tpl.job.available_skills if issubclass(c, GradedSkill)]
+            return spec.with_(skill_ranks=tuple(
+                (name, rng.randint(0, 6), rng.randint(1, 30)) for name in rng.sample(names, rng.randint(1, len(names)))
+            ))
         if kind == "rotation":
             return rotation(spec)
         if kind == "battle":
@@ -137,7 +143,7 @@ def make_candidates(count, kinds, rng):
             return spec.with_(allies=tuple(rng.sample(options, rng.randint(1, 3))))
         if kind == "mixed":
             for k in rng.sample(["abilities", "imagines", "patterns", "rotation", "battle", "consumables", "equipment",
-                                 "mastery"], 4):
+                                 "mastery", "ranks"], 4):
                 spec = one(k, spec)
             return spec
         raise ValueError(kind)

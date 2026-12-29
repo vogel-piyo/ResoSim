@@ -262,6 +262,18 @@ RUSH_OR_STOPPED = (
     ("not", ("channeling", "burning_rush")),
 )
 
+# クロスラッシュ（ラッシュのダメージ+50%）が切れる直前で、付け直すクロスを撃てる
+CROSS_RUSH_ENDING = (
+    "and",
+    ("effect_remaining", "cross_rush", "<=", 0.3),
+    ("charges", "burning_cross", ">=", 1),
+)
+# 「クロスラッシュを付け直せるか、イグニッションが明けるまでラッシュを続ける」。クロスの次のチャージまでの
+# 残りで止めると、クロスラッシュが切れている時間と、明けたイグニッションを待たせる時間ができる
+RUSH_UNTIL_CROSS_RUSH_ENDS = (
+    "or", CROSS_RUSH_ENDING, ("remaining", "ignition", "<=", 0.0),
+)
+
 # マスタリースキルを枠に入れたときに挿してみる手順（optimizer/ の Template.mastery_moves。
 # 書いていないスキルは「押す」だけ）。ラースアクスは続きの段まで押す
 MASTERY_MOVES = (
@@ -286,6 +298,9 @@ ROTATION_MOVES = (
     # ラッシュが払えなくなって止まったら、ラーヴァを待たずに次の手へ進む
     (("press", "burning_rush"), ("wait_until", RUSH_OR_STOPPED)),
     (("wait_until", RUSH_OR_STOPPED),),
+    # アビリティ「クロスラッシュ」を取ったビルドでだけ試す（`Optimizer._rotation_neighbors`）
+    (("press", "burning_rush"), ("wait_until", RUSH_UNTIL_CROSS_RUSH_ENDS)),
+    (("wait_until", RUSH_UNTIL_CROSS_RUSH_ENDS),),
     # 条件で待つ（しきい値は最適化が動かす。書き方は scenarios/rotation_conditions.py）
     (("wait_until", ("resource", "frame_energy", ">=", 50)),),
     # 秒数だけ待つ（直前のラッシュは押しっぱなし。秒数は最適化が動かす）
@@ -333,6 +348,7 @@ ROTATION_CONDITIONS = (
     BOILING,
     PSYCHOSCOPE_NEARLY_READY,
     FINAL_STRIKE_READY,                              # 炎舞一閃を取ったビルドでだけ試す
+    CROSS_RUSH_ENDING,                               # クロスラッシュを取ったビルドでだけ試す
 )
 
 # 「待つ」の対象に選べるスキル
@@ -389,6 +405,26 @@ START_ROTATION = RotationScript(
         ('wait_until', ('charge_remaining', 'burning_cross', '<=', 1.75)),
     ),
     loop_from=7,
+)
+
+
+# 最適化が、今のローテーションとは別に登ってみる出発点（optimizer/ の Template.rotation_starts）。
+# 使えるものを順に押してラッシュを3秒続けるだけの素朴な周回を2周ぶん並べたもので、これ自体は良いローテーションではない。
+# クロスは「即押し」（チャージが無ければ待たずに飛ばす）。「押す」クロスの周回からは1手ずつではこの形に届かない
+_SKELETON_LAP = (
+    ("use", "ignition"),
+    ("use", "burning_gear"),
+    ("press", "blaze_axe"),
+    ("imagines",),
+    ("use", "burning_cross"),
+    ("press", "burning_rush"),
+    ("wait_seconds", 3.0),
+)
+ROTATION_STARTS = (
+    RotationScript(
+        steps=(("use", "ignition"), ("use", "burning_gear"), ("imagines",)) + _SKELETON_LAP * 2,
+        loop_from=3,
+    ),
 )
 
 

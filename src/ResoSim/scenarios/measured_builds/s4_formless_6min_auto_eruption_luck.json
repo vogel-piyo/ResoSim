@@ -1,0 +1,392 @@
+{
+ "template": "s4_twin_striker_formless_180",
+ "abilities": [
+  "burn_acceleration",
+  "burn_attack",
+  "crimson_blow",
+  "double_inferno",
+  "ending_flame",
+  "eruption_break",
+  "eruption_break_luck",
+  "eruption_combo",
+  "eruption_luck",
+  "eruption_lucky",
+  "eruption_mastery",
+  "flame_axe_pact",
+  "flame_wheel_return",
+  "flare_burst_inferno",
+  "formless_combo",
+  "formless_endurance_10",
+  "formless_endurance_5",
+  "formless_endurance_crimson_blow",
+  "formless_endurance_crimson_blow_2",
+  "formless_endurance_eruption_break",
+  "formless_endurance_eruption_lucky",
+  "formless_endurance_flame_axe_pact",
+  "formless_endurance_lucky_soul",
+  "formless_endurance_strength_soul",
+  "formless_fire_atk_4",
+  "formless_fire_atk_6",
+  "formless_fire_atk_eruption_luck",
+  "formless_lucky_soul",
+  "formless_strength_11",
+  "formless_strength_3",
+  "formless_strength_ending_flame",
+  "formless_strength_flame_wheel_return",
+  "formless_strength_flare_burst",
+  "formless_strength_formless_combo",
+  "formless_strength_soul",
+  "formless_strength_supreme",
+  "inferno",
+  "lucky_blade",
+  "supreme_battlefield"
+ ],
+ "skills": [
+  "heaven_sky",
+  "blackland_fox",
+  "twin_rush:0",
+  "wrath_axe:0",
+  "axe_spiral:3",
+  "burning_gear",
+  "energy_reflux"
+ ],
+ "factor_selections": [
+  1,
+  0,
+  0,
+  1,
+  0
+ ],
+ "oath_level": 65,
+ "oath_endurance_all_levels": true,
+ "removed_nodes": [],
+ "factors": [
+  "twin_striker_s4_sixth_x1_g1",
+  "twin_striker_s4_sixth_x4_g1",
+  "twin_striker_s4_singularity_x2_g1"
+ ],
+ "equipment": [
+  {
+   "slot": "weapon",
+   "level": 140,
+   "kind": "soukai",
+   "sub_stats": [],
+   "rare_stat": null,
+   "gem": null,
+   "gem_grade": null,
+   "series": null,
+   "completeness": 100,
+   "quality": "gold",
+   "mods": [
+    "mod_luck",
+    "mod_mastery",
+    "raid_luck_damage_up",
+    "mod_physical_amp"
+   ]
+  },
+  {
+   "slot": "head",
+   "level": 340,
+   "kind": "kyoku",
+   "sub_stats": [
+    "fast",
+    "crit",
+    "crit"
+   ],
+   "rare_stat": "max_hp_up",
+   "gem": null,
+   "gem_grade": null,
+   "series": null,
+   "completeness": 100,
+   "quality": "gold",
+   "mods": []
+  },
+  {
+   "slot": "body",
+   "level": 340,
+   "kind": "kyoku",
+   "sub_stats": [
+    "versatility",
+    "fast",
+    "mastery"
+   ],
+   "rare_stat": null,
+   "gem": null,
+   "gem_grade": null,
+   "series": null,
+   "completeness": 100,
+   "quality": "gold",
+   "mods": []
+  },
+  {
+   "slot": "arms",
+   "level": 350,
+   "kind": "kyomou",
+   "sub_stats": [
+    "versatility"
+   ],
+   "rare_stat": null,
+   "gem": "s4_touge_fang",
+   "gem_grade": "sei",
+   "series": "s4_raid",
+   "completeness": 100,
+   "quality": "gold",
+   "mods": []
+  },
+  {
+   "slot": "legs",
+   "level": 320,
+   "kind": "kyoku",
+   "sub_stats": [
+    "crit",
+    "fast",
+    "fast"
+   ],
+   "rare_stat": null,
+   "gem": "s4_karizi_wildboar",
+   "gem_grade": "normal",
+   "series": null,
+   "completeness": 100,
+   "quality": "gold",
+   "mods": []
+  },
+  {
+   "slot": "earring",
+   "level": 340,
+   "kind": "kyoku",
+   "sub_stats": [
+    "fast",
+    "crit",
+    "luck"
+   ],
+   "rare_stat": "attack_speed_up",
+   "gem": "s4_predator",
+   "gem_grade": "sei",
+   "series": null,
+   "completeness": 100,
+   "quality": "gold",
+   "mods": []
+  },
+  {
+   "slot": "necklace",
+   "level": 340,
+   "kind": "kyoku",
+   "sub_stats": [
+    "mastery",
+    "versatility",
+    "luck"
+   ],
+   "rare_stat": "attack_speed_up",
+   "gem": "s4_predator",
+   "gem_grade": "normal",
+   "series": null,
+   "completeness": 100,
+   "quality": "gold",
+   "mods": []
+  },
+  {
+   "slot": "ring",
+   "level": 340,
+   "kind": "kyoku",
+   "sub_stats": [
+    "mastery",
+    "crit",
+    "crit"
+   ],
+   "rare_stat": "attack_speed_up",
+   "gem": "s4_predator",
+   "gem_grade": "sei",
+   "series": null,
+   "completeness": 100,
+   "quality": "gold",
+   "mods": []
+  },
+  {
+   "slot": "bracelet_left",
+   "level": 350,
+   "kind": "kyomou",
+   "sub_stats": [
+    "mastery"
+   ],
+   "rare_stat": null,
+   "gem": "s4_shinryoku_fang",
+   "gem_grade": "normal",
+   "series": "s4_raid",
+   "completeness": 37,
+   "quality": "gold",
+   "mods": []
+  },
+  {
+   "slot": "bracelet_right",
+   "level": 320,
+   "kind": "kyoku",
+   "sub_stats": [
+    "fast",
+    "mastery",
+    "fast"
+   ],
+   "rare_stat": null,
+   "gem": "s4_sand_fatman",
+   "gem_grade": "normal",
+   "series": null,
+   "completeness": 100,
+   "quality": "gold",
+   "mods": []
+  },
+  {
+   "slot": "charm",
+   "level": 340,
+   "kind": "kyoku",
+   "sub_stats": [
+    "mastery",
+    "fast",
+    "fast"
+   ],
+   "rare_stat": "atk_up",
+   "gem": "s4_shinryoku_fang",
+   "gem_grade": "normal",
+   "series": null,
+   "completeness": 38,
+   "quality": "gold",
+   "mods": []
+  }
+ ],
+ "consumables": [],
+ "allies": [],
+ "imprints": [],
+ "rotation": {
+  "steps": [
+   [
+    "auto_assist",
+    [
+     "blazing_swing",
+     "spiral_blow",
+     "vortex_impact",
+     "twin_rush",
+     "wrath_axe",
+     "axe_spiral",
+     "burning_gear",
+     "@imagine1",
+     "@imagine2"
+    ]
+   ]
+  ],
+  "loop_from": 1
+ },
+ "modules": [
+  [
+   "kiwami_damage_amp",
+   20
+  ],
+  [
+   "chant_focus",
+   3
+  ],
+  [
+   "attack_speed_focus",
+   16
+  ],
+  [
+   "strength_boost",
+   21
+  ],
+  [
+   "crit_focus",
+   20
+  ],
+  [
+   "elite_strike",
+   3
+  ]
+ ],
+ "module_links": null,
+ "extra_imprint_circuits": 0,
+ "stat_overrides": [],
+ "battle": {
+  "duration": 360,
+  "target": "dummy",
+  "start_formless_rank": 0,
+  "start_frame_soul": 0
+ },
+ "refinement": {
+  "weapon": 30,
+  "head": 30,
+  "body": 30,
+  "arms": 30,
+  "legs": 30,
+  "earring": 30,
+  "necklace": 30,
+  "ring": 30,
+  "bracelet_left": 30,
+  "bracelet_right": 27,
+  "charm": 30
+ },
+ "module_items": [
+  [
+   [
+    "kiwami_damage_amp",
+    10
+   ],
+   [
+    "chant_focus",
+    3
+   ],
+   [
+    "attack_speed_focus",
+    3
+   ]
+  ],
+  [
+   [
+    "kiwami_damage_amp",
+    10
+   ],
+   [
+    "strength_boost",
+    5
+   ],
+   [
+    "crit_focus",
+    2
+   ]
+  ],
+  [
+   [
+    "crit_focus",
+    8
+   ],
+   [
+    "strength_boost",
+    6
+   ],
+   [
+    "attack_speed_focus",
+    3
+   ]
+  ],
+  [
+   [
+    "attack_speed_focus",
+    10
+   ],
+   [
+    "elite_strike",
+    3
+   ],
+   [
+    "crit_focus",
+    3
+   ]
+  ],
+  [
+   [
+    "strength_boost",
+    10
+   ],
+   [
+    "crit_focus",
+    7
+   ]
+  ]
+ ]
+}

@@ -338,7 +338,7 @@ class ServiceTest(unittest.TestCase):
             {"imagine_refines": {"no_such_imagine": 3}},
             {"battle": {"duration": 0}},
             {"battle": {"target": "no_such_target"}},
-            {"battle": {"target": "enemy", "count": 6}},
+            {"battle": {"target": "enemy", "count": 21}},
             {"battle": {"no_such_key": 1}},
         ):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
@@ -1121,7 +1121,7 @@ class BuildEditorTest(unittest.TestCase):
         spec = builds.preset_build(self.FORMLESS)["spec"]
         data = timeline.timeline(spec, seed=0)
         labels = {b["label"] for b in data["buffs"]}
-        self.assertTrue({"双炎[連撃]", "終焉の焔", "灼炎", "双炎ランク"} <= labels, labels)
+        self.assertTrue({"双炎[連撃]", "終焉の焔", "熾炎", "双炎ランク"} <= labels, labels)
         self.assertFalse([label for label in labels if "." in label])
         rank = next(r for r in data["resources"] if r["name"] == "formless_rank")
         self.assertEqual(rank["maximum"], 6)

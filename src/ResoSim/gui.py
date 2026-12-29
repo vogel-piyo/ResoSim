@@ -156,6 +156,8 @@ def _open_window(url, job_running=None):
         return False
     # pywebview は既定でダウンロード（best.pkl・report.txt のリンク）を黙って止める。許すと保存のダイアログが出る
     webview.settings["ALLOW_DOWNLOADS"] = True
+    # GitHub へのリンク（target="_blank"）はウィンドウの中ではなく、いつものブラウザで開く
+    webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
     # ウィンドウはメインスレッドで動かす。閉じたらサーバーとジョブも止める
     try:
         window_api = WindowApi(job_running)

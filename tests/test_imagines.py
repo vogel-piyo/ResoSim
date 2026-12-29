@@ -408,8 +408,8 @@ class ImagineTargetTest(unittest.TestCase):
         return simulator
 
     def test_area_imagines_hit_everyone_equally(self):
-        """範囲のイマジンは5体に71.8%ずつ、単体のイマジンは1体に100%・残りに38%。"""
-        for name, factor in (("lolora", 5 * 0.718), ("muku_warrior", 1 + 4 * 0.38)):
+        """範囲のイマジンは5体に71.9%ずつ、単体のイマジンは1体に100%・残りに38%。"""
+        for name, factor in (("lolora", 5 * 3 ** -0.3), ("muku_warrior", 1 + 4 * 0.38)):
             with self.subTest(imagine=name):
                 skill = crimson_character(name, "emerald_horn").skill(name)
                 state = TargetState(Target(max_hp=1e12, count=5))
@@ -424,16 +424,14 @@ class ImagineTargetTest(unittest.TestCase):
                                 skill=character.skill("burning_cross"), attack=None)
         StatCalculator().build(context)
         buff = EclipseBloomShade.Buff(shade)
-        damages = [100.0, 100.0, 100.0]
-        buff.adjust_target_damages(context, damages, [0, 1, 2])
-        self.assertEqual(damages, [100.0] * 3)      # 90%に届いていなければ変わらない
-        region = 1 + context.final_stat.dmg_bonus + context.final_stat.skill_dmg_bonus
+        bonuses = [0.0] * 3
+        buff.adjust_target_bonuses(context, bonuses, [0, 1, 2])
+        self.assertEqual(bonuses, [0.0] * 3)      # 90%に届いていなければ変わらない
         shade.threshold_effect(context, buff)
-        damages = [100.0 * (region + 0.30)] * 3
-        buff.adjust_target_damages(context, damages, [0, 1, 2])
-        self.assertAlmostEqual(damages[0], 100 * (region + 0.30))
-        self.assertAlmostEqual(damages[1], 100 * region)
-        self.assertAlmostEqual(damages[2], 100 * region)
+        buff.adjust_target_bonuses(context, bonuses, [0, 1, 2])
+        self.assertEqual(bonuses[0], 0.0)
+        self.assertAlmostEqual(bonuses[1], -0.30)
+        self.assertAlmostEqual(bonuses[2], -0.30)
 
     def test_moon_and_haze_luck_effect_crit_drops_every_30_hits(self):
         character = crimson_character("moon_and_haze", "goblin_archer")

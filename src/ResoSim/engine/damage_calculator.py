@@ -27,6 +27,8 @@ class DamageCalculator:
         # （StatCalculator.build_luck_stat）。None なら攻撃のステータスをそのまま使う
         # （単体テストなど、DamageCalculator だけを直接呼ぶ場合）。
         self.stat_calculator = stat_calculator
+        # 直前に計算したダメージのうち、幸運の一撃の部分（`AttackResult.luck_damage`）
+        self.luck_part = 0.0
 
     def calculate(self, context):
         """ダメージ=基礎×汎用×万能×属性×増強×会心×シーズンダメージ×シーズン強度×団結×最終
@@ -84,11 +86,13 @@ class DamageCalculator:
             damage=damage,
             critical=is_critical,
             lucky=is_lucky,
+            luck_damage=self.luck_part,
         )
 
 
     def _calculate_damage(self, context, is_critical, is_lucky, luck_critical=None):
         """luck_critical は幸運の一撃の部分の会心（None ならヒットの会心と同じ）。"""
+        self.luck_part = 0.0
         stat = context.final_stat
         job = context.character.job
         skill = context.skill
@@ -133,8 +137,10 @@ class DamageCalculator:
         damage *= self._season_defense_multiplier(stat, job, context)   # 祈願防御係数（S4）
 
         if is_lucky:
-            damage += self._luck_damage(
+            luck_damage = self._luck_damage(
                 context, is_critical if luck_critical is None else luck_critical)
+            damage += luck_damage
+            self.luck_part = luck_damage * context.skill.damage_weight
 
         # 確率で発動する追加攻撃を、期待値モードで確率の重み付き1回に潰すための係数
         # （通常は 1.0。game_data/procs.py の ProcOnHit 参照）。
@@ -173,11 +179,13 @@ class DamageCalculator:
         # 確率0の組は計算しない（0を足しても合計は変わらない）。幸運の組は幸運ダメージ用に
         # ステータスを組み直す（build_luck_stat）ので、幸運率0の攻撃（発動効果・
         # lucky_disabled。炎舞のビルドでは攻撃の9割）で無駄が大きい
-        return plain_sum(
-            self._calculate_damage(context, is_critical, is_lucky, luck_critical) * probability
-            for is_critical, is_lucky, luck_critical, probability in patterns
-            if probability
-        )
+        damages, luck_parts = [], []
+        for is_critical, is_lucky, luck_critical, probability in patterns:
+            if probability:
+                damages.append(self._calculate_damage(context, is_critical, is_lucky, luck_critical) * probability)
+                luck_parts.append(self.luck_part * probability)
+        self.luck_part = plain_sum(luck_parts)
+        return plain_sum(damages)
 
 
     # シーズン強度の補正（スタレゾふぁん！「ダメージ計算式」 https://blueprotocol-fan.com/bpsr-damage-formula/ ）
@@ -229,7 +237,7 @@ class DamageCalculator:
         return 1 - defense / (defense + season.season_defense_denominator)
 
     def _season_strength_damage(self, context, is_critical):
-        """祈り強度に比例する固定ダメージ（S4 の心相儀「幻滅の崩壊」「戦意激動」）。
+        """祈り強度に比例する固定ダメージ（S4 の心相儀「幻滅の崩界」「戦意激動」）。
 
         基礎＝祈り強度×倍率＋固定値。ダメージアップ・属性ボーナス・万能・増強・シーズンダメージ・
         敵の防御を受けない。会心（`can_crit` なら）・最終ダメージ・`damage_multiplier`・
@@ -319,7 +327,7 @@ class DamageCalculator:
             + self._element_atk(stat, job.element)
         ) * (stat.dmg_luck + self._skill_dmg_luck(context))
 
-        damage *= 1 + stat.luck + stat.dmg_bonus    # 汎用
+        damage *= 1 + stat.luck + stat.dmg_bonus + stat.lucky_dmg_bonus    # 汎用
         damage *= 1 + 0.35 * stat.versatility                    # 万能
         # 属性（skill_element_bonus は幸運時はスキルボーナスを無視する仕様なので入れない）
         damage *= 1 + stat.all_element_bonus + self._element_bonus(stat, job.element)

@@ -31,6 +31,7 @@ from dataclasses import replace
 
 from engine.attack_resolver import AttackResolver
 from engine.damage_calculator import DamageCalculator
+from engine.events.event import AttackResult
 from engine.simulator import Simulator
 from engine.stat_calculator import StatCalculator
 from model.damage_context import DamageContext, NO_SKILL
@@ -46,6 +47,9 @@ class ShadowAttackResolver(AttackResolver):
     影の計算はステータスの構築とダメージの式だけで、戦闘の状態を一切書き換えない
     （`StatCalculator.build` は Modifier のステータス系フックしか呼ばない）。そのため
     本来の経過は影があっても無くても同じ——`tests/test_optimizer.py` が確かめている。
+
+    複数の敵がいるときは、影の値も実際のヒットと同じ割り振り（`AttackResolver._distribute`）で
+    当たった敵ぜんぶの合計にする（本来の側 `combat.damage` が合計なので、主対象1体ぶんとは比べられない）。
     """
 
     def __init__(self, base, shadows):
@@ -60,19 +64,31 @@ class ShadowAttackResolver(AttackResolver):
 
     def resolve(self, simulator, skill, attack):
         flat = getattr(skill, "flat_damage", None)
+        target = simulator.state.target
+        multi = target is not None and target.multi
         shadow = {}
         for key, character in self.shadows.items():
-            if flat is not None:
-                # 実ダメージが決まっている追加発動（幻夢の断罪の半分）は、直前の本体の
-                # 比率で伸びたものとみなす
-                shadow[key] = flat * self._ratios[key]
-                continue
             context = DamageContext(
                 battle_state=simulator.state, character=character,
                 skill=skill, attack=attack,
             )
-            self.stat_calculator.build(context)
-            shadow[key] = self._expected.expected_damage(context)
+            if flat is not None:
+                # 実ダメージが決まっている追加発動（幻夢の断罪の半分）は、直前の本体の
+                # 比率で伸びたものとみなす
+                value = flat * self._ratios[key]
+                luck = 0.0
+            else:
+                self.stat_calculator.build(context)
+                value = self._expected.expected_damage(context)
+                luck = self._expected.luck_part
+            if multi:
+                result = AttackResult(
+                    time=simulator.state.time, skill=skill, attack=attack,
+                    damage=value, critical=False, lucky=False, luck_damage=luck,
+                )
+                self._distribute(context, result)
+                value = result.damage
+            shadow[key] = value
 
         combat = super().resolve(simulator, skill, attack)
         self.base_total += combat.damage
@@ -148,7 +164,12 @@ def _neutral_final(character):
 
 
 def status_screen_final(character):
-    """ゲームのステータス画面に当たる値（戦闘開始時・バフ無し・スキルに依らない）。
+    """`status_screen_context` の最終ステータス。"""
+    return status_screen_context(character).final_stat
+
+
+def status_screen_context(character):
+    """ゲームのステータス画面に当たる値（戦闘開始時・バフ無し・スキルに依らない）を計算した文脈。
 
     `_neutral_final` との違いは、相手の種類で決まる効果（「精鋭以上の対象へ」。焚攻の火属性ボーナス+8% など）を
     含めないこと。ゲームの表示はこれを含まない（S4炎舞3分5体: 計算 21.05% − 焚攻 8% ＝ 13.05%、ゲーム 13.04%）。
@@ -157,7 +178,9 @@ def status_screen_final(character):
 
     state = BattleState.from_character(character)
     state.status_screen = True
-    return StatCalculator().build(DamageContext(battle_state=state, character=character, skill=NO_SKILL))
+    context = DamageContext(battle_state=state, character=character, skill=NO_SKILL)
+    StatCalculator().build(context)
+    return context
 
 
 def inert_fields(spec, deltas):

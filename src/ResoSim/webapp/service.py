@@ -79,6 +79,7 @@ def _template_info(tpl):
         "template_target_label": template_target_label(tpl),
         "start_label": tpl.start_label,
         "uses_season_strength": bool(getattr(season, "uses_season_strength", False)),
+        "reach_skills": battle_options(tpl.job)["reach_skills"],
         "start_resources": battle_options(tpl.job)["start_resources"],
         "imagines": in_kana_order(
             {"name": n, "display_name": SKILL_DISPLAY_NAMES.get(n, n), "rarity": rarity(n)} for n in names
@@ -179,8 +180,9 @@ def battle_argument(battle):
 def battle_options(job=None):
     """戦闘の条件の選択肢。`job` を渡すと開始状態はそのジョブのものだけ（炎舞ゲージは炎舞・双炎ランクは双炎型）。"""
     from optimizer.battle import (
-        DEFAULT_RANK, DEFAULT_VOW_LEVEL, ENEMY_DEFAULTS, MAX_DURATION, RANK_LABELS, RANKS, START_COUNTS, START_RESOURCES, TARGET_KINDS,
-        start_resources,
+        DEFAULT_RANK, DEFAULT_VOW_LEVEL, ENEMY_DEFAULTS, MAX_DURATION,
+        RANK_LABELS, RANKS, START_COUNTS, START_RESOURCES, TARGET_KINDS,
+        reach_skills, start_resources,
     )
 
     from game_data.allies import UnityPower, VowRite
@@ -189,6 +191,7 @@ def battle_options(job=None):
 
     return {
         "targets": [{"name": n, "label": label} for n, label in TARGET_KINDS.items()],
+        "reach_skills": [] if job is None else reach_skills(job),
         "ranks": [{"name": n, "label": RANK_LABELS[n]} for n in RANKS], "default_rank": DEFAULT_RANK,
         "enemy_defaults": ENEMY_DEFAULTS, "max_duration": MAX_DURATION,
         "unity_up": UnityPower.DAMAGE_UP,

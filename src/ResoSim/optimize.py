@@ -58,7 +58,7 @@
 `--only` のブロック: `consumables,equipment,imagines,branches,skills,factors,imprints,abilities,rotation`
 （`imagines`＝イマジン、`branches`＝心相儀の分岐。両方なら組み合わせを一緒に選ぶ）。
 
-`--rotation-method` はローテーションの最適化の手法（`basic`/`fast`/`standard`/`precise`。既定は
+`--rotation-method` はローテーションの最適化の手法（`basic`/`fast`/`standard`/`precise`/`compose`。既定は
 `standard`。違いは `optimizer/rotation_methods.py`）。引数なしで実行すると一覧も出る。
 
 1本0.5秒ほどのシミュレーションを数千本回すので、既定の設定で数十分かかる。

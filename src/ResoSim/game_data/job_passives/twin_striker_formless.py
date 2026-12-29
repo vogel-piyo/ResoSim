@@ -42,7 +42,7 @@ from game_data.abilities.twin_striker_crimson import (
     eruption_stage_chances,
     trigger_eruptions,
 )
-from game_data.battle_helpers import factor_product, mark_formless_rank_gained, state_of
+from game_data.battle_helpers import base_skill_name, factor_product, mark_formless_rank_gained, state_of
 from game_data.job_passives.twin_striker_common import TwinStrikerCommonPassive
 from model.modifier import Modifier
 
@@ -57,19 +57,6 @@ RANK_SKILL_TYPES = ("special", "mastery")
 
 # 双炎ランクS
 RANK_S = 6
-
-
-def base_skill_name(skill):
-    """続きの段を1段目と同じスキルとして扱う名前（ラースアクスの wrath_axe_2〜4、クリムゾンブロウの crimson_blow_2）。
-
-    違う段を続けて撃っても双炎ランクは上がらない（実測）。
-    """
-    name = skill.name
-    if name and name.startswith("wrath_axe_"):
-        return "wrath_axe"
-    if name == "crimson_blow_2":
-        return "crimson_blow"
-    return name
 
 
 def rank_skill_name(skill):

@@ -43,7 +43,7 @@ class SpecialHitStack(Modifier):
     敵ごとに1つのインスタンス（スタック数とタイマーを敵ごとに持つ）で、`target` は付いた敵の番号
     （`TargetState.hps` の位置。None なら対象が1体・対象のモデルなし）。
     ステータスには主対象に付いている分だけを足し、ほかの敵のダメージは
-    `TwinStrikerCommonPassive.adjust_target_damages` が付き方の差だけ直す。5体のかかしの1分間の実測で、
+    `TwinStrikerCommonPassive.adjust_target_bonuses` が付き方の差だけ直す。5体のかかしの1分間の実測で、
     ブレイズアクス（3体まで）の後は当たった3体だけ値が ×1.024（汎用の区分 約2.05 に+5%）高かった。
     """
 
@@ -155,7 +155,7 @@ class TwinStrikerCommonPassive(Modifier):
 
     # 自身のHPが対象より高い場合ダメージ+5%。炎魂があるとこの効果が+50%増えて 7.5% になる。
     # HPは**割合どうし**で比べる（_hp_above_target）。「炎魂がある」は**発動した時点の**
-    # 炎魂で判定する（堕炎の宿命が同じ発動で消費した分も数える）。
+    # 炎魂で判定する（墜炎の宿命が同じ発動で消費した分も数える）。
     # 対象のモデル（BattleState.target）が無いときは条件が成立しているものとして扱う。
     HP_ADVANTAGE_DAMAGE = 0.05
     HP_ADVANTAGE_SOUL_BOOST = 0.5
@@ -265,10 +265,10 @@ class TwinStrikerCommonPassive(Modifier):
     def on_cast(self, skill, simulator):
         """発動した時点の炎魂を、その発動の攻撃へ受け渡す。
 
-        堕炎の宿命はクロス/ラーヴァ/クリムゾンの発動時に炎魂を消費するが、「炎魂があれば
+        墜炎の宿命はクロス/ラーヴァ/クリムゾンの発動時に炎魂を消費するが、「炎魂があれば
         +7.5%」は消費する前の炎魂で判定される（炎魂1からのクロスの実測。仮）。
         Job.passives は gather_modifiers の先頭なので、アビリティの on_cast
-        （堕炎の宿命の消費）より先にここが呼ばれる。
+        （墜炎の宿命の消費）より先にここが呼ばれる。
         """
         souls = resource_amount(simulator.state, "frame_soul")
         snapshot(simulator.state, self.SOULS_AT_CAST).put(skill.name, souls)
@@ -296,21 +296,14 @@ class TwinStrikerCommonPassive(Modifier):
                        self.SPECIAL_STACK_CAP, self.SPECIAL_STACK_DURATION,
                        match=lambda m, i=index: m.target == i)
 
-    def adjust_target_damages(self, context, damages, indices):
-        """特殊攻撃のスタック（敵のデバフ）の付き方が主対象と違う敵のダメージを直す。
-
-        ステータスには主対象の分だけが入っているので、汎用の区分（1＋汎用＋スキルダメージ）の中で
-        主対象の分を引いてその敵の分を足した比を掛ける。実ダメージが決まっている追加発動には掛けない。"""
-        if not indices or getattr(context.skill, "flat_damage", None) is not None or context.skill.by_summon:
+    def adjust_target_bonuses(self, context, bonuses, indices):
+        """特殊攻撃のスタック（敵のデバフ）の付き方の、主対象との差（ステータスには主対象の分だけが入っている）。"""
+        if context.skill.by_summon:
             return
         stacks = _special_stacks(context.battle_state)
         if not stacks or all(s.target is None for s in stacks):
             return
         target = target_state(context.battle_state)
-        stat = context.final_stat
-        region = 1 + stat.dmg_bonus + stat.skill_dmg_bonus
-        if region <= 0:
-            return
 
         def bonus(index):
             up = SpecialHitStack.damage_up_at(target.ratio_of(index))
@@ -320,9 +313,7 @@ class TwinStrikerCommonPassive(Modifier):
         # イラプション）は主対象に当たらないことがあるので、全員を主対象との差で直す
         lead = bonus(target.alive_indices()[0])
         for position, index in enumerate(indices):
-            own = bonus(index)
-            if own != lead:
-                damages[position] *= (region - lead + own) / region
+            bonuses[position] += bonus(index) - lead
 
     def on_resource_gain(self, name, gained, simulator):
         """frame_energy を50獲得するたび frame_soul を1獲得。"""

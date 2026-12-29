@@ -12,7 +12,8 @@
 | `season_strength` | 敵の祈り強度（S4。0 なら補正なし） |
 | `past_season` | 過去のシーズンの敵（与ダメージ+100%。1/0） |
 | `max_hp` | 敵の最大HP（敵1体あたり） |
-| `count` | 敵の数（1〜5） |
+| `count` | 敵の数（1〜20） |
+| `axe_targets`・`swing_targets`・`twin_rush_targets`・`wrath_axe_targets` | ブレイズアクス・ブレイズスイング・ツインラッシュ・ラースアクス（1・3段目。2・4段目は全員に当たる）の当たる敵の数の上限（`REACH_SKILLS`。敵は 1〜20、かかし5体は 1〜5（ブレイズアクスは 1〜4）。既定は3で、3は書かないのと同じ）。敵の密集のしかたで変わるため |
 | `adaptability` | 実戦での極・適応力の稼働率（0〜1。`allies.RealCombat`） |
 | `unity` | 団結の力（与ダメージ×1.25。1/0。`allies.UnityPower`） |
 | `vow` / `vow_level` | 誓約の儀: 選んだステータス（`crit`/`fast`/`luck`/`mastery`/`versatility`）の率+0.5%×レベル（1〜6。既定6。`allies.VowRite`） |
@@ -25,7 +26,9 @@
 書いてあればそちらを優先する。敵は撃破されず（HPは0で止まる）、無敵のラインも無い。
 """
 
-from engine.battle.target import RANK_LABELS, RANKS
+from dataclasses import replace
+
+from engine.battle.target import MAX_TARGETS, RANK_LABELS, RANKS
 
 TARGET_KINDS = {
     "template": "テンプレートの既定",
@@ -50,11 +53,21 @@ START_RESOURCES = {
 START_JOB_ONLY = {"crimson_gauge": "twin_striker_crimson", "formless_rank": "twin_striker_formless"}
 # 個数で書く開始状態（名前 → 上限。画面とレポートは個数で出す）
 START_COUNTS = {"frame_soul": 5, "formless_rank": 6}
+# 届く範囲が狭く、当たる敵の数が配置で変わるスキル（→ `Target.skill_reach`）:
+# キー → (表示名, スキル名の並び（最初が装備するもの）, かかし5体で選べる最大)。
+# かかし5体のブレイズアクスは、並び方から最大4体
+REACH_SKILLS = {
+    "axe_targets": ("ブレイズアクス", ("blaze_axe",), 4),
+    "swing_targets": ("ブレイズスイング", ("blazing_swing",), 5),
+    "twin_rush_targets": ("ツインラッシュ", ("twin_rush",), 5),
+    "wrath_axe_targets": ("ラースアクス", ("wrath_axe", "wrath_axe_3"), 5),
+}
+DEFAULT_REACH = 3
 START_KEYS = tuple(f"start_{name}" for name in START_RESOURCES)
 # 敵の種別（`Target.rank`）。既定はボス
 DEFAULT_RANK = "boss"
 DEFAULT_VOW_LEVEL = 6
-KEYS = ("duration", "target", "rank", *ENEMY_DEFAULTS, "unity", "vow", "vow_level", *START_KEYS)
+KEYS = ("duration", "target", "rank", *ENEMY_DEFAULTS, *REACH_SKILLS, "unity", "vow", "vow_level", *START_KEYS)
 MAX_DURATION = 600
 
 
@@ -93,12 +106,21 @@ def normalize(battle):
             result[key] = default if value in (None, "") else float(value)
         if result["max_hp"] <= 0:
             raise ValueError("敵の最大HPは正の値にしてください")
-        if result["count"] not in (1, 2, 3, 4, 5):
-            raise ValueError("敵の数は 1〜5 にしてください")
+        if result["count"] not in range(1, MAX_TARGETS + 1):
+            raise ValueError(f"敵の数は 1〜{MAX_TARGETS} にしてください")
         if result["season_strength"] < 0:
             raise ValueError("敵の祈り強度は 0 以上にしてください")
         if not 0 <= result["adaptability"] <= 1:
             raise ValueError("極・適応力の稼働率は 0〜1 にしてください")
+    for key, (label, _, _) in REACH_SKILLS.items():
+        reach, limit = items.get(key), reach_limits(key).get(kind)
+        if limit is None or reach in (None, ""):
+            continue
+        reach = float(reach)
+        if reach not in range(1, limit + 1):
+            raise ValueError(f"{label}の当たる数は 1〜{limit} にしてください（{TARGET_KINDS[kind]}）")
+        if reach != DEFAULT_REACH:
+            result[key] = reach
     if float(items.get("unity") or 0):
         result["unity"] = 1
     if items.get("vow"):
@@ -146,14 +168,37 @@ def target(spec, tpl):
         return MEASURED_TARGET
     if kind == "dummies5":
         from scenarios.targets import FIVE_DUMMIES
-        return FIVE_DUMMIES
+        return replace(FIVE_DUMMIES, skill_reach=_skill_reach(settings))
     from engine.battle.target import Target
     strength = settings["season_strength"]
     return Target(
         max_hp=settings["max_hp"], count=int(settings["count"]),
         season_strength=strength if strength > 0 else None,
         past_season=bool(settings["past_season"]), rank=settings.get("rank", DEFAULT_RANK),
+        skill_reach=_skill_reach(settings),
     )
+
+
+def reach_limits(key):
+    """`REACH_SKILLS` のキーごとの、対象の種類 → 選べる最大の体数（書いていない対象では使わない）。"""
+    return {"enemy": MAX_TARGETS, "dummies5": REACH_SKILLS[key][2]}
+
+
+def _skill_reach(settings):
+    return tuple(
+        (name, int(settings[key]))
+        for key, (_, names, _) in REACH_SKILLS.items() if key in settings
+        for name in names
+    )
+
+
+def reach_skills(job):
+    """そのジョブで当たる数を選べるスキル（画面の欄。`REACH_SKILLS` の順）。"""
+    available = {skill.name for skill in job.available_skills}
+    return [
+        {"key": key, "label": label, "default": DEFAULT_REACH, "max": reach_limits(key)}
+        for key, (label, names, _) in REACH_SKILLS.items() if names[0] in available
+    ]
 
 
 def start_ratios(spec):
@@ -274,6 +319,9 @@ def describe(spec, tpl):
             enemy += "・過去のシーズン"
         enemy += f"・極・適応力の稼働率 {settings['adaptability'] * 100:g}%"
         parts.append(enemy)
+    parts.extend(
+        f"{label}は{int(settings[key])}体まで" for key, (label, _, _) in REACH_SKILLS.items() if key in settings
+    )
     parts.extend(effect.describe() for effect in party_effects(spec))
     ratios = start_ratios(spec)
     if ratios:

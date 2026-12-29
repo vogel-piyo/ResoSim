@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 fn expected_hooks(behaviour: &str) -> Option<&'static [&'static str]> {
     Some(match behaviour {
         "CrimsonGaugeConversion" => &["modify_raw", "modify_final", "on_hit"],
-        "TwinStrikerCrimsonPassive" => &["modify_raw", "modify_final", "modify_settled", "on_hit", "on_cast", "on_resource_gain", "adjust_target_damages"],
+        "TwinStrikerCrimsonPassive" => &["modify_raw", "modify_final", "modify_settled", "on_hit", "on_cast", "on_resource_gain", "adjust_target_bonuses"],
         "StatNodeAbility" | "Module" | "ModuleLinkBonus" | "RefinementNode" | "KiwamiAdaptability" => &["modify_raw"],
         "BurningCharge" | "FlameDanceUltimate" | "Starfire" => &["on_hit"],
         "FallingFlameDanceFirst" | "EndingFlame" => &["on_cast"],
@@ -40,8 +40,8 @@ fn expected_hooks(behaviour: &str) -> Option<&'static [&'static str]> {
         | "Imprint" => &["modify_raw", "modify_final"],
         "FlameFlash" => &["on_hit", "on_cast"],
         "SpiritFireHarvest" => &["on_kill"],
-        "KiwamiDamageAmp" => &["modify_raw", "on_hit"],
-        "KiwamiHpWave" => &["modify_raw", "modify_final", "on_resource_gain", "on_resource_spend"],
+        "KiwamiDamageAmp" => &["modify_raw", "on_hit", "adjust_target_bonuses"],
+        "KiwamiHpWave" => &["modify_raw", "modify_final", "on_cast", "on_hit", "on_resource_gain", "on_resource_spend"],
         "EliteFood" => &["modify_raw", "modify_final"],
         "BattleWillCore" => &["on_battle_start", "on_hit"],
         "IllusionCollapseCore" => &["on_hit", "psychoscope_ready_time"],
@@ -61,7 +61,7 @@ fn expected_hooks(behaviour: &str) -> Option<&'static [&'static str]> {
         "InfiniteThoughtLateChant" | "BeatPerformerResonance" => &["modify_raw", "on_battle_start"],
         "BeatPerformerFinale" | "AllyImagine" => &["on_battle_start"],
         // スキル
-        "BlazingSwing" => &["attacks_for", "cancelable_by", "activation_length", "on_use", "on_finish", "on_cancel"],
+        "BlazingSwing" => &["attacks_for", "cancelable_by", "activation_length", "can_use", "on_use", "on_finish", "on_cancel"],
         "BlazeAxe" => &["on_hit"],
         "VortexImpact" => &["on_use"],
         "BurningGear" => &["on_finish"],
@@ -99,7 +99,7 @@ fn expected_hooks(behaviour: &str) -> Option<&'static [&'static str]> {
         "MoonCurse" => &["modify_settled"],
         // 双炎型（`formless.rs`）
         "FormlessRank" => &["modify_raw", "modify_final", "on_hit", "on_cast"],
-        "TwinStrikerFormlessPassive" => &["modify_raw", "modify_final", "modify_settled", "on_hit", "on_cast", "on_resource_gain", "adjust_target_damages"],
+        "TwinStrikerFormlessPassive" => &["modify_raw", "modify_final", "modify_settled", "on_hit", "on_cast", "on_resource_gain", "adjust_target_bonuses"],
         "FormlessRankBuff" | "CrimsonBlowDerive.Blaze" | "FormlessEndingFlame.Buff" | "FormlessCombo.Stack"
         | "FormlessGenmuTwoPiece.Stack" | "FormlessGenmuFourPiece.Buff" => &["modify_active_final"],
         "FormlessStarfire.Stack" | "S4FormlessTwoPiece.Buff" => &["modify_active_raw"],
@@ -110,16 +110,17 @@ fn expected_hooks(behaviour: &str) -> Option<&'static [&'static str]> {
         "EruptionBreakLuck" | "JakumetsuHellfire" | "SupremeBattlefield" | "LuckyBlade" | "EruptionFlame"
         | "EruptionCombo" | "EruptionLucky" | "FormlessKyoshokuTwoPiece" => &["modify_final"],
         "EruptionLuck" => &["modify_final", "eruption_luck_bonus"],
+        "FormlessLuckySoul" => &["modify_final"],
         "FormlessStrengthSoul" | "FormlessKyoshokuFourPiece" => &["modify_raw"],
         "FlameAssault" | "Inferno" | "FormlessCombo" | "FormlessStarfire" | "FormlessGenmuTwoPiece" | "FormlessGenmuFourPiece" => &["on_hit"],
-        "DoubleInferno" => &["on_hit", "on_cast"],
+        "DoubleInferno" => &["on_hit"],
         "SixthSenseX3" => &["on_hit"],
         "FlareBurstInferno" => &["on_oni_bi_applied"],
         "BurnAcceleration" | "S4FormlessFourPiece" => &["on_cast", "on_formless_rank_gain"],
         "SpiralBlow" => &["on_finish"],
         "CrimsonBlow" | "CrimsonBlowStage2" | "EnergyReflux" => &["on_finish"],
         "OniBi" => &[],
-        "FlareBurst" => &["modify_final", "on_finish"],
+        "FlareBurst" => &["modify_final", "on_finish", "adjust_target_bonuses"],
         "HellfireMeteorStrike" => &["modify_final"],
         _ => return None,
     })
@@ -173,7 +174,8 @@ fn skill_data(props: &Props, names: &mut Names, resources: &[String]) -> Res<Ski
     }).collect();
     let falloff = match props.get("single_target_falloff") {
         Some(Value::Object(m)) => {
-            let mut table = vec![(0usize, 0.0f64); 6];
+            let last = m.keys().map(|k| k.parse::<usize>().unwrap()).max().unwrap_or(0);
+            let mut table = vec![(0usize, 0.0f64); last + 1];
             for (k, v) in m { let k: usize = k.parse().unwrap(); table[k] = (vnum(&v[0]) as usize, vnum(&v[1])); }
             Some(table)
         }
@@ -578,6 +580,7 @@ impl<'j> Loader<'j> {
             "EruptionBreakLuck" => Beh::EruptionBreakLuck,
             "EruptionLuck" => Beh::EruptionLuck,
             "FormlessStrengthSoul" => Beh::FormlessStrengthSoul,
+            "FormlessLuckySoul" => Beh::FormlessLuckySoul { per_rank: p.fd("LUCKY_DMG_PER_RANK", 0.0) },
             "FlameAssault" => Beh::FlameAssault,
             "DoubleInferno" => Beh::DoubleInferno,
             "FlareBurstInferno" => Beh::FlareBurstInferno,
@@ -912,6 +915,7 @@ pub fn load(text: &str) -> Res<Character> {
         p.gap = np("Gap", "MULTIPLIER"); p.ends = np("Ends", "MULTIPLIER"); p.final_collapse = np("FinalCollapse", "MULTIPLIER");
         p.im_element = core("ELEMENT_BONUS"); p.im_non_imagine = core("NON_IMAGINE_MULTIPLIER");
         p.ordinary = np("Ordinary", "DMG_GENMOU");
+        p.weaken_duration = np("Weaken", "DURATION");
         p.chain_link = (np("ChainLink", "PER_STACK"), np("ChainLink", "DURATION"), np("ChainLink", "MAX_STACKS"));
         p.cycle = (np("Cycle", "PERIOD"), np("Cycle", "DURATION"), np("Cycle", "ELEMENT_BONUS"));
         p.harmony = np("Harmony", "ELEMENT_BONUS"); p.refine = np("Refine", "RATE");
@@ -1177,6 +1181,8 @@ pub fn load(text: &str) -> Res<Character> {
                 elite: rank == "elite" || rank == "boss",
                 boss: rank == "boss",
                 season_defense: t["season_defense"].as_bool().unwrap_or(true),
+                skill_reach: t["skill_reach"].as_array().map_or(Vec::new(), |list| list.iter()
+                    .map(|x| (ld.names.intern(x[0].as_str().unwrap()), x[1].as_u64().unwrap() as usize)).collect()),
             })
         }
         _ => None,
@@ -1209,7 +1215,7 @@ pub fn load(text: &str) -> Res<Character> {
         duration: vnum(&v["duration"]),
         clock_from_first_hit: v["clock_from_first_hit"].as_bool().unwrap_or(true),
         start_formless_rank: v["start_formless_rank"].as_f64().unwrap_or(0.0),
-        rotation: Vec::new(), rotation_steps: v["rotation"]["steps"].as_array().map_or(0, |x| x.len()), imagine_names, content: cc, isa: Vec::new(), isa_words: 0, ancestors,
+        rotation: Vec::new(), rotation_cycle: Vec::new(), rotation_steps: v["rotation"]["steps"].as_array().map_or(0, |x| x.len()), imagine_names, content: cc, isa: Vec::new(), isa_words: 0, ancestors,
     };
     {
         let n = ch.classes.names.len();
@@ -1222,16 +1228,17 @@ pub fn load(text: &str) -> Res<Character> {
         ch.isa_words = w;
     }
     let rot = &v["rotation"];
-    ch.rotation = compile_rotation(&mut ch, rot["steps"].as_array().unwrap(), rot["loop_from"].as_u64().unwrap() as usize)?;
-    if ch.content.fx.enabled {
+    (ch.rotation, ch.rotation_cycle) = compile_rotation(&mut ch, rot["steps"].as_array().unwrap(), rot["loop_from"].as_u64().unwrap() as usize)?;
+    {
         // `base_skill_name`（ラースアクスの続きの段・クリムゾンブロウの2段目）と `rank_skill_name`（クリムゾンブロウ→スパイラルブロウ）
-        let n = ch.content.fx.n;
         let names = &ch.names.names;
+        let id = |name: &str| names.iter().position(|s| s == name).map(|i| i as u32);
+        let (wrath_axe, crimson_blow, spiral_blow) = (id("wrath_axe"), id("crimson_blow"), id("spiral_blow"));
         let base: Vec<u32> = (0..names.len() as u32).map(|i| {
             let s = &names[i as usize];
-            if s.starts_with("wrath_axe_") { n.wrath_axe } else if s == "crimson_blow_2" { n.crimson_blow } else { i }
+            if s.starts_with("wrath_axe_") { wrath_axe.unwrap_or(i) } else if s == "crimson_blow_2" { crimson_blow.unwrap_or(i) } else { i }
         }).collect();
-        let rank: Vec<u32> = base.iter().map(|&b| if b == n.crimson_blow { n.spiral_blow } else { b }).collect();
+        let rank: Vec<u32> = base.iter().map(|&b| if Some(b) == crimson_blow { spiral_blow.unwrap_or(b) } else { b }).collect();
         ch.content.fx.base_name = base;
         ch.content.fx.rank_name = rank;
     }
@@ -1245,7 +1252,6 @@ const CANCEL_WAIT_LIMIT: f64 = 3.0;
 const WAIT_UNTIL_LIMIT: f64 = 30.0;
 /// 「秒数待つ」の判定の許容（`rotation_script.WAIT_SECONDS_EPSILON`）
 const WAIT_SECONDS_EPSILON: f64 = 1e-9;
-const CYCLE_REPEATS: usize = 30;
 
 fn resolve_skill(ch: &mut Character, name: &str) -> Res<usize> {
     let name = match name {
@@ -1457,13 +1463,11 @@ fn compile_probed(ch: &mut Character, step: &Value, index: usize) -> Res<Vec<Act
     Ok(actions)
 }
 
-fn compile_rotation(ch: &mut Character, steps: &[Value], loop_from: usize) -> Res<Vec<Action>> {
+fn compile_rotation(ch: &mut Character, steps: &[Value], loop_from: usize) -> Res<(Vec<Action>, Vec<Action>)> {
     let split = loop_from.min(steps.len());
     let mut opening = Vec::new();
     for (i, s) in steps[..split].iter().enumerate() { opening.extend(compile_probed(ch, s, i)?); }
     let mut cycle = Vec::new();
     for (i, s) in steps[split..].iter().enumerate() { cycle.extend(compile_probed(ch, s, split + i)?); }
-    let mut out = opening;
-    if !cycle.is_empty() { for _ in 0..CYCLE_REPEATS { out.extend(cycle.iter().cloned()); } }
-    Ok(out)
+    Ok((opening, cycle))
 }

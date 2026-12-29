@@ -67,7 +67,7 @@ def main():
         "",
         rust_struct(WorkingStat, skip=()),
         "",
-        rust_struct(FinalStat, skip=("crit_excess_to_dmg_crit", "general_attack_speed_to")),
+        rust_struct(FinalStat, skip=("crit_excess_to_dmg_crit", "general_attack_speed_to", "primary_rate_additions")),
         "",
     ]
     path = os.path.join(HERE, "src", "fields.rs")

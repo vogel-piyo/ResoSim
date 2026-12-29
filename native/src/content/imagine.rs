@@ -689,14 +689,13 @@ impl<'a> Sim<'a> {
     }
 
     /// 主対象にだけ乗る汎用ダメージ（蝕花の残影）を、ほかの敵のダメージから引く
-    pub fn main_target_adjust(&self, ctx: &Ctx, damages: &mut [f64], indices: &[usize]) {
+    pub fn main_target_adjust(&self, ctx: &Ctx, bonuses: &mut [f64], indices: &[usize]) {
         let extra = ctx.fs.main_target_dmg_bonus;
-        let region = 1.0 + ctx.fs.dmg_bonus + ctx.fs.skill_dmg_bonus;
-        if extra == 0.0 || region <= 0.0 { return; }
+        if extra == 0.0 { return; }
         let Some(target) = &self.target else { return };
         let lead = target.alive_indices()[0];
         for (position, &index) in indices.iter().enumerate() {
-            if index != lead { damages[position] *= (region - extra) / region; }
+            if index != lead { bonuses[position] -= extra; }
         }
     }
 
@@ -935,7 +934,8 @@ impl<'a> Sim<'a> {
                 let sk = &self.skills[skill];
                 if (sk.flat_damage.is_some() && tag != Tag::Full) || sk.target_indices.is_some() { return; }
                 let reached = result.target_damages.as_ref().map_or(1, |d| d.len());
-                for limit in [sk.d.max_targets, ctx.attack.and_then(|a| a.max_targets)] {
+                let skill_limit = self.target.as_ref().map_or(sk.d.max_targets, |t| t.skill_limit(sk));
+                for limit in [skill_limit, ctx.attack.and_then(|a| a.max_targets)] {
                     if let Some(l) = limit { if l <= reached { return; } }
                 }
                 if reached > 0 { self.ist(s).count += result.primary_damage() * crate::sim::extra_target_rate(tag, reached); }

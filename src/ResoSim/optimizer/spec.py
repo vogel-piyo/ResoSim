@@ -17,12 +17,16 @@ from game_data.character_builder import CharacterBuilder
 from game_data.equipment.equipment import make_equipment
 from game_data.equipment.equipment_set import equipment_set
 from game_data.factors.factor_build import FactorBuild
-from game_data.imagines.registry import imagine_name
+from game_data.imagines.registry import IMAGINE_REGISTRY, imagine_name, split_refine
+from game_data.skills.skill_grades import check_rank
+from game_data.skills.skill_rank_tables import MAX_GRADE, MAX_LEVEL
 from optimizer.battle import (
     condition as battle_condition, duration as battle_duration,
     party_effects as battle_party_effects, setup as battle_setup,
     target as battle_target,
 )
+
+_IMAGINE_NAMES = frozenset(imagine.name for imagine in IMAGINE_REGISTRY)
 
 
 @dataclass(frozen=True)
@@ -52,12 +56,36 @@ class PieceSpec:
         )
 
 
+def normalize_skill_ranks(skills, ranks):
+    """スキルの並びとランク・レベルをそろえた形 (skills, skill_ranks) にする。
+
+    `skills` に書いたランク（`"twin_rush:0"`）は `skill_ranks` へ移し、既定（G6・Lv30）のものは書かない。
+    名前の順に並べるので、同じ中身なら同じビルドになる。
+    """
+    table = {name: (grade, level) for name, grade, level in ranks}
+    names = []
+    for spec in skills:
+        name, grade = split_refine(spec)
+        if grade is None or name in _IMAGINE_NAMES:
+            names.append(spec)
+            continue
+        names.append(name)
+        table[name] = (grade, table.get(name, (None, MAX_LEVEL))[1])
+    return tuple(names), tuple(
+        (name, *check_rank(name, *rank)) for name, rank in sorted(table.items())
+        if tuple(rank) != (MAX_GRADE, MAX_LEVEL)
+    )
+
+
 @dataclass(frozen=True)
 class BuildSpec:
     """最適化の対象になる選択の一式。
 
     - `abilities` … 選んだアビリティノードのid（順序は問わない。組むときに並べ直す）
     - `skills` … `.skill(...)` で装備するスキル（マスタリー＋イマジン）
+    - `skill_ranks` … スキルのランク・レベル `((名前, ランク, レベル), ...)`（`game_data/skills/skill_grades.py`）。
+      G6・Lv30 のものは書かない。キャラクターが持つ性質なので、最適化は動かさず付いて回る（スキルを差し替えても残る）。
+      `skills` に `"twin_rush:0"` の形で書いたランクもここへ移す（`normalize_skill_ranks`）
     - `factor_selections` … 因子パターンの分岐の選択（`FactorBranch.option` の番号。2択なら 0=左/1=右。
       None は選ばない——S4 の祈願心相晶で、解放されていない分岐は None）
     - `oath_level` … 心相晶のレベル（S4。1〜100。`factor_patterns/oath.py`）。耐久力・祈り強度を足し、
@@ -108,6 +136,12 @@ class BuildSpec:
     oath_level: int | None = None
     refinement: tuple | None = None
     removed_nodes: tuple = ()
+    skill_ranks: tuple = ()
+
+    def __post_init__(self):
+        skills, ranks = normalize_skill_ranks(self.skills, self.skill_ranks)
+        object.__setattr__(self, "skills", skills)
+        object.__setattr__(self, "skill_ranks", ranks)
 
     def with_(self, **changes):
         return replace(self, **changes)
@@ -122,6 +156,9 @@ class BuildSpec:
         if not state.pop(OATH_ENDURANCE_KEY, False):
             state["stat_overrides"] = without_late_oath_endurance(
                 state.get("stat_overrides") or (), state.get("oath_level"))
+        # `skills` に書いたランク（`"twin_rush:0"`）を持つ以前の pickle も同じ形に直す
+        state["skills"], state["skill_ranks"] = normalize_skill_ranks(
+            state["skills"], state.get("skill_ranks") or ())
         self.__dict__.update(state)
 
     def __getstate__(self):
@@ -187,6 +224,8 @@ class Template:
     rotation_moves: tuple = ()
     rotation_wait_targets: tuple = ()
     rotation_conditions: tuple = ()
+    # ローテーションの最適化が、今のローテーションとは別に登ってみる出発点（`RotationScript` の並び）
+    rotation_starts: tuple = ()
     # マスタリースキル枠の候補（名前）。最適化はこの中で1つずつ差し替える（空なら動かさない）
     mastery_skills: tuple = ()
     # マスタリースキルを枠に入れたときに挿してみる手順 `((名前, ((手順, ...), ...)), ...)`。
@@ -346,6 +385,8 @@ def build_character(spec):
         builder.refinement(slot, level)
     for name in spec.skills:
         builder.skill(name)
+    for name, grade, level in spec.skill_ranks:
+        builder.skill_rank(name, grade, level)
     builder.ability(*ordered_abilities(tpl.ability_pattern, spec.abilities))
     for name, link_level in (tpl.modules if spec.modules is None else spec.modules):
         builder.module(name, link_level)

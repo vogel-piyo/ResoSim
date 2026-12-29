@@ -134,6 +134,7 @@ def spec_to_json(spec):
         "stat_overrides": [[name, value] for name, value in spec.stat_overrides],
         "battle": dict(spec.battle),
         "refinement": dict(refinement_of(spec)),
+        "skill_ranks": {name: [grade, level] for name, grade, level in spec.skill_ranks},
     }
 
 
@@ -206,8 +207,11 @@ def spec_from_json(data):
             stat_overrides=_stat_overrides_from_json(data),
             battle=normalize_battle(data.get("battle") or {}),
             refinement=_refinement_from_json(data),
+            skill_ranks=tuple(
+                (str(name), int(rank[0]), int(rank[1])) for name, rank in (data.get("skill_ranks") or {}).items()
+            ),
         )
-    except (KeyError, TypeError, AttributeError) as error:
+    except (KeyError, TypeError, AttributeError, IndexError) as error:
         raise ValueError(f"ビルドの形が正しくありません（{error}）") from None
 
 
@@ -388,12 +392,13 @@ def _weapon_mod_catalog(kind, level, job):
 
 def _equipment_catalog(job):
     from game_data.equipment.equipment import RECAST_STAGE
-    from game_data.equipment.equipment_kind import EQUIPMENT_KINDS, STAGE_DISPLAY_NAMES
+    from game_data.equipment.equipment_kind import EQUIPMENT_KINDS, stage_name
     from game_data.equipment.equipment_series import allowed_series
     from game_data.equipment.equipment_slot import EQUIPMENT_SLOTS, EquipmentSlot
     from game_data.equipment.refinement import MAX_REFINEMENT_LEVEL, refinement_contributions
     from game_data.equipment.tables import (
-        allowed_gems, allowed_rare_stats, allowed_sub_stats, has_completeness, has_values, level_values,
+        allowed_gems, allowed_rare_stats, allowed_sub_stats, fixed_sub_stats, has_completeness, has_values,
+        level_values,
     )
 
     slots = []
@@ -409,7 +414,8 @@ def _equipment_catalog(job):
                     continue
                 stages = [
                     {
-                        "label": STAGE_DISPLAY_NAMES.get(stage, f"ステータス{stage + 1}"),
+                        "stage": stage,
+                        "label": stage_name(stage),
                         # ステータス3（改鋳）は改鋳していなければ付かないので未選択にできる
                         "optional": stage == RECAST_STAGE,
                         "choices": [
@@ -421,6 +427,12 @@ def _equipment_catalog(job):
                 ]
                 levels.append({
                     "level": level,
+                    # 選ばない段（レイド装備・レイド武器・蒼海・暁光のステータス1・2。型で決まる）
+                    "fixed_stages": [
+                        {"stage": stage, "label": stage_name(stage),
+                         "display_name": fixed_sub_stats(job.id)[stage].display_name}
+                        for stage in kind.fixed_stages
+                    ],
                     "season": level_values(kind, level).season,
                     "stages": stages,
                     "rare_stats": _rare_stats(allowed_rare_stats(slot, job.main_stat, level, kind, job.id), level),
@@ -941,6 +953,32 @@ def _rotation_report(spec, character):
     return {"steps": steps, "loop_from": script.loop_from, "error": error}
 
 
+def _skill_rank_catalog(job):
+    """ランク（G）・レベル（Lv）を選べるスキルと、その値（`skills/skill_rank_tables.py`）。"""
+    from game_data.skills.skill_grades import GradedSkill
+    from game_data.skills.skill_rank_tables import DISPLAY, GEAR_RECAST_SPEED, MAX_GRADE, MAX_LEVEL, VALUES
+    from optimizer.report import SKILL_DISPLAY_NAMES
+
+    auto = {c.name for slot in job.skill_slots if slot.auto_equip for c in slot.candidates}
+
+    def rates(values):
+        return [f"{value * 100:.6g}%" for value in values]
+
+    skills = []
+    for cls in job.available_skills:
+        if not issubclass(cls, GradedSkill):
+            continue
+        values = [
+            {"label": label, "rates": rates(VALUES[key][0]), "fixed": list(VALUES[key][1])}
+            for label, key in DISPLAY[cls.name]
+        ]
+        if cls.name == "burning_gear":
+            values.insert(0, {"label": "リキャスト加速", "rates": rates(GEAR_RECAST_SPEED), "fixed": None})
+        skills.append({"name": cls.name, "display_name": SKILL_DISPLAY_NAMES.get(cls.name, cls.name),
+                       "auto": cls.name in auto, "values": values})
+    return {"max_grade": MAX_GRADE, "max_level": MAX_LEVEL, "skills": skills}
+
+
 def catalog(template_name):
     from webapp.service import battle_options as service_battle_options
     from game_data.allies import ALLY_REGISTRY
@@ -982,6 +1020,7 @@ def catalog(template_name):
             "capacity": mastery.capacity if mastery else 0,
             "choices": [skill(n) for n in (tpl.mastery_skills or [c.name for c in mastery.candidates])],
         },
+        "skill_ranks": _skill_rank_catalog(job),
         "imagines": {"capacity": slots["imagine"].capacity if "imagine" in slots else 0, "choices": imagines},
         "consumables": [
             {"name": c.name, "display_name": c.display_name, "category": c.category,
@@ -1019,27 +1058,76 @@ def catalog(template_name):
 # 評価
 # ---------------------------------------------------------------------------
 
-def _stats(character, job):
-    from optimizer.stat_weights import status_screen_final
+_MAIN_STAT_LABELS = {"strength": "筋力", "intellect": "知力", "agility": "敏捷"}
 
-    final = status_screen_final(character)
-    element = f"{job.element}_element_bonus"
-    atk = final.atk if job.damage_type == "physical" else final.atk_magic
-    percent = (
-        ("会心率", final.crit), ("ファスト", final.fast), ("幸運率", final.luck),
-        ("器用", final.mastery), ("万能", final.versatility), ("攻撃速度", final.general_attack_speed),
-        ("属性ボーナス", getattr(final, element, 0.0)), ("会心ダメージ", final.dmg_crit),
-        ("幸運の一撃倍率", final.dmg_luck), ("汎用ダメージ", final.dmg_bonus),
-        ("増強", final.physical_amp if job.damage_type == "physical" else final.magic_amp),
-    )
-    rows = [
-        {"label": "攻撃力", "value": round(atk), "unit": ""},
-        {"label": "最大HP", "value": round(final.hp), "unit": ""},
+
+def _stats(character, job):
+    """ステータス画面の値。ゲームの表示と同じ順・同じ区切りの組の並び（`[[{"label", "value", "unit"}, ...], ...]`）。
+
+    メインステータスは1つめの組に、ほかの2つは3つめの組に出す。
+    """
+    from optimizer.stat_weights import status_screen_context
+
+    context = status_screen_context(character)
+    final, working = context.final_stat, context.working_stat
+    physical = job.damage_type == "physical"
+    kind = "物" if physical else "魔"
+    element = {"fire": "火", "ice": "氷"}.get(job.element, job.element)
+
+    def main_stat(name):
+        up = getattr(working, f"{name}_up") + (working.main_stat_up if name == job.main_stat else 0)
+        return number(_MAIN_STAT_LABELS[name], getattr(working, name) * (1 + up))
+
+    def number(label, value):
+        return {"label": label, "value": round(value), "unit": ""}
+
+    def percent(label, value):
+        return {"label": label, "value": value * 100, "unit": "%"}
+
+    return [
+        [
+            number("最大HP", final.hp), number(f"{kind}攻", final.atk if physical else final.atk_magic),
+            main_stat(job.main_stat), number("耐久力", working.endurance * (1 + working.endurance_up)),
+        ],
+        [
+            *([number("祈り強度", final.season_strength)] if job.season.uses_season_strength else []),
+            percent("会心", final.crit), percent("ファスト", final.fast), percent("幸運", final.luck),
+            percent("器用さ", final.mastery), percent("万能", final.versatility),
+        ],
+        [
+            *(main_stat(name) for name in ("strength", "intellect", "agility") if name != job.main_stat),
+            number(f"精錬{kind}攻", final.atk_refinement if physical else final.matk_refinement),
+            percent("物理増強" if physical else "魔法増強", final.physical_amp if physical else final.magic_amp),
+            percent("攻撃速度", final.general_attack_speed), percent("詠唱速度", final.chant_speed),
+            percent("会心ダメージ", final.dmg_crit), percent("幸運の一撃のダメージ倍率", final.dmg_luck),
+        ],
+        [
+            number("全属性攻撃力", final.atk_all_element),
+            number(f"{element}属性攻撃力", getattr(final, f"atk_{job.element}_element", 0.0)),
+            number("全属性強度", working.all_element_strength), percent("全属性ボーナス", final.all_element_bonus),
+            number(f"{element}属性強度", getattr(working, f"{job.element}_element_strength", 0.0)),
+            percent(f"{element}属性ボーナス", getattr(final, f"{job.element}_element_bonus", 0.0)),
+        ],
     ]
-    if getattr(final, "season_strength", 0):
-        rows.append({"label": "祈り強度", "value": round(final.season_strength), "unit": ""})
-    rows += [{"label": label, "value": value * 100, "unit": "%"} for label, value in percent]
-    return rows
+
+
+def _sub_stat_values(spec):
+    """装備のステータス1〜3の値（完成度込み）。`{部位: [{"stage", "value"}, ...]}`（改鋳していないステータス3は無い）。"""
+    from game_data.equipment.tables import sub_stat_value
+
+    result = {}
+    for piece in spec.equipment:
+        try:
+            equipment = piece.to_equipment()
+            chosen = dict(zip(equipment.kind.chosen_stages, equipment.sub_stats))
+            result[piece.slot] = [
+                {"stage": stage, "value": sub_stat_value(
+                    equipment.kind, equipment.slot, equipment.level, stage, equipment.completeness)}
+                for stage in equipment.kind.stages if stage not in chosen or chosen[stage] is not None
+            ]
+        except ValueError:
+            continue        # 組めない装備（誤りは `evaluate` が出す）
+    return result
 
 
 def evaluate(data):
@@ -1073,6 +1161,7 @@ def evaluate(data):
         "rotation": rotation,
         "base_stats": _base_displays(character),
         "stats": _stats(character, tpl.job),
+        "sub_stat_values": _sub_stat_values(spec),
         "ability_points": {
             "used": len(spec.abilities) + (pattern.fixed_first_half_points or 0),
             "limit": pattern.point_limit,
@@ -1343,6 +1432,7 @@ def spec_diff(before_json, after_json):
     """
     from game_data.consumables import CONSUMABLE_REGISTRY
     from game_data.equipment.equipment_slot import EquipmentSlot
+    from game_data.skills.skill_rank_tables import MAX_GRADE, MAX_LEVEL
     from optimizer.ability_tree import AbilityTree
     from optimizer.report import (
         SKILL_DISPLAY_NAMES, _piece_line, _piece_mark, skill_display_name,
@@ -1396,6 +1486,18 @@ def spec_diff(before_json, after_json):
     ])
 
     section("スキル・イマジン", set_items(before.skills, after.skills, skill_display_name))
+
+    old_ranks, new_ranks = ({name: (grade, level) for name, grade, level in s.skill_ranks} for s in (before, after))
+
+    def rank_text(rank):
+        grade, level = rank or (MAX_GRADE, MAX_LEVEL)
+        return f"G{grade}・Lv{level}"
+
+    section("スキルのランク・レベル", [
+        {"op": "changed", "text": SKILL_DISPLAY_NAMES.get(name, name),
+         "before": rank_text(old_ranks.get(name)), "after": rank_text(new_ranks.get(name))}
+        for name in sorted(old_ranks.keys() | new_ranks.keys()) if old_ranks.get(name) != new_ranks.get(name)
+    ])
 
     consumables = {c.name: c.display_name for c in CONSUMABLE_REGISTRY}
     section("料理・薬", set_items(before.consumables, after.consumables, lambda n: consumables.get(n, n)))

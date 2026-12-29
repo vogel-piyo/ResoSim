@@ -106,6 +106,7 @@ nav.views button.active { border-bottom-color: var(--accent); font-weight: 600; 
 .counters { margin: 8px 0; }
 table.stats th { color: var(--muted); font-weight: normal; }
 table.stats td, table.stats th { padding: 3px 4px; font-size: 13px; }
+table.stats tr.group:not(:first-child) > * { border-top: 2px solid var(--line); padding-top: 8px; }
 .sim-row { display: grid; grid-template-columns: 90px 1fr; gap: 6px; margin-bottom: 8px; }
 pre.rotation { max-height: 320px; }
 
@@ -117,7 +118,13 @@ pre.rotation { max-height: 320px; }
 .equip-card .row > span { white-space: nowrap; font-size: 12px; }
 .slot-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
 .slot-row .pair { grid-template-columns: 1fr 72px; margin: 0; }
-#b-tab-skills .slot-row:nth-of-type(2) { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.slot-row.wide { gap: 10px 20px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.ranked-skill { display: grid; grid-template-columns: 1fr 76px 68px; gap: 6px; align-items: center; align-content: start; }
+.ranked-skill > .note { grid-column: 1 / -1; margin: 0; }
+.rank-all { display: grid; grid-template-columns: auto 76px 68px; gap: 6px; align-items: center; justify-content: start; margin-bottom: 8px; }
+.sub-stat { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: center; }
+.sub-value { font-size: 12px; min-width: 52px; text-align: right; font-variant-numeric: tabular-nums; }
+.fixed-stat { padding: 0 4px; }
 
 /* ---- アビリティツリー（ゲームの画面の色） ---- */
 .tree-layout, .oath-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 12px; align-items: start; }
@@ -319,7 +326,8 @@ b.good { color: var(--good); }
 .imprint-panel > select { max-width: 420px; margin-top: 4px; }
 
 /* テーマの切り替え（ヘッダーの右端） */
-.theme-pick { margin-left: auto; display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
+.header-link { margin-left: auto; font-size: 13px; }
+.theme-pick { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
 .theme-pick select { width: auto; padding: 2px 4px; font-size: 12px; }
 /* 開いているビルド（ビルド画面の上） */
 .current-build { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin: 10px 0 2px; padding: 8px 10px;

@@ -315,16 +315,20 @@ class StatCalculator:
     @staticmethod
     def _apply_highest_primary_rate(stat, job, s):
         """「最も高い率に+X」（`FinalStat.add_to_highest_primary`）を、全部の効果を積んだ後の
-        率で行き先を決めて足す。率から換算される値（ファスト→攻撃/詠唱速度、器用さ→そのジョブの
+        率で行き先を決めて足す（行き先の決まっている `primary_rate_additions` を先に足す）。率から換算される値（ファスト→攻撃/詠唱速度、器用さ→そのジョブの
         属性ボーナス、幸運→幸運ダメージ）にも同じ式で届かせる。
 
         `modify_final` の中で速度などを読んだ効果には入らない。攻撃速度を読む炎舞［集中］・炎舞エリア・迅速は
         `FinalStat.general_attack_speed_to` でこの後に足すので入る（実測で確認）。
         """
+        for name, value in stat.primary_rate_additions:
+            StatCalculator._add_primary_rate(stat, job, s, name, value)
         value = stat.highest_primary_rate_bonus
-        if not value:
-            return
-        name = stat.highest_primary_name()
+        if value:
+            StatCalculator._add_primary_rate(stat, job, s, stat.highest_primary_name(), value)
+
+    @staticmethod
+    def _add_primary_rate(stat, job, s, name, value):
         setattr(stat, name, getattr(stat, name) + value)
         if name == "fast":
             attack_speed = value * (job.fast_to_attack_speed + s.fast_to_attack_speed_up)

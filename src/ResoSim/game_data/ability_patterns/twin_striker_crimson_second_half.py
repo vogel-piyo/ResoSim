@@ -56,7 +56,7 @@ def _fire_atk(node_id, children=()):
 # ── 耐久力3-1 の系統 ────────────────────────────────────────────────
 # 筋力4-1 は 耐久力4-2 / 炎舞一閃 / 炎舞加速 の3つから合流する
 CRIMSON_FALLEN_FLAME_FATE = _node(
-    "crimson_fallen_flame_fate", "堕炎の宿命", FallenFlameFate(),
+    "crimson_fallen_flame_fate", "墜炎の宿命", FallenFlameFate(),
 )
 CRIMSON_STRENGTH_4_1 = _strength(
     "crimson_strength_4_1", (CRIMSON_FALLEN_FLAME_FATE,),

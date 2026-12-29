@@ -138,10 +138,10 @@ function fmtDuration(seconds) {
 }
 
 // ---- 戦闘の条件（ビルド画面と最適化の画面で共通。optimizer/battle.py） ------------
-// value は {duration, target, rank, season_strength, past_season, max_hp, count, adaptability, unity, vow, vow_level}。
+// value は {duration, target, rank, season_strength, past_season, max_hp, count, <スキル>_targets, adaptability, unity, vow, vow_level}。
 // rank は敵の種別（normal ノーマル / elite 精鋭 / boss ボス）。以前の elite（1/0）が残っていればボス／ノーマルと読む。
 // 空の項目はテンプレートの既定。onchange は新しい値を受け取る（呼んだ側が描き直す）。
-function battleEditor(value, onchange, { options, defaultDuration, templateTargetLabel, usesSeasonStrength, startLabel, startResources }) {
+function battleEditor(value, onchange, { options, defaultDuration, templateTargetLabel, usesSeasonStrength, startLabel, startResources, reachSkills }) {
   const v = { ...(value || {}) };
   const set = (changes) => {
     const next = { ...v, ...changes };
@@ -164,7 +164,8 @@ function battleEditor(value, onchange, { options, defaultDuration, templateTarge
     placeholder: defaultDuration ? `${defaultDuration}（既定）` : "打ち切りなし",
     onchange: (e) => set({ duration: e.target.value === "" ? null : Number(e.target.value) }),
   })));
-  const target = el("select", { onchange: (e) => set({ target: e.target.value === "template" ? null : e.target.value }) },
+  const target = el("select", { onchange: (e) => set({ target: e.target.value === "template" ? null : e.target.value,
+    ...Object.fromEntries((reachSkills || []).map((s) => [s.key, null])) }) },
     ...options.targets.map((t) => {
       // テンプレートの既定は、その中身（対象のモデルなし・かかし1体など）を名前にする
       let label = t.name === "template" ? (templateTargetLabel || t.label) : t.label;
@@ -182,7 +183,7 @@ function battleEditor(value, onchange, { options, defaultDuration, templateTarge
     box.append(row("敵の種別", rank, "「精鋭以上へ」（精鋭打撃・焚攻・料理）は精鋭とボス、装備の「対ボスダメージ」はボスにだけ乗る"));
     box.append(row("最大HP（1体）", num("max_hp", { min: "1", step: "any" })));
     const count = el("select", { onchange: (e) => set({ count: Number(e.target.value) }) },
-      ...[1, 2, 3, 4, 5].map((n) => { const o = el("option", { value: n }, `${n}体`); if (n === get("count")) o.selected = true; return o; }));
+      ...Array.from({ length: 20 }, (_, i) => i + 1).map((n) => { const o = el("option", { value: n }, `${n}体`); if (n === get("count")) o.selected = true; return o; }));
     box.append(row("敵の数", count));
     if (usesSeasonStrength) {
       box.append(row("祈り強度", num("season_strength", { min: "0", step: "1" }), "0 なら強度の差による増減なし"));
@@ -197,6 +198,19 @@ function battleEditor(value, onchange, { options, defaultDuration, templateTarge
       + (kind === "dummies5" ? "かかし5体はノーマルです（精鋭打撃・焚攻・料理の「精鋭以上へ」も「対ボスダメージ」も乗らない）。" : "かかし1体は精鋭です（「対ボスダメージ」は乗らない）。")
       + (kind === "dummy_attacking" ? "攻撃してくるので極・HP変動は常時発動・極・適応力は付きません。" : "")));
   }
+  // 届く範囲の狭いスキルの当たる数（配置で変わる。敵は敵の数まで。reachSkills はそのジョブのもの）
+  const reach = (reachSkills || []).map((s) => (
+    { ...s, limit: kind === "enemy" ? Math.min(s.max[kind], get("count")) : s.max[kind] || 0 })).filter((s) => s.limit > 1);
+  for (const s of reach) {
+    const current = Math.min(v[s.key] || s.default, s.limit);
+    box.append(row(`${s.label}の当たる数`, el("select", { onchange: (e) => set({ [s.key]: Number(e.target.value) }) },
+      ...Array.from({ length: s.limit }, (_, i) => i + 1).map((n) => {
+        const o = el("option", { value: n }, `${n}体まで${n === s.default ? "（既定）" : ""}`);
+        if (n === current) o.selected = true;
+        return o;
+      }))));
+  }
+  if (reach.length) box.append(el("p", { class: "note" }, "当たる数は敵の密集のしかたで変わります。理想的に集まっていれば全員に当たります。"));
   // 極限空間の効果（団結の力・誓約の儀）。選ばなければ含めない
   const unity = el("input", { type: "checkbox", onchange: (e) => set({ unity: e.target.checked ? 1 : null }) });
   unity.checked = !!v.unity;
@@ -640,7 +654,7 @@ function renderBattle() {
   }, {
     options: state.options.battle, defaultDuration: preset.duration,
     templateTargetLabel: preset.template_target_label, usesSeasonStrength: preset.uses_season_strength,
-    startLabel: preset.start_label, startResources: preset.start_resources,
+    startLabel: preset.start_label, startResources: preset.start_resources, reachSkills: preset.reach_skills,
   }));
 }
 

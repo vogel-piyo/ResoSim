@@ -18,6 +18,7 @@ from optimizer.presets import PRESETS, TWIN_STRIKER_CRIMSON
 from optimizer.rotation_methods import METHODS, rotation_method
 from optimizer.rotation_search import (
     THRESHOLD_DELTAS, labeled_rotation_neighbors, step_params, threshold_grid,
+    uses_any, wait_conditions,
 )
 from optimizer.spec import build_rotation
 from scenarios import twin_striker_crimson as crimson
@@ -25,7 +26,7 @@ from scenarios.twin_striker_crimson_oath import SCENARIO as CRIMSON_SCENARIO
 from scenarios.rotation_conditions import (
     THRESHOLD_KINDS, compile_condition, numeric_params, replace_at, uses_key,
 )
-from scenarios.rotation_script import format_step
+from scenarios.rotation_script import RotationScript, format_step
 
 ALWAYS = ("resource_pct", "hp", ">=", 0.0)
 NEVER = ("resource_pct", "hp", "<", 0.0)
@@ -361,6 +362,36 @@ class ConditionNeighborTest(unittest.TestCase):
             crimson.ROTATION, tpl.rotation_moves, tpl.rotation_wait_targets)]
         self.assertNotIn("guard", labels)
 
+    def test_waits_can_be_replaced_by_the_wait_conditions_of_the_moves(self):
+        """「待つ」「条件で待つ」は、候補の手順に出てくる「条件で待つ」へその場で替えられる（待ちの数は増えない）。"""
+        tpl = TWIN_STRIKER_CRIMSON
+        conditions = wait_conditions(tpl.rotation_moves)
+        self.assertIn(crimson.RUSH_UNTIL_CROSS_RUSH_ENDS, conditions)
+        self.assertEqual(len(conditions), len(set(conditions)))
+        spec = PRESETS["s4_twin_striker_crimson_320_3min"].start
+        for wait in (("wait", "lava_impact", 1.5), ("wait_until", ("charge_remaining", "burning_cross", "<=", 1.5)),
+                     ("wait_until", crimson.RUSH_UNTIL_CROSS_RUSH_ENDS)):
+            start = RotationScript((("press", "burning_rush"), wait), 0)
+            changed = [s for k, s in self._neighbors(start) if k[0] == "rewait"]
+            self.assertEqual({s.steps for s in changed},
+                             {(start.steps[0], ("wait_until", c)) for c in conditions if ("wait_until", c) != wait})
+            for script in changed:
+                build_rotation(spec.with_(rotation=script))
+
+    def test_cross_rush_conditions_need_the_ability(self):
+        """クロスラッシュの残りを見る候補は、アビリティを取ったビルドでだけ試す。"""
+        preset = PRESETS["s4_twin_striker_crimson_320_3min"]
+        optimizer = Optimizer(preset, evaluator=None, log=lambda m: None)
+        script = preset.start.rotation_script
+
+        def mentions(spec):
+            return any(uses_any(step, {"cross_rush"})
+                       for s in optimizer._rotation_neighbors(script, spec).values() for step in s.steps)
+        self.assertIn("crimson_cross_rush", preset.start.abilities)
+        self.assertTrue(mentions(preset.start))
+        # 1つだけ抜くと、その先のアビリティへ届かず組めないので、すべて外したビルドで見る
+        self.assertFalse(mentions(preset.start.with_(abilities=())))
+
     def test_threshold_grid_stays_in_bounds_and_is_distinct(self):
         script = crimson.ROTATION.replace_steps(
             crimson.ROTATION.steps + (("wait_until", ("resource_pct", "crimson_gauge", "<=", 0.9)),)
@@ -467,6 +498,233 @@ class RotationMethodTest(unittest.TestCase):
 
         found = optimizer.line_search_rotation(spec)
         self.assertIn(target, found.rotation_script.steps)
+
+
+class CycleTest(unittest.TestCase):
+    """周回は戦闘の終わりまで繰り返す（以前は30周で尽き、周の短いビルドは途中から何も押さなくなった）。"""
+
+    def _rotation(self, *cycle, opening=()):
+        return crimson.rotation(script=RotationScript(tuple(opening) + cycle, len(opening)))
+
+    def _run(self, rotation, duration, first_hit=True):
+        scenario = replace(CRIMSON_SCENARIO, rotation=lambda: rotation, duration=duration,
+                           clock_from_first_hit=first_hit)
+        return scenario.run(seed=0, expected_damage=True)
+
+    def test_cycle_lasts_until_the_end_of_a_long_battle(self):
+        """2秒ほどの周回を200秒: 並べて書いた長い周回と同じ経過で、終わりの方まで押している。"""
+        lap = (("press", "blazing_swing"), ("wait_seconds", 2.0))
+        short = self._run(self._rotation(*lap), 200)
+        long = self._run(self._rotation(*lap * 10), 200)
+        self.assertEqual(short.result.total_damage, long.result.total_damage)
+        self.assertGreater(counter(short.state, uses_key("blazing_swing")).value, 60)
+
+    def test_without_a_battle_time_the_rotation_ends(self):
+        """戦闘時間が無い実行は、これまでどおり30周で終わる。一度もヒットしない実行も終わる。"""
+        lap = (("press", "blazing_swing"), ("wait_seconds", 1.0))
+        sim = self._run(self._rotation(*lap), None)
+        self.assertEqual(counter(sim.state, uses_key("blazing_swing")).value, 30)
+        idle = self._run(self._rotation(("wait_seconds", 1.0)), 10)
+        self.assertIsNone(idle.result.first_hit_time)
+
+    def test_laps_that_do_nothing_still_let_the_time_pass(self):
+        """全部の手が空振りする周が続いても、同じ時刻で回り続けず、使えるようになればまた押す。"""
+        sim = self._run(self._rotation(("use", "blaze_axe"), ("use", "ignition")), 60)
+        self.assertGreater(counter(sim.state, uses_key("blaze_axe")).value, 4)
+
+    def test_native_battle_agrees_on_a_long_battle(self):
+        from native_sim import runner
+        from optimizer.evaluator import run_seeds, run_seeds_python
+        if runner.library() is None:
+            self.skipTest("Rust の DLL が無い")
+        start = PRESETS["s4_twin_striker_crimson_320_3min"].start
+        for steps in ((("press", "blaze_axe"), ("press", "burning_rush"), ("wait_seconds", 1.0)),
+                      (("use", "burning_cross"), ("use", "ignition"))):
+            spec = start.with_(rotation=RotationScript(steps, 0), battle=(("duration", 240.0),))
+            self.assertEqual(list(run_seeds(spec, (0,))), list(run_seeds_python(spec, (0,))))
+
+
+class RotationStartsTest(unittest.TestCase):
+    """今のローテーションとは別の出発点からも登る（`Optimizer.explore_rotation_starts`）。"""
+
+    PRESET = PRESETS["s4_twin_striker_crimson_320_3min"]
+
+    def _optimizer(self, effects=None, **kwargs):
+        return Optimizer(self.PRESET, evaluator=_RacingStepValueEvaluator(effects or {}), log=lambda m: None,
+                         blocks=("rotation",), **kwargs)
+
+    def test_doubled_cycle_is_the_same_battle(self):
+        from optimizer.evaluator import run_seeds
+        spec = self.PRESET.start
+        starts = dict(self._optimizer().rotation_starts(spec))
+        doubled = starts["2周ぶん"]
+        self.assertEqual(doubled.cycle, spec.rotation_script.cycle * 2)
+        self.assertEqual(run_seeds(spec, (0, 1)), run_seeds(spec.with_(rotation=doubled), (0, 1)))
+
+    def test_long_cycles_are_not_doubled(self):
+        from optimizer.optimizer import DOUBLED_CYCLE_LIMIT
+        script = RotationScript((("press", "burning_rush"),) * (DOUBLED_CYCLE_LIMIT + 1), 0)
+        starts = dict(self._optimizer().rotation_starts(self.PRESET.start.with_(rotation=script)))
+        self.assertNotIn("2周ぶん", starts)
+
+    def test_every_start_can_be_built_and_uses_only_equipped_skills(self):
+        for preset in PRESETS.values():
+            optimizer = Optimizer(preset, evaluator=None, log=lambda m: None)
+            for _, script in optimizer.rotation_starts(preset.start):
+                build_rotation(preset.start.with_(rotation=script))
+        skills = tuple("lava_impact" if s == "burning_gear" else s for s in self.PRESET.start.skills)
+        spec = self.PRESET.start.with_(skills=skills)
+        skeleton = dict(self._optimizer().rotation_starts(spec))["骨組み1"]
+        self.assertNotIn("burning_gear", repr(skeleton.steps))
+        self.assertEqual(skeleton.cycle[0], ("use", "ignition"))   # 開幕の手を抜いた分、周回の開始もずれる
+        build_rotation(spec.with_(rotation=skeleton))
+
+    def _start(self):
+        script = RotationScript((("press", "burning_rush"), ("press", "blaze_axe")), 0)
+        return replace(self.PRESET, start=self.PRESET.start.with_(rotation=script))
+
+    def test_better_start_is_adopted_without_leaking_its_memory(self):
+        """骨組みだけにある手が効くなら乗り換える。登る間の手の記憶・採用の履歴は残らず、手持ちには足される。"""
+        only_skeleton = ("use", "burning_cross")
+        optimizer = self._optimizer({only_skeleton: 0.05})
+        spec = self._start().start
+        optimizer.rotation_pool = [spec.rotation_script]
+        found = optimizer.explore_rotation_starts(spec)
+        self.assertIn(only_skeleton, found.rotation_script.steps)
+        self.assertEqual(set(optimizer.memory), {"ローテーション（別の出発点）"})
+        self.assertEqual([label for label, _, _ in optimizer.history], ["ローテーション（別の出発点）"])
+        self.assertIn(spec.rotation_script, optimizer.rotation_pool)
+        self.assertIn(found.rotation_script, optimizer.rotation_pool)
+
+    def test_worse_starts_are_not_adopted(self):
+        optimizer = self._optimizer({("use", "burning_cross"): -0.05, ("use", "burning_gear"): -0.05})
+        spec = self._start().start
+        self.assertEqual(optimizer.explore_rotation_starts(spec), spec)
+
+    def test_quick_methods_do_not_explore(self):
+        self.assertEqual({name for name, m in METHODS.items() if not m.starts}, {"basic", "fast"})
+
+
+class ComposeMethodTest(unittest.TestCase):
+    """条件を最適化が自分で組み立てる手法 `compose`（`optimizer/condition_compose.py`）。"""
+
+    A = ("remaining", "ignition", "<=", 0.0)
+    B = ("charges", "burning_cross", ">=", 1)
+    C = ("resource", "frame_energy", ">=", 50)
+    D = ("boiling",)
+
+    def _optimizer(self, evaluator=None, preset="s4_twin_striker_crimson_320_3min", **kwargs):
+        return Optimizer(PRESETS[preset], evaluator=evaluator, log=lambda m: None,
+                         rotation_method="compose", **kwargs)
+
+    def _spec(self, steps, loop_from=0):
+        start = PRESETS["s4_twin_striker_crimson_320_3min"].start
+        return start.with_(rotation=start.rotation_script.replace_steps(steps, loop_from))
+
+    def test_normalize_keeps_the_meaning(self):
+        from optimizer.condition_compose import normalize
+        a, b, c = self.A, self.B, self.C
+        self.assertEqual(normalize(("or", a, ("or", b, a))), ("or", a, b))
+        self.assertEqual(normalize(("and", a, a)), a)
+        self.assertEqual(normalize(("or", ("and", a, b), c)), ("or", ("and", a, b), c))
+
+    def test_variants_are_one_change_within_the_limit(self):
+        from optimizer.condition_compose import MAX_ATOMS, atom_count, variants
+        a, b, c, d = self.A, self.B, self.C, self.D
+        found = variants(("or", ("and", a, b), c), (a, b, c, d))
+        self.assertEqual(len(found), len(set(found)))
+        self.assertNotIn(("or", ("and", a, b), c), found)
+        for expected in (("or", ("and", a, b, d), c), ("and", a, b), ("or", a, b, c), ("or", ("and", d, b), c),
+                         ("and", a, b, c)):
+            self.assertIn(expected, found)
+        self.assertTrue(all(atom_count(v) <= MAX_ATOMS for v in found))
+        full = ("or", ("and", a, b), c, d)
+        self.assertTrue(all(atom_count(v) <= MAX_ATOMS for v in variants(full, (a, b, c, d))))
+
+    def test_simplified_drops_one_atom_at_any_depth(self):
+        from optimizer.condition_compose import simplified
+        a, b, c = self.A, self.B, self.C
+        self.assertEqual(set(simplified(("or", ("and", a, b), c))),
+                         {("and", a, b), c, ("or", b, c), ("or", a, c)})
+        self.assertEqual(simplified(("not", ("or", a, b))), [("not", b), ("not", a)])
+        self.assertEqual(simplified(a), [])
+
+    def test_atoms_follow_the_build(self):
+        """部品は装備しているスキル・選んでいるアビリティのものだけ。イマジンの部品は作らない。"""
+        optimizer = self._optimizer()
+        spec = optimizer.start
+        atoms = optimizer._condition_atoms(spec)
+        names = repr(atoms)
+        self.assertIn(("charges", "burning_cross", ">=", 1), atoms)
+        for name in set(optimizer.template.mastery_skills) - set(spec.skills):
+            self.assertNotIn(name, names)
+        for name in spec.imagines:
+            self.assertNotIn(name.split(":")[0], names)
+        self.assertIn("cross_rush", names)
+        without = spec.with_(abilities=())   # 1つだけ抜くと、その先へ届かず組めない
+        self.assertNotIn("cross_rush", repr(optimizer._condition_atoms(without)))
+        self.assertNotIn("charges", {a[0] for a in optimizer._condition_atoms(without)})
+
+    def test_every_candidate_can_be_built(self):
+        for preset in ("s4_twin_striker_crimson_320_3min", "s4_twin_striker_formless_320_3min"):
+            optimizer = self._optimizer(preset=preset)
+            spec = optimizer.start
+            waiting = spec.rotation_script.steps + (("wait_until", ("remaining", "vortex_impact", "<=", 1.0)),)
+            script = spec.rotation_script.replace_steps(waiting, spec.rotation_script.loop_from)
+            neighbors = optimizer._rotation_neighbors(script, spec)
+            self.assertIn("compose", {key[0] for key in neighbors})
+            from optimizer.condition_compose import enumerated_waits
+            forms = enumerated_waits(script, optimizer._condition_atoms(spec))
+            self.assertEqual(len(forms), len(dict(forms)))
+            for candidate in [*neighbors.values(), *(c for _, c in forms[::25])]:
+                build_rotation(spec.with_(rotation=candidate))
+
+    def test_other_methods_do_not_compose(self):
+        for name in set(METHODS) - {"compose"}:
+            optimizer = Optimizer(PRESETS["s4_twin_striker_crimson_320_3min"], evaluator=None,
+                                  log=lambda m: None, rotation_method=name)
+            spec = optimizer.start
+            labels = {key[0] for key in optimizer._rotation_neighbors(spec.rotation_script, spec)}
+            self.assertNotIn("compose", labels)
+
+    def test_enumeration_reaches_a_condition_that_needs_two_atoms_at_once(self):
+        """2つの部品がそろって初めて良くなる条件は、1つずつの組み立てでは届かず、総当たりは届く。
+        軽い詰め直し（`prune=False`）では総当たりをしない。"""
+        target = ("wait_until", ("or", ("and", ("remaining", "vortex_impact", "<=", 0.0), self.B), self.A))
+        spec = self._spec((("press", "burning_rush"), ("wait_seconds", 1.0), ("press", "blaze_axe")))
+        optimizer = self._optimizer(_RacingStepValueEvaluator({target: 0.05}))
+        neighbors = optimizer._rotation_neighbors(spec.rotation_script, spec).values()
+        self.assertFalse(any(target in script.steps for script in neighbors))
+        self.assertIn(target, optimizer.search_wait_conditions(spec).rotation_script.steps)
+        self.assertNotIn(
+            target, optimizer.optimize_rotation(spec, max_iterations=3, prune=False).rotation_script.steps)
+
+    def test_prune_drops_idle_atoms_from_the_condition(self):
+        a, b, c = self.A, self.B, self.C
+        steps = (("press", "burning_rush"), ("wait_until", ("or", ("and", a, b), c)), ("press", "blaze_axe"))
+        # (a かつ b) だけが効く
+        values = {step: 0.05 for step in steps[::2]}
+        values[steps[1]] = values[("wait_until", ("and", a, b))] = 0.05
+        optimizer = self._optimizer(_RacingStepValueEvaluator(values))
+        optimizer._dead_steps = lambda spec, runs: []
+        pruned = optimizer.prune_rotation(self._spec(steps))
+        self.assertEqual(pruned.rotation_script.steps[1], ("wait_until", ("and", a, b)))
+        optimizer.rotation_method = METHODS["standard"]
+        self.assertEqual(optimizer.prune_rotation(self._spec(steps)).rotation_script.steps, steps)
+
+    def test_native_runs_composed_conditions(self):
+        """組んだ条件も Rust の戦闘が Python と同じ値で回す。"""
+        from native_sim import runner
+        from optimizer.condition_compose import enumerated_waits
+        from optimizer.evaluator import run_seeds, run_seeds_python
+        if runner.library() is None:
+            self.skipTest("DLL が無い")
+        optimizer = self._optimizer()
+        spec = optimizer.start.with_(battle=(("duration", 30.0),))
+        forms = enumerated_waits(spec.rotation_script, optimizer._condition_atoms(spec))
+        for _, script in forms[::len(forms) // 6]:
+            candidate = spec.with_(rotation=script)
+            self.assertEqual(list(run_seeds(candidate, (0,))), list(run_seeds_python(candidate, (0,))))
 
 
 class RotationPoolNestedTest(unittest.TestCase):

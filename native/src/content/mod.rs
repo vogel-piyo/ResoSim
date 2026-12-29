@@ -2,7 +2,7 @@
 //! フックはここの `match` から各ファイルの関数へ渡す。
 //!
 //! 数は書き出した属性（props）から読む（グレード・凸・ランクは数値だけのサブクラスなので、同じ振る舞いで数だけが違う）。
-//! Python のコードに直接書いてある数（`Ignition.Buff` の会心+1040 など）はここにも直接書く。
+//! Python のコードに直接書いてある数はここにも直接書く。
 
 pub mod allies;
 pub mod crimson;
@@ -70,7 +70,7 @@ pub enum Beh {
     FlameAreaSpiritFire { fe: f64, dmg: f64 },
     SpiritFireHarvest { fe: f64 },
     // ---- スキルのバフ
-    IgnitionBuff { rush_hits: f64, extended: f64 },
+    IgnitionBuff { crit: f64, crit_raw: f64, rush_hits: f64, extended: f64 },
     IgnitionLead,
     GearBuff { recast_speed: f64, fast_raw: f64, fast: f64 },
     VortexBuff,
@@ -85,9 +85,9 @@ pub enum Beh {
     SpecialDamageBoost { v: f64 },
     EliteStrike { v: f64 },
     KiwamiDamageAmp { amount: f64, chance: f64, duration: f64, cap: f64 },
-    DamageAmpStack { amount: f64 },
+    DamageAmpStack { amount: f64, target: Option<usize> },
     KiwamiHpWave { amount: f64, duration: f64 },
-    HpWaveStack { amount: f64 },
+    HpWaveStack { amount: f64, target: u8 },
     // ---- 因子
     SixthSenseX1 { crit_damage: f64 },
     SixthSenseX4 { stage_bonus: f64, final_dmg: f64 },
@@ -137,6 +137,7 @@ pub enum Beh {
     EruptionBreakLuck,
     EruptionLuck,
     FormlessStrengthSoul,
+    FormlessLuckySoul { per_rank: f64 },
     FlameAssault,
     DoubleInferno,
     FlareBurstInferno,
@@ -260,6 +261,8 @@ pub struct St {
     pub stamina_regen_from: f64,
     /// アクススパイラルの使用から終わりまでスタミナは回復しない
     pub stamina_regen_blocked: bool,
+    /// アクススパイラルの後隙（この時刻まで通常攻撃を押せない）
+    pub axe_recovery_until: Option<f64>,
     pub rain: Option<RainState>,
     pub imagine: FxMap<usize, ImagineState>,
     pub scout_hits: FxMap<usize, Vec<f64>>,
@@ -277,11 +280,17 @@ pub struct St {
     pub roar_cd: Option<f64>,
     pub illusion_cd: Option<f64>,
     pub chain_chance: Option<f64>,
+    /// 弱体化の消える時刻
     pub weaken: f64,
-    pub chain_expiries: Vec<f64>,
+    /// 連鎖のスタック（数, 消える時刻）
+    pub chain_stacks: (f64, f64),
     pub marks: f64,
     pub burst: patterns::BurstState,
     pub symphony: Option<patterns::SymphonyState>,
+    /// HPが常に変化する状況での極・HP変動の行き先（`power_cores._HpWaveState`）
+    pub hp_wave_target: Option<u8>,
+    pub hp_wave_until: f64,
+    pub hp_wave_measuring: bool,
     pub formless: formless::FormlessSt,
 }
 
@@ -481,11 +490,12 @@ impl<'a> Sim<'a> {
         match self.mods[m].beh { Beh::Skill(s) => self.imagine_battle_start(s), Beh::Ally(_) => self.ally_battle_start(m), _ => self.battle_start_hook(m) }
     }
     pub fn mod_on_kill(&mut self, m: usize, ctx: &Ctx) { self.kill_hook(m, ctx) }
-    pub fn mod_adjust_target_damages(&self, m: usize, ctx: &Ctx, damages: &mut [f64], indices: &[usize]) {
-        if m > usize::MAX / 2 { return; }
+    pub fn mod_adjust_target_bonuses(&self, m: usize, ctx: &Ctx, bonuses: &mut [f64], indices: &[usize]) {
+        if m > usize::MAX / 2 { self.flare_burst_adjust(usize::MAX - m, bonuses, indices); return; }
         match self.mods[m].beh {
-            Beh::TwinStrikerPassive => self.ts_adjust(ctx, damages, indices),
-            Beh::ImagineBuff { .. } => self.main_target_adjust(ctx, damages, indices),
+            Beh::TwinStrikerPassive => self.ts_adjust(ctx, bonuses, indices),
+            Beh::KiwamiDamageAmp { .. } => self.damage_amp_adjust(bonuses, indices),
+            Beh::ImagineBuff { .. } => self.main_target_adjust(ctx, bonuses, indices),
             _ => {}
         }
     }

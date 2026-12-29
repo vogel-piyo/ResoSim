@@ -185,6 +185,90 @@ class AbilityTest(unittest.TestCase):
         self.assertAlmostEqual(speed, 0.045 * 1.6)
         self.assertAlmostEqual(stacked.skill_dmg_bonus - base.skill_dmg_bonus, speed * FlameFocus.DAMAGE_PER_SPEED)
 
+    def test_harmony_renewal_counts_the_old_and_the_new_stack(self):
+        """ステータスハーモニーを付き直して行き先を決め直すとき、比べる率には消える前の分と新しい分の両方が入る。
+        消えただけのときは消える前の分だけ（双炎型の6分間の実測）。"""
+        from game_data.factor_patterns.element_symphony import ElementSymphonyCore, _retarget, _state
+        from model.modifier import Modifier
+        from scenarios.twin_striker_crimson_320_gold import SCENARIO
+
+        per_stack = ElementSymphonyCore.PER_STACK
+        for lead, renewed, expected in (
+                (1.5, True, "fast"), (1.5, False, "luck"), (2.5, True, "luck")):
+            with self.subTest(lead=lead, renewed=renewed):
+                sim = Simulator(SCENARIO.build(), expected_damage=True)
+                stat = sim.final_stat()
+
+                class LuckBuff(Modifier):
+                    amount = stat.fast - stat.luck + lead * per_stack
+
+                    def modify_active_final(self, context):
+                        context.final_stat.luck += self.amount
+
+                state = _state(sim.state)
+                state.until["special"] = 5.0
+                _retarget(sim)
+                self.assertEqual(state.target, "fast")
+                sim.buff_manager.add(LuckBuff(), 3.0)     # 幸運がファストを lead スタック分だけ上回る
+                state.until["special"] = 6.0
+                _retarget(sim, ("special",) if renewed else ())
+                self.assertEqual(state.target, expected)
+
+    def test_harmony_destination_moves_only_when_a_stack_ends(self):
+        """ステータスハーモニーの行き先は、付いている分が消えるとき（付き直しも）にだけ決め直す。途中で会心とファストの
+        大小が入れ替わっても、別の種類が新しく付いても動かず、全部消えても残る（S4炎舞3分320金の実測）。"""
+        from game_data.factor_patterns.element_symphony import ElementSymphonyCore, _retarget, _state
+        from model.modifier import Modifier
+        from scenarios.twin_striker_crimson_320_gold import SCENARIO
+
+        class CritBuff(Modifier):
+            def modify_active_final(self, context):
+                context.final_stat.crit += 0.5
+
+        sim = Simulator(SCENARIO.build(), expected_damage=True)
+        rush = sim.character.skill("burning_rush")
+        base = sim.final_stat(rush)
+        state = _state(sim.state)
+        state.until["basic"] = 5.0
+        _retarget(sim)
+        self.assertEqual(state.target, "fast")
+        sim.buff_manager.add(CritBuff(), 3.0)       # 会心がファストを追い越す
+        _retarget(sim)                              # スタックは同じなので決め直さない
+        self.assertEqual(state.target, "fast")
+        stat = sim.final_stat(rush)
+        self.assertGreater(stat.crit, stat.fast)
+        self.assertAlmostEqual(stat.fast - base.fast, ElementSymphonyCore.PER_STACK)
+        state.until["special"] = 5.0                # 別の種類が付いても、同じ行き先に足すだけ
+        _retarget(sim)
+        self.assertEqual(state.target, "fast")
+        self.assertAlmostEqual(sim.final_stat(rush).fast - base.fast, 2 * ElementSymphonyCore.PER_STACK)
+        state.until["special"] = 6.0                # 付き直すと全部まとめて会心へ移る
+        _retarget(sim)
+        self.assertEqual(state.target, "crit")
+        self.assertAlmostEqual(sim.final_stat(rush).fast, base.fast)
+
+    def test_harmony_destination_stays_after_every_stack_ends(self):
+        """全部消えたときに決めた行き先に、次に付いた分も入る（S4炎舞3分320金の実測）。"""
+        from game_data.factor_patterns.element_symphony import _retarget, _state
+        from model.modifier import Modifier
+        from scenarios.twin_striker_crimson_320_gold import SCENARIO
+
+        class CritBuff(Modifier):
+            def modify_active_final(self, context):
+                context.final_stat.crit += 0.5
+
+        sim = Simulator(SCENARIO.build(), expected_damage=True)
+        state = _state(sim.state)
+        state.until["basic"] = 5.0
+        _retarget(sim)
+        state.until["basic"] = 0.0
+        _retarget(sim)
+        self.assertEqual(state.target, "fast")
+        sim.buff_manager.add(CritBuff(), 3.0)       # 何も付いていない間に会心がファストを追い越す
+        state.until["special"] = 5.0
+        _retarget(sim)
+        self.assertEqual(state.target, "fast")
+
     def test_highest_primary_compares_the_crit_after_crit_up(self):
         """「最も高い率」の判定の会心は、会心率に掛かる割合（crit_up）を掛けた後の値（S4炎舞3分320金の実測）。"""
         from model.final_stat import FinalStat
@@ -324,7 +408,7 @@ class JapanesePreviewTest(unittest.TestCase):
     """日本版のアップデート予告で分かった変更。"""
 
     def test_rush_and_flame_spin_use_the_area_falloff(self):
-        from engine.battle.target import MULTI_TARGET_DAMAGE, Target, TargetState
+        from engine.battle.target import area_falloff, Target, TargetState
         from game_data.seasons.s4 import SEASON_4
         from game_data.skills.twin_striker_crimson import BurningCross, BurningRush, FlameSpin
         for skill in (BurningRush(), FlameSpin()):
@@ -332,7 +416,7 @@ class JapanesePreviewTest(unittest.TestCase):
         self.assertEqual(SEASON_4.target_tag(BurningCross()), "single")
         state = TargetState(Target(max_hp=1e9, count=5))
         self.assertEqual(state.spread(100.0, FlameSpin(), tag="area"),
-                         [100.0 * MULTI_TARGET_DAMAGE[5]] * 5)
+                         [100.0 * area_falloff(5)] * 5)
 
     def test_overlapping_flame_spins_both_deal_damage_in_s4(self):
         from engine.actions import Call

@@ -150,6 +150,17 @@ def finish_activation(simulator, skill, activity, timing):
     )
 
 
+def channel_blocks(simulator, skill):
+    """実行中の発動の継続が、`skill` では中止できないものか（`Skill.channel_cancel_restricted`。同じスキルは `self_use` に従う）。"""
+    activity = simulator.state.activity
+    return (
+        activity is not None and activity.kind is ActivityKind.CHANNEL
+        and activity.skill.channel_cancel_restricted
+        and type(activity.skill) is not type(skill)
+        and not activity.skill.cancelable_by(simulator, activity, skill)
+    )
+
+
 @dataclass(order=True)
 class SkillUseEvent(Event):
     """スキルの使用。リキャスト/コストを確認し、発動または詠唱を開始する。"""
@@ -311,6 +322,11 @@ class SkillUseEvent(Event):
             simulator.activity_manager.cancel(simulator, "self_use")
             return False, False
 
+        if channel_blocks(simulator, self.skill):
+            if simulator.debug_log is not None:
+                simulator.debug_log.log_skill_use_blocked(state.time, self.skill, 0, reason="casting")
+            return False, False
+
         return True, True
 
 
@@ -414,6 +430,9 @@ class AttackResult:
 
     critical: bool
     lucky: bool
+
+    # `damage`（1体ぶん）のうち幸運の一撃の部分。複数の敵に当たったとき、ここだけは減衰しない（`AttackResolver.resolve`）
+    luck_damage: float = 0.0
 
     # 複数の敵に当たったときの敵ごとのダメージ（生きている先頭から。`damage` はその合計）。
     # 対象のモデルが無い・1体だけのときは None

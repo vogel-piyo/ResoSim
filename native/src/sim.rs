@@ -41,7 +41,7 @@ pub fn hook_bits(hooks: &[String]) -> u32 {
             "modify_raw" => H_RAW, "modify_final" => H_FINAL, "modify_settled" => H_SETTLED, "modify_active_raw" => H_ARAW,
             "modify_active_final" => H_AFINAL, "on_hit" => H_HIT, "on_cast" => H_CAST,
             "on_resource_gain" => H_RGAIN, "on_resource_spend" => H_RSPEND, "on_battle_start" => H_BSTART,
-            "on_kill" => H_KILL, "adjust_target_damages" => H_ADJUST, _ => 0,
+            "on_kill" => H_KILL, "adjust_target_bonuses" => H_ADJUST, _ => 0,
         };
     }
     bits
@@ -163,6 +163,9 @@ pub struct SkillK {
     pub hits_per_spin: f64,
     pub end_lockout_lag: f64,
     pub end_lockout: f64,
+    pub crit: f64,
+    pub crit_raw: f64,
+    pub end_recovery: f64,
     pub hp_gate: f64,
     pub cost_rate: f64,
     pub stamina_cost: f64,
@@ -182,12 +185,15 @@ impl SkillK {
             recast_speed: p.fd("RECAST_SPEED", 0.0),
             fast_raw: p.fd("FAST_RAW", 0.0),
             fast: p.fd("FAST", 0.0),
+            crit: p.fd("CRIT", 0.0),
+            crit_raw: p.fd("CRIT_RAW", 0.0),
             buff_delay: p.fd("BUFF_DELAY", 0.0),
             follow_up_window: p.fd("FOLLOW_UP_WINDOW", 0.0),
             payment_interval: p.fd("PAYMENT_INTERVAL", 0.0),
             hits_per_spin: p.fd("HITS_PER_SPIN", 0.0),
             end_lockout_lag: p.fd("END_LOCKOUT_LAG", 0.0),
             end_lockout: p.fd("END_LOCKOUT", 0.0),
+            end_recovery: p.fd("END_RECOVERY", 0.0),
             hp_gate: p.fd("HP_GATE", 0.0),
             cost_rate: p.fd("COST_RATE", 0.0),
             stamina_cost: p.fd("STAMINA_COST", 0.0),
@@ -256,9 +262,13 @@ pub struct Ctx {
     pub ws: WorkingStat,
     pub fs: FinalStat,
     pub luck_stat: Option<FinalStat>,
+    /// 直前に計算したダメージのうち、幸運の一撃の部分（`DamageCalculator.luck_part`）
+    pub luck_part: f64,
     pub crit_excess: Vec<(f64, f64, f64)>,
     // FinalStat.general_attack_speed_to: (行き先, しきい値, 1あたり)。行き先 0=skill_dmg_bonus 1=crimson_gauge_up
     pub speed_to: Vec<(u8, f64, f64)>,
+    /// FinalStat.primary_rate_additions: (0=会心 1=ファスト 2=幸運 3=器用さ 4=万能, 量)
+    pub primary_additions: Vec<(u8, f64)>,
     /// どのキャラクターのステータスで組むか（`NO_VIEW` は本来のキャラクター、それ以外は `Character.shadows` の番号）
     pub view: usize,
 }
@@ -267,7 +277,7 @@ pub const NO_VIEW: usize = usize::MAX;
 
 impl Ctx {
     pub fn new(skill: usize, attack: Option<Attack>) -> Self {
-        Ctx { skill, attack, ws: WorkingStat::default(), fs: FinalStat::default(), luck_stat: None, crit_excess: Vec::new(), speed_to: Vec::new(), view: NO_VIEW }
+        Ctx { skill, attack, ws: WorkingStat::default(), fs: FinalStat::default(), luck_stat: None, luck_part: 0.0, crit_excess: Vec::new(), speed_to: Vec::new(), primary_additions: Vec::new(), view: NO_VIEW }
     }
 }
 
@@ -276,6 +286,8 @@ pub struct AttackResult {
     pub damage: f64,
     pub critical: bool,
     pub lucky: bool,
+    /// `damage`（1体ぶん）のうち幸運の一撃の部分（複数の敵に当たったときも減衰しない）
+    pub luck_damage: f64,
     pub target_damages: Option<Vec<f64>>,
     pub target_indices: Option<Vec<usize>>,
 }
@@ -304,10 +316,23 @@ pub struct TargetDef {
     pub elite: bool,
     pub boss: bool,
     pub season_defense: bool,
+    /// スキルごとの当たる敵の数の上限（スキル名の番号, 体数）。`Skill.max_targets` の代わりに使う
+    pub skill_reach: Vec<(u32, usize)>,
 }
 
-pub const MULTI_TARGET_DAMAGE: [f64; 6] = [0.0, 1.0, 1.0, 1.0, 0.812, 0.718];
-pub const SINGLE_TARGET_FALLOFF: [(usize, f64); 6] = [(0, 0.0), (1, 1.0), (2, 1.0), (1, 0.633), (1, 0.475), (1, 0.38)];
+/// 範囲タグ: 当たった体数 → 1体あたりの倍率（`target.area_falloff`）
+pub fn area_falloff(reached: usize) -> f64 {
+    match reached {
+        0 => 0.0,
+        1..=3 => 1.0,
+        n => ((n - 2) as f64).powf(-0.3),
+    }
+}
+
+/// 単体タグ: 当たった体数 → 2体目以降の1体あたりの倍率（`target.single_falloff_rate`）
+pub fn single_falloff_rate(reached: usize) -> f64 {
+    if reached <= 1 { 1.0 } else { pmax(0.2, 1.9 / reached as f64) }
+}
 
 pub struct TargetState {
     pub def: TargetDef,
@@ -317,11 +342,10 @@ pub struct TargetState {
 
 /// もう1体に当たるとしたときの倍率（`target.extra_target_rate`）
 pub fn extra_target_rate(tag: Tag, reached: usize) -> f64 {
-    let more = (reached + 1).min(5);
     match tag {
         Tag::Full => 1.0,
-        Tag::Area => MULTI_TARGET_DAMAGE[more] / MULTI_TARGET_DAMAGE[reached.min(5)],
-        Tag::Single => { let (full, rate) = SINGLE_TARGET_FALLOFF[more]; if full >= more { 1.0 } else { rate } }
+        Tag::Area => area_falloff(reached + 1) / area_falloff(reached.max(1)),
+        Tag::Single => single_falloff_rate(reached + 1),
     }
 }
 
@@ -340,13 +364,20 @@ impl TargetState {
     pub fn floor(&self) -> f64 { self.def.max_hp * self.def.invulnerable_ratio }
     pub fn ratio(&self) -> f64 { self.hp() / self.def.max_hp }
     pub fn lost_ratio(&self) -> f64 { 1.0 - self.ratio() }
+    /// そのスキルが当たる敵の数の上限（`TargetState.skill_limit`）
+    pub fn skill_limit(&self, skill: &Skill) -> Option<usize> {
+        match self.def.skill_reach.iter().find(|(name, _)| *name == skill.d.name) {
+            Some(&(_, reach)) => Some(reach),
+            None => skill.d.max_targets,
+        }
+    }
     pub fn struck_indices(&self, skill: &Skill, attack: Option<&Attack>) -> Vec<usize> {
         let alive: Vec<usize> = match &skill.target_indices {
             None => self.alive_indices(),
             Some(ix) => ix.iter().copied().filter(|&i| !self.defeated[i]).collect(),
         };
         let mut reached = alive.len();
-        if let Some(l) = skill.d.max_targets { reached = reached.min(l); }
+        if let Some(l) = self.skill_limit(skill) { reached = reached.min(l); }
         if let Some(a) = attack { if let Some(l) = a.max_targets { reached = reached.min(l); } }
         alive[..reached].to_vec()
     }
@@ -356,11 +387,11 @@ impl TargetState {
         if reached == 0 { return Vec::new(); }
         match tag {
             Tag::Full => vec![damage; reached],
-            Tag::Area => vec![damage * MULTI_TARGET_DAMAGE[reached.min(5)]; reached],
+            Tag::Area => vec![damage * area_falloff(reached); reached],
             Tag::Single => {
                 let (full, rate) = match &skill.d.falloff {
-                    Some(table) => table[reached.min(5)],
-                    None => SINGLE_TARGET_FALLOFF[reached.min(5)],
+                    Some(table) => table[reached.min(table.len() - 1)],
+                    None => (1, single_falloff_rate(reached)),
                 };
                 let full = full.min(reached);
                 let mut out = vec![damage; full];
@@ -390,6 +421,13 @@ impl TargetState {
 }
 
 // ---------------------------------------------------------------- イベント
+
+/// `rotation.CHANNEL_POLL`
+const CHANNEL_POLL: f64 = 0.05;
+/// 周回の上限（戦闘が打ち切られないとき）と、時間のかからない周が続いたときの間隔（`engine/rotation/rotation.py`）
+const CYCLE_REPEATS: usize = 30;
+const EMPTY_LAP_LIMIT: usize = 30;
+const EMPTY_LAP_POLL: f64 = 0.05;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum EvType { Attack, SkillUse, ActStart, ActFinish, ChannelTick, BuffExpire, Periodic, RotationStep, AutoAssist }
@@ -457,6 +495,8 @@ pub struct RecastState {
     pub charges: i32,
     pub recast_remaining: f64,
     pub charge_remaining: Option<f64>,
+    /// リキャストの始まりを待っている間の、始まる時刻（RecastManager.hold）
+    pub held_until: Option<f64>,
     pub skill: usize,
     pub rate: f64,
     pub rate_version: Option<u64>,
@@ -659,7 +699,9 @@ pub struct Character {
     pub clock_from_first_hit: bool,
     /// 開始状態の双炎ランク（戦闘の条件の `start_formless_rank`。0 なら無し。`optimizer.battle.setup`）
     pub start_formless_rank: f64,
+    /// 開幕と周回（手の番号は周をまたいで増え続ける。`rotation_action`）
     pub rotation: Vec<Action>,
+    pub rotation_cycle: Vec<Action>,
     /// ローテーションの手順の数（一度も出ない手を数える `Sim.probed` の長さ）
     pub rotation_steps: usize,
     pub imagine_names: Vec<String>,
@@ -672,6 +714,11 @@ pub struct Character {
 }
 
 impl Character {
+    /// `Rotation.action`
+    pub fn rotation_action(&self, index: usize) -> &Action {
+        let opening = self.rotation.len();
+        if index < opening { &self.rotation[index] } else { &self.rotation_cycle[(index - opening) % self.rotation_cycle.len()] }
+    }
     /// 装備しているスキルを名前で引く
     pub fn equipped_skill(&self, name: u32) -> Option<usize> {
         self.equipped.iter().copied().find(|&s| self.skills[s].d.name == name)
@@ -746,6 +793,9 @@ pub struct Sim<'a> {
 
     pub total_damage: f64,
     pub first_hit_time: Option<f64>,
+    /// 今の周が始まった時刻と、時間のかからない周が続いた数（`rotation._Laps`）
+    pub lap_started: Option<f64>,
+    pub empty_laps: usize,
     pub uses: Vec<f64>,
     pub probed: Option<Vec<bool>>,
     pub attack_count: u64,
@@ -783,7 +833,7 @@ impl<'a> Sim<'a> {
             activity: None, busy_until: 0.0, last_pressed: None, modifier_version: 0,
             target: ch.target.clone().map(TargetState::new),
             recasts: Vec::new(), recast_index: Default::default(), max_charge_bonus: Default::default(), recast_time: 0.0,
-            total_damage: 0.0, first_hit_time: None, uses: vec![0.0; ch.skills.len()], probed: None,
+            total_damage: 0.0, first_hit_time: None, lap_started: None, empty_laps: 0, uses: vec![0.0; ch.skills.len()], probed: None,
             attack_count: 0, skill_stats: None, shadow_acc: None, accumulate: false,
             events: BinaryHeap::new(), attack_pool: Vec::new(), periodic_pool: Vec::new(), seq: 0, real_events: 0, seed, streams: Vec::new(),
             stream_index: Default::default(), crit_streams: vec![None; ch.names.names.len()], st: St::default(), trace: None,
@@ -1093,6 +1143,7 @@ impl<'a> Sim<'a> {
         ctx.fs = f;
         ctx.crit_excess.clear();
         ctx.speed_to.clear();
+        ctx.primary_additions.clear();
 
         let finals = if ctx.view == NO_VIEW { &self.ch.final_ } else { &self.ch.shadows[ctx.view].final_ };
         for &m in finals { self.mod_final(m, ctx); }
@@ -1108,26 +1159,31 @@ impl<'a> Sim<'a> {
         }
 
         let f = &mut ctx.fs;
+        // StatCalculator._add_primary_rate
+        let add_primary = |f: &mut FinalStat, name: u8, value: f64| {
+            match name {
+                0 => f.crit += value, 1 => f.fast += value, 2 => f.luck += value, 3 => f.mastery += value,
+                _ => f.versatility += value,
+            }
+            if name == 1 {
+                let added = value * (job.fast_to_attack_speed + s.fast_to_attack_speed_up);
+                f.attack_speed += added;
+                f.general_attack_speed += added;
+                f.chant_speed += value * (job.fast_to_chant_speed + s.fast_to_chant_speed_up);
+            } else if name == 3 {
+                let bonus = job.mastery_element_bonus_rate * value;
+                if job.element == Elem::Fire { f.fire_element_bonus += bonus; }
+                else if job.element == Elem::Ice { f.ice_element_bonus += bonus; }
+            }
+        };
+        for &(name, value) in &ctx.primary_additions { add_primary(f, name, value); }
         if f.highest_primary_rate_bonus != 0.0 {
             let value = f.highest_primary_rate_bonus;
             // 会心は会心率に掛かる割合（crit_up）を掛けた後の値で比べる（FinalStat.highest_primary_name）
             let values = [f.crit * (1.0 + f.crit_up), f.fast, f.luck, f.mastery, f.versatility];
             let mut best = 0;
             for i in 1..5 { if values[i] > values[best] { best = i; } }
-            match best {
-                0 => f.crit += value, 1 => f.fast += value, 2 => f.luck += value, 3 => f.mastery += value,
-                _ => f.versatility += value,
-            }
-            if best == 1 {
-                let added = value * (job.fast_to_attack_speed + s.fast_to_attack_speed_up);
-                f.attack_speed += added;
-                f.general_attack_speed += added;
-                f.chant_speed += value * (job.fast_to_chant_speed + s.fast_to_chant_speed_up);
-            } else if best == 3 {
-                let bonus = job.mastery_element_bonus_rate * value;
-                if job.element == Elem::Fire { f.fire_element_bonus += bonus; }
-                else if job.element == Elem::Ice { f.ice_element_bonus += bonus; }
-            }
+            add_primary(f, best as u8, value);
         }
         // 攻撃速度に応じた効果は「最も高い率」の行き先が決まった後で（StatCalculator と同じ）
         for &(to, threshold, per) in &ctx.speed_to {
@@ -1241,7 +1297,13 @@ impl<'a> Sim<'a> {
         if dt <= 0.0 { return; }
         for i in 0..self.recasts.len() {
             if self.recasts[i].idle() { continue; }
-            let progress = dt * self.recast_rate(i);
+            let mut elapsed = dt;
+            if let Some(until) = self.recasts[i].held_until {
+                if now <= until { continue; }
+                elapsed = now - until;
+                self.recasts[i].held_until = None;
+            }
+            let progress = elapsed * self.recast_rate(i);
             self.recasts[i].recast_remaining -= progress;
             self.recover_charges(i, progress);
         }
@@ -1304,6 +1366,14 @@ impl<'a> Sim<'a> {
         s.recast_remaining = recast;
         if s.charge_remaining.is_none() { s.charge_remaining = Some(charge_time); }
     }
+    pub fn recast_hold(&mut self, skill: usize, until: Option<f64>) {
+        let i = self.recast_state(skill, self.time);
+        self.recasts[i].held_until = until;
+    }
+    pub fn recast_held(&mut self, skill: usize) -> bool {
+        let i = self.recast_state(skill, self.time);
+        self.recasts[i].held_until.is_some()
+    }
     pub fn grant_charge(&mut self, skill: usize) {
         let i = self.recast_state(skill, self.time);
         let maximum = self.max_charges(skill);
@@ -1316,6 +1386,7 @@ impl<'a> Sim<'a> {
         let cls = self.skills[skill].cls;
         let Some(&i) = self.recast_index.get(&cls) else { return };
         self.recast_advance(self.time);
+        if self.recasts[i].held_until.is_some() { return; }
         self.recasts[i].recast_remaining -= seconds;
         self.recover_charges(i, seconds);
     }
@@ -1464,7 +1535,7 @@ impl<'a> Sim<'a> {
         let (base_atk, refinement) = self.attack_and_refinement(stat);
         let mut damage = (base_atk + refinement + stat.atk_all_element + Self::element_atk(stat, element))
             * (stat.dmg_luck + ctx.fs.skill_dmg_luck);
-        damage *= 1.0 + stat.luck + stat.dmg_bonus;
+        damage *= 1.0 + stat.luck + stat.dmg_bonus + stat.lucky_dmg_bonus;
         damage *= 1.0 + 0.35 * stat.versatility;
         damage *= 1.0 + stat.all_element_bonus + Self::element_bonus(stat, element);
         damage *= 1.0 + self.amp(stat) + stat.lucky_amp;
@@ -1488,6 +1559,7 @@ impl<'a> Sim<'a> {
 
     /// luck_critical: None ならヒットの会心と同じ
     fn calc_damage(&self, ctx: &mut Ctx, attack: &Attack, critical: bool, lucky: bool, luck_critical: Option<bool>) -> f64 {
+        ctx.luck_part = 0.0;
         let skill = &self.skills[ctx.skill];
         let element = skill.d.element.unwrap_or(self.ch.job.element);
         let weight = skill.damage_weight;
@@ -1518,7 +1590,11 @@ impl<'a> Sim<'a> {
         damage *= stat.damage_multiplier;
         damage *= self.season_strength_multiplier(stat);
         damage *= self.season_defense_multiplier(stat);
-        if lucky { damage += self.luck_damage(ctx, luck_critical.unwrap_or(critical)); }
+        if lucky {
+            let luck = self.luck_damage(ctx, luck_critical.unwrap_or(critical));
+            damage += luck;
+            ctx.luck_part = luck * weight;
+        }
         damage * weight
     }
 
@@ -1540,20 +1616,23 @@ impl<'a> Sim<'a> {
             (false, true, Some(true), (luck_crit - both) * luck),
         ];
         let mut damage = 0.0;
+        let mut luck_part = 0.0;
         let mut first = true;
         for (c, l, lc, p) in patterns {
             if p == 0.0 { continue; }
             let x = self.calc_damage(ctx, attack, c, l, lc) * p;
             // Python の sum は整数の0から足す（0 + x は x と同じ）
             damage = if first { 0.0 + x } else { damage + x };
+            luck_part += ctx.luck_part * p;
             first = false;
         }
+        ctx.luck_part = luck_part;
         damage
     }
 
     fn calculate(&mut self, ctx: &mut Ctx, attack: &Attack) -> AttackResult {
         if let Some(flat) = self.skills[ctx.skill].flat_damage {
-            return AttackResult { damage: flat, critical: false, lucky: false, target_damages: None, target_indices: None };
+            return AttackResult { damage: flat, critical: false, lucky: false, luck_damage: 0.0, target_damages: None, target_indices: None };
         }
         let name = self.skills[ctx.skill].d.name;
         let (crit_stream, luck_stream) = match self.crit_streams[name as usize] {
@@ -1573,7 +1652,7 @@ impl<'a> Sim<'a> {
         let lucky = !stat.lucky_disabled && self.streams[luck_stream].random() < stat.luck;
 
         let damage = self.expected_value(ctx, attack);
-        AttackResult { damage, critical, lucky, target_damages: None, target_indices: None }
+        AttackResult { damage, critical, lucky, luck_damage: ctx.luck_part, target_damages: None, target_indices: None }
     }
 
     pub fn target_tag(&self, skill: usize) -> Tag {
@@ -1584,21 +1663,54 @@ impl<'a> Sim<'a> {
         s.d.tag
     }
 
+    /// 1体ぶんのダメージ `damage` を、当たる敵へ割り振って全員ぶんの合計に直す（`AttackResolver._distribute`。
+    /// `target.multi()` のときだけ呼ぶ）。`luck` は `damage` のうち減衰しない幸運の一撃の部分。返すのは敵ごとのダメージとその敵の番号。影の評価も同じ割り振りを使う
+    fn distribute(&self, ctx: &Ctx, attack: &Attack, damage: &mut f64, luck: f64) -> (Vec<f64>, Vec<usize>) {
+        let skill = ctx.skill;
+        let t = self.target.as_ref().unwrap();
+        let tag = self.target_tag(skill);
+        if self.skills[skill].flat_damage.is_some() && tag != Tag::Full {
+            return (vec![*damage], t.alive_indices().into_iter().take(1).collect());
+        }
+        let mut d = t.spread(*damage - luck, &self.skills[skill], Some(attack), tag);
+        if luck != 0.0 { for x in d.iter_mut() { *x += luck; } }
+        let mut ix = t.struck_indices(&self.skills[skill], Some(attack));
+        ix.truncate(d.len());
+        // 敵ごとに違う補正（gather_modifiers の順。上書きしているものだけ）
+        let region = 1.0 + ctx.fs.dmg_bonus + ctx.fs.skill_dmg_bonus;
+        if !ix.is_empty() && region > 0.0 && self.skills[skill].flat_damage.is_none() {
+            let list = self.hook_list(&self.ch.adjust, Some(skill), H_ADJUST);
+            let mut bonuses = vec![0.0; ix.len()];
+            for m in list { self.mod_adjust_target_bonuses(m, ctx, &mut bonuses, &ix); }
+            for (x, &bonus) in d.iter_mut().zip(&bonuses) {
+                if bonus != 0.0 { *x *= (region + bonus) / region; }
+            }
+        }
+        let mut total = 0.0;
+        for (i, x) in d.iter().enumerate() { total = if i == 0 { 0.0 + x } else { total + x }; }
+        *damage = total;
+        (d, ix)
+    }
+
     pub fn resolve_attack(&mut self, skill: usize, attack: Attack) {
         // 影のキャラクターの期待ダメージ（本来の解決より前の状態で。ステータスとダメージの式だけで状態を書き換えない）
+        // 複数の敵がいれば、実際のヒットと同じ割り振りで当たった敵ぜんぶの合計にする
+        let multi = self.target.as_ref().map_or(false, |t| t.multi());
         let shadow_values = if let Some(acc) = &self.shadow_acc {
             let flat = self.skills[skill].flat_damage;
             let mut values = Vec::with_capacity(self.ch.shadows.len());
             for k in 0..self.ch.shadows.len() {
-                values.push(match flat {
+                let mut sctx = Ctx::new(skill, Some(attack));
+                sctx.view = k;
+                let mut value = match flat {
                     Some(f) => f * acc.ratios[k],
                     None => {
-                        let mut sctx = Ctx::new(skill, Some(attack));
-                        sctx.view = k;
                         self.build_stat(&mut sctx);
                         self.expected_value(&mut sctx, &attack)
                     }
-                });
+                };
+                if multi { self.distribute(&sctx, &attack, &mut value, sctx.luck_part); }
+                values.push(value);
             }
             Some(values)
         } else { None };
@@ -1608,28 +1720,11 @@ impl<'a> Sim<'a> {
 
         let mut damages: Option<Vec<f64>> = None;
         let mut indices: Option<Vec<usize>> = None;
-        let multi = self.target.as_ref().map_or(false, |t| t.multi());
         if self.target.is_some() {
             if multi {
-                let tag = self.target_tag(skill);
-                if self.skills[skill].flat_damage.is_none() || tag == Tag::Full {
-                    let t = self.target.as_ref().unwrap();
-                    let mut d = t.spread(combat.damage, &self.skills[skill], Some(&attack), tag);
-                    let mut ix = t.struck_indices(&self.skills[skill], Some(&attack));
-                    ix.truncate(d.len());
-                    // 敵ごとに違う補正（gather_modifiers の順。上書きしているものだけ）
-                    let list = self.hook_list(&self.ch.adjust, Some(skill), H_ADJUST);
-                    for m in list { self.mod_adjust_target_damages(m, &ctx, &mut d, &ix); }
-                    let mut total = 0.0;
-                    for (i, x) in d.iter().enumerate() { total = if i == 0 { 0.0 + x } else { total + x }; }
-                    combat.damage = total;
-                    damages = Some(d);
-                    indices = Some(ix);
-                } else {
-                    let t = self.target.as_ref().unwrap();
-                    damages = Some(vec![combat.damage]);
-                    indices = Some(t.alive_indices().into_iter().take(1).collect());
-                }
+                let (d, ix) = self.distribute(&ctx, &attack, &mut combat.damage, combat.luck_damage);
+                damages = Some(d);
+                indices = Some(ix);
                 combat.target_damages = damages.clone();
                 combat.target_indices = indices.clone();
             } else {
@@ -1813,6 +1908,8 @@ impl<'a> Sim<'a> {
                     if self.skills[skill].d.self_use_block { return; }
                     self.cancel_activity();
                     return;
+                } else if self.channel_blocks(skill) {
+                    return;
                 } else {
                     interrupts = true;
                 }
@@ -1972,12 +2069,60 @@ impl<'a> Sim<'a> {
         }
     }
 
+    /// `event.channel_blocks`: 実行中の継続を `skill` では中止できない（アクススパイラル）
+    fn channel_blocks(&mut self, skill: usize) -> bool {
+        let Some(a) = self.activity else { return false };
+        let act = self.activities[a];
+        act.kind == ActivityKind::Channel
+            && matches!(self.skills[act.skill].beh, SBeh::AxeSpiral)
+            && self.skills[act.skill].cls != self.skills[skill].cls
+            && !self.skill_cancelable_by(act.skill, a, skill)
+    }
+
+    /// `Action.blocked_by_channel`
+    fn blocked_by_channel(&mut self, action: &Action) -> bool {
+        match action {
+            Action::SkillUse { skill, interrupt, .. } => !*interrupt && self.channel_blocks(*skill),
+            Action::When { cond, action } => self.blocked_by_channel(action) && self.test(cond),
+            _ => false,
+        }
+    }
+
+    /// 戦闘を打ち切る時刻（`Simulator.deadline`）。最初のヒットから数えるのにまだヒットが無ければ None
+    fn deadline(&self) -> Option<f64> {
+        if !self.ch.clock_from_first_hit { return Some(self.ch.duration); }
+        self.first_hit_time.map(|first| first + self.ch.duration)
+    }
+
+    /// `Simulator.battle_continues`（書き出したビルドには必ず戦闘時間がある）
+    fn battle_continues(&self) -> bool {
+        self.deadline().is_some() || self.time <= self.ch.duration
+    }
+
+    /// `Rotation.schedule_step`: `index` 番目の手へ進む（周回は打ち切る時刻まで繰り返す。手が尽きていれば何もしない）
+    fn schedule_rotation_step(&mut self, index: usize, time: f64) {
+        let (opening, cycle) = (self.ch.rotation.len(), self.ch.rotation_cycle.len());
+        let mut time = time;
+        if index >= opening {
+            if cycle == 0 { return; }
+            let done = index - opening;
+            if done / cycle >= CYCLE_REPEATS && !self.battle_continues() { return; }
+            if done % cycle == 0 {
+                self.empty_laps = if self.lap_started == Some(time) { self.empty_laps + 1 } else { 0 };
+                if self.empty_laps >= EMPTY_LAP_LIMIT { time += EMPTY_LAP_POLL; }
+                self.lap_started = Some(time);
+            }
+        }
+        let mut ev = Event::new(time, EvType::RotationStep);
+        ev.index = index;
+        self.schedule(ev);
+    }
+
     fn rotation_step(&mut self, e: &Event) {
-        let actions = &self.ch.rotation;
+        let ch = self.ch;
         let mut index = e.index;
         loop {
-            if index >= actions.len() { return; }
-            let Action::Guard { cond, count, waits_for_idle } = &actions[index] else { break };
+            let Action::Guard { cond, count, waits_for_idle } = ch.rotation_action(index) else { break };
             if *waits_for_idle && self.busy_until > self.time + EPS {
                 let mut ev = Event::new(self.busy_until, EvType::RotationStep);
                 ev.index = index;
@@ -1988,15 +2133,10 @@ impl<'a> Sim<'a> {
                 index += 1;
                 continue;
             }
-            let skipped = index + 1 + count;
-            if skipped < actions.len() {
-                let mut ev = Event::new(self.time, EvType::RotationStep);
-                ev.index = skipped;
-                self.schedule(ev);
-            }
+            self.schedule_rotation_step(index + 1 + count, self.time);
             return;
         }
-        let action = &actions[index];
+        let action = ch.rotation_action(index);
         if let Action::WaitUntil { cond, timeout, poll } = action {
             let since = match e.since { Some(s) if index == e.index => s, _ => self.time };
             let waited = self.time - since;
@@ -2015,13 +2155,15 @@ impl<'a> Sim<'a> {
             self.schedule(ev);
             return;
         }
-        let next_time = self.schedule_action(action, self.time);
-        let next_index = index + 1;
-        if next_index < actions.len() {
-            let mut ev = Event::new(next_time, EvType::RotationStep);
-            ev.index = next_index;
+        if self.blocked_by_channel(action) {
+            // 中止できない継続（アクススパイラルの回転中のイマジンなど）が終わるまで待つ
+            let mut ev = Event::new(self.time + CHANNEL_POLL, EvType::RotationStep);
+            ev.index = index;
             self.schedule(ev);
+            return;
         }
+        let next_time = self.schedule_action(action, self.time);
+        self.schedule_rotation_step(index + 1, next_time);
     }
 
     fn buff_expire(&mut self, e: &Event) { self.remove_buff(e.active as usize); }
@@ -2069,19 +2211,12 @@ impl<'a> Sim<'a> {
         // 戦闘の条件の開始状態（Python では Simulator を作った後・ローテーションの前に setup が呼ぶ）
         if self.ch.start_formless_rank > 0.0 { self.set_start_rank(self.ch.start_formless_rank); }
         // ローテーション
-        if !self.ch.rotation.is_empty() {
-            let ev = Event::new(self.time, EvType::RotationStep);
-            self.schedule(ev);
-        }
+        self.schedule_rotation_step(0, self.time);
     }
 
     pub fn run(&mut self) {
-        let until = self.ch.duration;
         while let Some(top) = self.events.peek() {
-            let deadline = if self.ch.clock_from_first_hit {
-                match self.first_hit_time { None => INF, Some(f) => f + until }
-            } else { until };
-            if top.time > deadline { break; }
+            if top.time > self.deadline().unwrap_or(INF) { break; }
             let e = self.events.pop().unwrap();
             if e.etype != EvType::BuffExpire && e.etype != EvType::Periodic { self.real_events -= 1; }
             self.time += e.time - self.time;

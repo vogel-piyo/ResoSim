@@ -22,6 +22,7 @@ const FLARE_BURST_COOLDOWN: f64 = 1.5;
 const FLARE_BURST_FRAME_ENERGY: f64 = 10.0;
 // オートアシスト（`scenarios/formless_auto_assist.py`）
 const AUTO_POLL: f64 = 0.05;
+const AUTO_JITTER: f64 = 0.05;
 const K_CRIMSON: usize = 0;
 const K_SPECIAL: usize = 2;
 const K_SPIRAL: usize = 5;
@@ -110,7 +111,6 @@ pub struct FormlessSt {
     pub blow_deadline: f64,
     pub pact_armed: bool,
     pub pact_applied: FxMap<u32, f64>,
-    pub axe_hits: f64,
     pub combo_hits: f64,
     pub oni_stacks: f64,
     pub oni_expire: f64,
@@ -131,7 +131,7 @@ impl Default for FormlessSt {
         FormlessSt {
             rank_last: None, primed: false, had_rank: false, ever_gained: false, rank_gains: 0.0,
             blow_armed: false, blow_armed_until: f64::INFINITY, blow_deadline: f64::NEG_INFINITY, pact_armed: false, pact_applied: FxMap::default(),
-            axe_hits: 0.0, combo_hits: 0.0, oni_stacks: 0.0, oni_expire: f64::NEG_INFINITY, oni_ticking: false,
+            combo_hits: 0.0, oni_stacks: 0.0, oni_expire: f64::NEG_INFINITY, oni_ticking: false,
             kyouen_stacks: 0.0, kyouen_expire: f64::NEG_INFINITY, kyouen_cooldown: f64::NEG_INFINITY,
             gear_extended: 0.0, s4_pending: 0.0, s4_waiting: false, auto: None, auto_running: false,
         }
@@ -141,7 +141,7 @@ impl Default for FormlessSt {
 impl<'a> Sim<'a> {
     fn fx(&self) -> &FormlessConsts { &self.ch.content.fx }
 
-    fn base_of(&self, name: u32) -> u32 { self.fx().base_name.get(name as usize).copied().unwrap_or(name) }
+    pub fn base_of(&self, name: u32) -> u32 { self.fx().base_name.get(name as usize).copied().unwrap_or(name) }
     fn rank_name_of(&self, name: u32) -> u32 { self.fx().rank_name.get(name as usize).copied().unwrap_or(name) }
     fn in_rank_recast(&self, name: u32) -> bool {
         let b = self.base_of(name);
@@ -201,6 +201,7 @@ impl<'a> Sim<'a> {
             B::EruptionFlame => if eruption { ctx.fs.fire_element_bonus += 0.05 },
             B::EruptionCombo => if eruption { ctx.fs.skill_dmg_bonus += 0.02 * self.formless_rank() },
             B::EruptionLucky => if eruption { ctx.fs.luck += 0.08 },
+            B::FormlessLuckySoul { per_rank } => ctx.fs.lucky_dmg_bonus += per_rank * self.formless_rank(),
             B::FormlessKyoshokuTwoPiece => {
                 if !self.st.formless.ever_gained { return; }
                 let s = &ctx.ws;
@@ -261,9 +262,7 @@ impl<'a> Sim<'a> {
             }
             B::DoubleInferno => {
                 if name != n.axe_spiral { return; }
-                self.st.formless.axe_hits += 1.0;
-                let hit = self.st.formless.axe_hits as i64;
-                if hit % 2 == 1 { self.apply_oni_bi(3); }
+                self.apply_oni_bi(3);
                 if self.formless_rank() >= RANK_S { self.add_kyouen(1.0); }
             }
             B::Inferno => {
@@ -389,7 +388,6 @@ impl<'a> Sim<'a> {
                     self.refresh_buff(e, 8.0);
                 }
             }
-            B::DoubleInferno => if name == n.axe_spiral { self.st.formless.axe_hits = 0.0 },
             B::BurnAcceleration => if name == n.burning_gear { self.st.formless.gear_extended = 0.0 },
             B::FormlessEndingFlame => {
                 if stype != SkillType::Ultimate { return; }
@@ -461,9 +459,8 @@ impl<'a> Sim<'a> {
                 let mut longest_remaining = 0.0;
                 for name in [n.twin_rush, n.wrath_axe, n.axe_spiral] {
                     let Some(skill) = self.ch.equipped_skill(name) else { continue };
-                    let a = self.displayed_remaining(skill);
-                    let b = self.displayed_charge_remaining(skill);
-                    let remaining = pmax(a, b);
+                    if self.recast_held(skill) { continue; }
+                    let remaining = self.displayed_remaining(skill);
                     if remaining > longest_remaining { longest = Some(skill); longest_remaining = remaining; }
                 }
                 if let Some(s) = longest { self.recast_reduce(s, 1.5); }
@@ -532,20 +529,17 @@ impl<'a> Sim<'a> {
 
     pub fn apply_oni_bi(&mut self, stacks: usize) {
         if self.time >= self.st.formless.oni_expire { self.st.formless.oni_stacks = 0.0; }
-        for _ in 0..stacks {
-            if self.st.formless.oni_stacks >= ONI_BI_MAX_STACKS { self.oni_bi(1.0); } else { self.st.formless.oni_stacks += 1.0; }
-        }
+        self.st.formless.oni_stacks = pmin(ONI_BI_MAX_STACKS, self.st.formless.oni_stacks + stacks as f64);
+        if self.st.formless.oni_stacks >= ONI_BI_MAX_STACKS { self.oni_bi(1.0); }
         self.st.formless.oni_expire = self.time + ONI_BI_DURATION;
         if !self.st.formless.oni_ticking {
             self.st.formless.oni_ticking = true;
-            self.schedule_oni_bi_tick();
+            self.oni_bi_tick();
         }
         let hooks = self.fx().oni_applied_hooks.clone();
         for h in hooks {
             if let B::FlareBurstInferno = self.mods[h].beh {
-                for _ in 0..stacks {
-                    if self.roll_chance(0.30, "formless_flare_burst_inferno") != 0 { self.add_kyouen(1.0); }
-                }
+                if self.roll_chance(0.30, "formless_flare_burst_inferno") != 0 { self.add_kyouen(1.0); }
             }
         }
     }
@@ -557,7 +551,7 @@ impl<'a> Sim<'a> {
 
     pub fn oni_bi_tick(&mut self) -> bool {
         let st = &self.st.formless;
-        if self.time > st.oni_expire + 1e-9 || st.oni_stacks <= 0.0 {
+        if self.time >= st.oni_expire - 1e-9 || st.oni_stacks <= 0.0 {
             self.st.formless.oni_ticking = false;
             self.st.formless.oni_stacks = 0.0;
             return false;
@@ -602,6 +596,16 @@ impl<'a> Sim<'a> {
     }
 
     // ---------------------------------------------------------------- スキル
+    /// `FlareBurst.adjust_target_bonuses`: 鬼火が付いているのは主対象だけなので、ほかの敵からは上乗せを引く
+    pub fn flare_burst_adjust(&self, s: usize, bonuses: &mut [f64], indices: &[usize]) {
+        let SBeh::FlareBurst { damage_up } = self.skills[s].beh else { return };
+        let Some(target) = &self.target else { return };
+        let lead = target.alive_indices()[0];
+        for (position, &index) in indices.iter().enumerate() {
+            if index != lead { bonuses[position] -= damage_up; }
+        }
+    }
+
     pub fn fx_skill_final(&self, s: usize, ctx: &mut Ctx) {
         if ctx.skill != s { return; }
         match self.skills[s].beh {
@@ -726,17 +730,32 @@ impl<'a> Sim<'a> {
         if self.fill_usable(s) { Some(AutoPick::Skill(s)) } else { None }
     }
 
+    /// `_axe_spiral_waits`: リキャストは明けているのにスタミナが足りない（この間は通常攻撃を押さない）
+    fn auto_axe_spiral_waits(&mut self, skills: &AutoAssistSkills) -> bool {
+        match skills[K_SPIRAL] {
+            Some(s) => self.recast_ready(s) && !self.skill_can_use(s),
+            None => false,
+        }
+    }
+
     /// `_candidate`
-    fn auto_candidate(&mut self, skills: &AutoAssistSkills, below: Option<usize>) -> Option<AutoPick> {
+    fn auto_candidate(&mut self, skills: &AutoAssistSkills, stopping: Option<usize>) -> Option<AutoPick> {
         let rank_s = self.formless_rank() >= RANK_S;
         let order: &[usize] = if rank_s { &AUTO_S } else { &AUTO_BELOW_S };
-        let order = match below { Some(b) => &order[..order.iter().position(|&k| k == b).unwrap()], None => order };
+        let order = match stopping { Some(K_BASIC) => &order[..order.iter().position(|&k| k == K_BASIC).unwrap()], _ => order };
         for &key in order {
             let Some(s) = skills[key] else {
                 // 有効でも装備していないものは飛ばす（クリムゾンブロウは有効なら必ずスパイラルブロウがある）
                 continue;
             };
-            if let Some(pick) = self.auto_choice(key, Some(s)) { return Some(pick); }
+            if key == K_SPIRAL && stopping != Some(K_SPIRAL) && self.auto_axe_spiral_waits(skills) { return None; }
+            if let Some(pick) = self.auto_choice(key, Some(s)) {
+                if stopping == Some(K_SPIRAL) {
+                    let a = self.activity.unwrap();
+                    if !self.skill_cancelable_by(self.activities[a].skill, a, pick.check()) { continue; }
+                }
+                return Some(pick);
+            }
         }
         None
     }
@@ -765,13 +784,21 @@ impl<'a> Sim<'a> {
         self.auto_candidate(skills, None)
     }
 
-    /// `_next_check`
-    fn auto_next_check(&self) -> f64 {
+    /// `_next_check`（`_next_opportunity` ＋ `_jitter`）
+    fn auto_next_check(&mut self) -> f64 {
+        let time = self.auto_next_opportunity();
+        let jitter = if self.accumulate { AUTO_JITTER / 2.0 } else { self.random("auto_assist") * AUTO_JITTER };
+        time + jitter
+    }
+
+    /// `_next_opportunity`
+    fn auto_next_opportunity(&self) -> f64 {
         let now = self.time;
         if self.busy_until > now + EPS {
             if self.auto_interruptible().is_some() { return pmin(now + AUTO_POLL, self.busy_until); }
             return self.busy_until;
         }
+        if let Some(t) = self.st.axe_recovery_until { if t > now + EPS { return pmin(now + AUTO_POLL, t); } }
         now + AUTO_POLL
     }
 

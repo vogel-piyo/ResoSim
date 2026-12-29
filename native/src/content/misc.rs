@@ -205,11 +205,18 @@ impl<'a> Sim<'a> {
             B::SpecialDamageBoost { v } => if self.stype(ctx) == SkillType::Special { ctx.fs.skill_element_bonus += v },
             B::EliteStrike { v } => if self.target_is_elite() { ctx.fs.dmg_bonus += v },
             B::KiwamiHpWave { amount, .. } => {
-                if self.cc().hp_always_changing && *amount != 0.0 { ctx.fs.highest_primary_rate_bonus += amount; }
+                if self.cc().hp_always_changing && *amount != 0.0 && !self.st.hp_wave_measuring {
+                    match self.st.hp_wave_target {
+                        None => ctx.fs.highest_primary_rate_bonus += amount,
+                        Some(t) => ctx.primary_additions.push((t, *amount)),
+                    }
+                }
             }
             B::SixthSenseX1 { .. } => {
                 if self.sname(ctx) == n.eruption {
-                    ctx.fs.crit = pmax(ctx.fs.crit, 1.0);
+                    let before = ctx.fs.crit;
+                    ctx.fs.crit = pmax(before, 1.0);
+                    ctx.fs.lucky_crit -= ctx.fs.crit - before; // 幸運の一撃の会心率は変えない
                 }
             }
             B::SixthSenseX4 { final_dmg, .. } => {
@@ -238,7 +245,7 @@ impl<'a> Sim<'a> {
                 };
                 if matched { ctx.fs.dmg_genmou += value; }
             }
-            B::Weaken { v } => if self.st.weaken != 0.0 { ctx.fs.dmg_genmou += v },
+            B::Weaken { v } => if self.time < self.st.weaken { ctx.fs.dmg_genmou += v },
             B::ImagineManifestCore => self.manifest_final(ctx),
             B::Inspiration => self.inspiration_final(ctx),
             B::MeritMarksCore => self.merit_final(ctx),
@@ -319,8 +326,8 @@ impl<'a> Sim<'a> {
         }
     }
 
-    pub fn ts_adjust(&self, ctx: &Ctx, damages: &mut [f64], indices: &[usize]) {
-        if indices.is_empty() || self.skills[ctx.skill].flat_damage.is_some() || self.skills[ctx.skill].d.by_summon { return; }
+    pub fn ts_adjust(&self, ctx: &Ctx, bonuses: &mut [f64], indices: &[usize]) {
+        if self.skills[ctx.skill].d.by_summon { return; }
         let sp_cls = self.cc().c.special_hit_stack;
         let stacks: Vec<(Option<usize>, f64)> = self.actives.iter().filter_map(|&a| {
             let m = &self.mods[self.active_pool[a].modifier];
@@ -329,9 +336,6 @@ impl<'a> Sim<'a> {
         }).collect();
         if stacks.is_empty() || stacks.iter().all(|s| s.0.is_none()) { return; }
         let Some(target) = &self.target else { return };
-        let stat = &ctx.fs;
-        let region = 1.0 + stat.dmg_bonus + stat.skill_dmg_bonus;
-        if region <= 0.0 { return; }
         let sc = self.cc().special;
         let bonus = |index: usize| {
             let up = sc.damage_up_at(target.ratio_of(index));
@@ -347,9 +351,21 @@ impl<'a> Sim<'a> {
         };
         let lead = bonus(target.alive_indices()[0]);
         for (position, &index) in indices.iter().enumerate() {
-            let own = bonus(index);
-            if own != lead { damages[position] *= (region - lead + own) / region; }
+            bonuses[position] += bonus(index) - lead;
         }
+    }
+
+    /// `KiwamiDamageAmp.adjust_target_bonuses`
+    pub fn damage_amp_adjust(&self, bonuses: &mut [f64], indices: &[usize]) {
+        let stacks: Vec<(usize, f64)> = self.actives.iter().filter_map(|&a| {
+            let m = &self.mods[self.active_pool[a].modifier];
+            match m.beh { B::DamageAmpStack { amount, target: Some(i) } => Some((i, amount * m.stacks)), _ => None }
+        }).collect();
+        if stacks.is_empty() { return; }
+        let Some(target) = &self.target else { return };
+        let get = |index: usize| stacks.iter().find(|s| s.0 == index).map_or(0.0, |s| s.1);
+        let lead = get(target.alive_indices()[0]);
+        for (position, &index) in indices.iter().enumerate() { bonuses[position] += get(index) - lead; }
     }
 
     // ---------------------------------------------------------------- modify_active_raw / final
@@ -357,8 +373,8 @@ impl<'a> Sim<'a> {
         let entry = &self.mods[m];
         match &entry.beh {
             B::StarfireStack { atk } => ctx.ws.atk_fire_element += atk * entry.stacks,
-            B::IgnitionBuff { .. } => {
-                ctx.ws.crit_raw += 1040.0;
+            B::IgnitionBuff { crit_raw, .. } => {
+                ctx.ws.crit_raw += crit_raw;
                 ctx.ws.frame_energy_up += self.cc().ignition_frame_energy_up;
             }
             B::IgnitionLead => ctx.ws.frame_energy_up += self.cc().ignition_frame_energy_up,
@@ -393,7 +409,7 @@ impl<'a> Sim<'a> {
             B::RagingFlameEdge1Stack { crit } => ctx.fs.crit_up += crit * entry.stacks,
             B::EndingFlameBuff { v } => ctx.fs.fire_element_bonus += v,
             B::CrossRushBuff { up } => if self.sname(ctx) == n.burning_rush || matches!(self.skills[ctx.skill].beh, SBeh::FinalStrike { .. }) { ctx.fs.skill_dmg_bonus += up },
-            B::IgnitionBuff { .. } => ctx.fs.crit += 0.196,
+            B::IgnitionBuff { crit, .. } => ctx.fs.crit += crit,
             B::GearBuff { recast_speed, .. } => {
                 let st = self.stype(ctx);
                 if !matches!(st, SkillType::None | SkillType::Imagine | SkillType::Other) || self.is_other_not_role(ctx) {
@@ -404,8 +420,14 @@ impl<'a> Sim<'a> {
             B::ImagineBuff { imagine, strength, counts, .. } => self.apply_active(*imagine, ctx, *strength, false, *counts),
             B::GoblinBuff { imagine, strength } => self.goblin_buff(*imagine, *strength, entry.cls, ctx, false),
             B::LoloraBase { imagine, strength } => self.lolora_base_final(*imagine, *strength, ctx),
-            B::DamageAmpStack { amount } => ctx.fs.dmg_bonus += amount * entry.stacks,
-            B::HpWaveStack { amount } => ctx.fs.highest_primary_rate_bonus += amount,
+            B::DamageAmpStack { amount, target } => {
+                if let (Some(index), Some(t)) = (target, &self.target) {
+                    let lead = if t.alive_count() > 0 { t.alive_indices()[0] } else { 0 };
+                    if *index != lead { return; }
+                }
+                ctx.fs.dmg_bonus += amount * entry.stacks;
+            }
+            B::HpWaveStack { amount, target } => ctx.primary_additions.push((*target, *amount)),
             B::LingeringBuff => if self.stype(ctx) == SkillType::Mastery { ctx.fs.dmg_genmou += self.cc().lingering.1 },
             B::GaleBuff => ctx.fs.dmg_genmou += self.cc().gale.1,
             B::SpecialistBuff { count } => {
@@ -509,7 +531,7 @@ impl<'a> Sim<'a> {
                 let found = self.actives.iter().copied().find(|&a| self.is_a(self.mods[self.active_pool[a].modifier].cls, ib));
                 let Some(a) = found else { return };
                 let bm = self.active_pool[a].modifier;
-                let (mut hits, extended) = match self.mods[bm].beh { B::IgnitionBuff { rush_hits, extended } => (rush_hits, extended), _ => (0.0, 0.0) };
+                let (mut hits, extended) = match self.mods[bm].beh { B::IgnitionBuff { rush_hits, extended, .. } => (rush_hits, extended), _ => (0.0, 0.0) };
                 hits += weight;
                 let mut added = 0.0;
                 while hits >= per_hits && extended + added < max_ext - 1e-9 {
@@ -584,13 +606,24 @@ impl<'a> Sim<'a> {
             B::KiwamiDamageAmp { amount, chance, duration, cap } => {
                 if amount == 0.0 { return; }
                 let p = chance * self.skills[ctx.skill].damage_weight;
-                let count = if p <= 0.0 { 0.0 }
-                    else if self.accumulate { self.take_progress("_kiwami_damage_amp", p, 1.0) as f64 }
-                    else if self.random_slot(2, "_kiwami_damage_amp") < p { 1.0 } else { 0.0 };
                 let cls = self.cc().c.damage_amp_stack;
-                self.add_stacks(cls, |_| true,
-                                |k| ModEntry { beh: B::DamageAmpStack { amount }, cls, hooks: H_AFINAL, affects_recast_speed: false, stacks: k },
-                                count, cap, duration);
+                let targets: Vec<Option<usize>> = match (&result.target_damages, &result.target_indices) {
+                    (Some(_), Some(ix)) => ix.iter().map(|&i| Some(i)).collect(),
+                    _ => vec![None],
+                };
+                for target in targets {
+                    let count = if p <= 0.0 { 0.0 }
+                        else if self.accumulate {
+                            match target {
+                                None => self.take_progress("_kiwami_damage_amp", p, 1.0) as f64,
+                                Some(i) => self.take_progress(&format!("_kiwami_damage_amp_{i}"), p, 1.0) as f64,
+                            }
+                        }
+                        else if self.random_slot(2, "_kiwami_damage_amp") < p { 1.0 } else { 0.0 };
+                    self.add_stacks(cls, |e| matches!(e.beh, B::DamageAmpStack { target: t, .. } if t == target),
+                                    |k| ModEntry { beh: B::DamageAmpStack { amount, target }, cls, hooks: H_AFINAL, affects_recast_speed: false, stacks: k },
+                                    count, cap, duration);
+                }
             }
             B::BattleWillCore => self.battle_will_hit(ctx),
             B::ImagineBuff { imagine, .. } => {
@@ -604,6 +637,7 @@ impl<'a> Sim<'a> {
             B::ImagineManifestCore => self.manifest_hit(ctx),
             B::StackingBurstCore => self.stacking_hit(ctx),
             B::ElementSymphonyCore => self.symphony_hit(),
+            B::KiwamiHpWave { amount, duration } => self.hp_wave_retarget(amount, duration),
             _ => self.fx_hit(m, ctx, result),
         }
     }
@@ -640,6 +674,9 @@ impl<'a> Sim<'a> {
             None => vec![None],
         };
         if struck.is_empty() { return; }
+        // `capped_stage_chances`: 合計が1を超えるときは比例で縮める
+        let total = chances[0] + chances[1] + chances[2];
+        let chances = if total <= 1.0 { chances } else { [chances[0] / total, chances[1] / total, chances[2] / total] };
         if self.accumulate {
             // 期待値の1本道: 抽選せず、期待段数を damage_weight に載せた1発を当たった全員に当てる
             let cls = self.cc().c.eruption;
@@ -756,6 +793,7 @@ impl<'a> Sim<'a> {
             B::DreamArrowRainCore { icd, max, reset, special } => self.dream_arrow_rain(skill, icd, max, reset, special),
             B::ImagineManifestCore => self.manifest_cast(skill),
             B::ElementSymphonyCore => self.symphony_cast(skill),
+            B::KiwamiHpWave { amount, duration } => self.hp_wave_retarget(amount, duration),
             _ => self.fx_cast(m, skill),
         }
     }
@@ -857,8 +895,26 @@ impl<'a> Sim<'a> {
         if self.cc().hp_always_changing || amount == 0.0 { return; }
         let cls = self.cc().c.hp_wave_stack;
         if self.count_active(cls) != 0.0 { return; }
-        let e = self.buff(B::HpWaveStack { amount }, cls, H_AFINAL);
+        let target = highest_rate(&self.primary_rates().0);
+        let e = self.buff(B::HpWaveStack { amount, target }, cls, H_AFINAL);
         self.add_buff(e, duration);
+    }
+
+    /// `battle_helpers.primary_rates`（2つめは `crit_up`）
+    pub fn primary_rates(&self) -> ([f64; 5], f64) {
+        let f = self.final_stat(0);
+        ([f.crit, f.fast, f.luck, f.mastery, f.versatility], f.crit_up)
+    }
+
+    /// `KiwamiHpWave._retarget`
+    fn hp_wave_retarget(&mut self, amount: f64, duration: f64) {
+        if !self.cc().hp_always_changing || amount == 0.0 { return; }
+        if self.st.hp_wave_target.is_some() && self.time < self.st.hp_wave_until { return; }
+        self.st.hp_wave_measuring = true;
+        let rates = self.primary_rates().0;
+        self.st.hp_wave_measuring = false;
+        self.st.hp_wave_target = Some(highest_rate(&rates));
+        self.st.hp_wave_until = self.time + duration;
     }
 
     pub fn battle_start_hook(&mut self, m: usize) {
@@ -925,4 +981,11 @@ impl<'a> Sim<'a> {
         }
         true
     }
+}
+
+/// `battle_helpers.highest_rate`
+pub fn highest_rate(rates: &[f64; 5]) -> u8 {
+    let mut best = 0;
+    for i in 1..5 { if rates[i] > rates[best] { best = i; } }
+    best as u8
 }

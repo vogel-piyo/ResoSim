@@ -16,6 +16,7 @@ from game_data.equipment.equipment import Equipment, make_equipment
 from game_data.equipment.equipment_set import EquipmentSet
 from game_data.imprints.imprint import ATTRIBUTE, CLASS, parse_imprint
 from game_data.modules.module import Module, ModuleLinkBonus
+from game_data.skills.skill_grades import GradedSkill, check_rank
 
 
 class CharacterBuilder:
@@ -28,6 +29,8 @@ class CharacterBuilder:
         self._stat_conversion = job.season.stat_conversion
 
         self._skill_slots: list[EquippedSkillSlot] = []
+        # スキルのランク・レベル（名前 → (ランク, レベル)。装備とは別に持つ。`skills/skill_grades.py`）
+        self._skill_ranks = {}
         self._module_slots = []
 
         self._factor_pattern  = pattern
@@ -68,6 +71,7 @@ class CharacterBuilder:
         """スキルを装備する。名前（str）・クラス・インスタンスのいずれでも指定できる。
 
         イマジンは凸（0〜5。省略すると5凸）を `refine` か `"muku_boss:3"` の形で渡せる。
+        ランクを持つスキルなら同じ書き方でランク（`skill_rank` のランクだけの書き方）。
         `kwargs` はインスタンス化するときにそのまま渡る（嵐のキングゴブリンの `plains`）。
         """
         spec, spec_refine = split_refine(spec)
@@ -89,6 +93,22 @@ class CharacterBuilder:
             f"available: {available_names(self.job.available_skills)}"
         )
 
+
+    def skill_rank(self, name, grade=None, level=None):
+        """スキルのランク（G0〜G6）・レベル（Lv1〜30）を決める。省略した方は変えない（既定は G6・Lv30）。
+
+            builder.skill_rank("burning_rush", 4, 25)
+
+        キャラクターが持つ性質なので、装備していないスキルに書いてもよい（装備したときに効く）。
+        """
+        cls = next((c for c in self.job.available_skills if c.name == name and issubclass(c, GradedSkill)), None)
+        if cls is None:
+            raise ValueError(f"{name}: ランク・レベルを持つスキルではない（{self.job.name}）")
+        old = self._skill_ranks.get(name, (None, None))
+        self._skill_ranks[name] = (old[0] if grade is None else grade, old[1] if level is None else level)
+        check_rank(name, *(d if v is None else v for v, d in zip(
+            self._skill_ranks[name], (cls.DEFAULT_GRADE, cls.DEFAULT_LEVEL))))
+        return self
 
     def ability(self, *node_ids: str):
         """アビリティノードを選択する（複数まとめて渡せる。渡した順に検証される）。"""
@@ -317,21 +337,27 @@ class CharacterBuilder:
                 f"映痕が因子の回路に収まらない: ステータスタイプ{attributes}・クラスタイプ{classes}"
                 f"（回路は ステータスタイプのみ{attribute_only}・クラスタイプのみ{class_only}・ステータス/クラスタイプ{either}）"
             )
-        imprints = []
-        seen = set()
-        for imprint in self._imprints:
-            # build() を2回呼んでも同じ結果になるよう、着けたものは書き換えずに写す
-            copy = parse_imprint((imprint.effect.name, imprint.value))
-            if copy.effect.kind == "conversion":
-                copy.inactive = copy.effect.name in seen
-                seen.add(copy.effect.name)
-            imprints.append(copy)
+        # build() を2回呼んでも同じ結果になるよう、着けたものは書き換えずに写す
+        imprints = [parse_imprint((imprint.effect.name, imprint.value)) for imprint in self._imprints]
+        # 進化ステータス±は、同じ効果のうち値の一番大きい1つだけが有効
+        best = {}
+        for imprint in imprints:
+            if imprint.effect.kind != "conversion":
+                continue
+            other = best.get(imprint.effect.name)
+            if other is None or imprint.value > other.value:
+                best[imprint.effect.name] = imprint
+        for imprint in imprints:
+            imprint.inactive = imprint.effect.kind == "conversion" and best[imprint.effect.name] is not imprint
         return tuple(imprints)
 
     def build(self):
         skills = []
         for slot in self._skill_slots:
-            skills.extend(slot.items)
+            skills.extend(
+                type(skill).at_rank(*self._skill_ranks[skill.name])() if skill.name in self._skill_ranks else skill
+                for skill in slot.items
+            )
 
         # 装備由来のステータスをここで畳み込む。渡された CharacterStat は書き換えず、
         # 新しいインスタンスが返る（BASE_STAT のような共有インスタンスを壊さない）。

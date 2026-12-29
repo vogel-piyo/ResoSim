@@ -14,7 +14,7 @@ pub struct Pat {
     // 幻滅の崩壊
     pub ic_recast: f64, pub ic_ratio: f64, pub precise: (f64, f64), pub swift: (f64, f64), pub fortunate: (f64, f64),
     pub violent_cap: f64, pub chain: (f64, f64), pub quick: (f64, f64), pub charged: (f64, f64), pub erosion: (f64, f64),
-    pub weaken: f64, pub gap: f64, pub ends: f64, pub final_collapse: f64,
+    pub weaken_duration: f64, pub gap: f64, pub ends: f64, pub final_collapse: f64,
     // イマジン顕現
     pub im_element: f64, pub im_non_imagine: f64, pub ordinary: f64, pub chain_link: (f64, f64, f64),
     pub cycle: (f64, f64, f64), pub harmony: f64, pub refine: f64, pub overflow: (f64, f64, f64), pub burst: (f64, f64, f64),
@@ -50,7 +50,13 @@ pub struct SymphonyState {
     pub echo_chance: f64,
     pub three_since: Option<f64>,
     pub perfect_until: Option<f64>,
-    pub last_non_basic: Option<u8>,
+    /// 直前に押した通常攻撃以外のスキル（`base_skill_name`）
+    pub last_non_basic: Option<u32>,
+    /// 「最も高い1つ」の行き先（`element_symphony._retarget`。0=会心 1=ファスト 2=幸運 3=器用さ 4=万能）
+    pub target: Option<u8>,
+    pub target_amount: f64,
+    pub target_key: (Vec<(u8, f64)>, Option<f64>),
+    pub measuring: bool,
 }
 
 const K_BASIC: u8 = 0;
@@ -162,7 +168,7 @@ impl<'a> Sim<'a> {
             let e = self.buff(Beh::ErosionBuff, c, H_AFINAL);
             self.refresh_buff(e, p.erosion.0);
         }
-        if p.has("Weaken") { self.st.weaken = 1.0; }
+        if p.has("Weaken") { self.st.weaken = self.time + p.weaken_duration; }
     }
 
     fn make_impact(&mut self, s: usize, violent: bool, ratio: f64) {
@@ -216,7 +222,7 @@ impl<'a> Sim<'a> {
         self.skills[s].d.stype == SkillType::Imagine || matches!(self.skills[s].beh, SBeh::ImagineProc { .. } | SBeh::MoonCurse { .. })
     }
 
-    fn chain_active(&self, now: f64) -> f64 { self.st.chain_expiries.iter().filter(|&&t| t > now + 1e-9).count() as f64 }
+    fn chain_active(&self, now: f64) -> f64 { let (n, until) = self.st.chain_stacks; if until > now + 1e-9 { n } else { 0.0 } }
 
     pub fn manifest_final(&self, ctx: &mut Ctx) {
         if self.skills[ctx.skill].d.name == NO_NAME { return; }
@@ -244,23 +250,28 @@ impl<'a> Sim<'a> {
         if !p.has("ChainLink") || !self.is_imagine_damage(ctx.skill) { return; }
         let (_, duration, max) = p.chain_link;
         let now = self.time;
-        self.st.chain_expiries.retain(|&t| t > now + 1e-9);
-        if self.st.chain_expiries.len() as f64 >= max { self.st.chain_expiries.remove(0); }
-        self.st.chain_expiries.push(now + duration);
+        self.st.chain_stacks = (pmin(max, self.chain_active(now) + 1.0), now + duration);
     }
 
     pub fn manifest_cast(&mut self, skill: usize) {
         let ch = self.ch; let p = &ch.content.pat;
         if !p.has("Burst") { return; }
         let (max_marks, _, duration) = p.burst;
-        let d = &self.skills[skill].d;
-        if is_class_skill(d.stype) && d.can_be_lucky {
-            self.st.marks = pmin(max_marks, self.st.marks + 1.0);
-        } else if d.stype == SkillType::Imagine && self.st.marks != 0.0 {
-            let c = self.cc().c.burst_buff;
-            let e = self.buff(Beh::BurstBuff { marks: self.st.marks }, c, H_AFINAL);
-            self.refresh_buff(e, duration);
-            self.st.marks = 0.0;
+        let (stype, can_be_lucky) = (self.skills[skill].d.stype, self.skills[skill].d.can_be_lucky);
+        let active: Vec<usize> = self.actives.iter().copied()
+            .filter(|&a| matches!(self.mods[self.active_pool[a].modifier].beh, Beh::BurstBuff { .. })).collect();
+        if is_class_skill(stype) && can_be_lucky {
+            // 効果中は印がたまらない
+            if active.is_empty() { self.st.marks = pmin(max_marks, self.st.marks + 1.0); }
+        } else if stype == SkillType::Imagine {
+            // 効果中にもう一度使うと消える
+            for a in active { self.remove_buff(a); }
+            if self.st.marks != 0.0 {
+                let c = self.cc().c.burst_buff;
+                let e = self.buff(Beh::BurstBuff { marks: self.st.marks }, c, H_AFINAL);
+                self.refresh_buff(e, duration);
+                self.st.marks = 0.0;
+            }
         }
     }
 
@@ -480,26 +491,88 @@ impl<'a> Sim<'a> {
         let mut duration = p.es_duration;
         if kind == K_BASIC && p.has("Sustain") { duration += p.sustain; }
         if kind == K_ULTIMATE && p.has("Reprise") { duration += p.reprise; }
+        let name = self.base_of(d.name);
         let s = self.symphony();
+        let before = s.active(now);
+        let mut renewed: Vec<u8> = Vec::new();
+        if before.contains(&kind) { renewed.push(kind); }
         s.set(kind, now + duration, duration);
         if kind != K_BASIC {
-            if p.has("Modulation") && s.last_non_basic.is_some() && s.last_non_basic != Some(kind) {
-                s.set(K_MODULATION, now + p.es_duration, p.es_duration);
+            if p.has("Modulation") && s.last_non_basic.is_some() {
+                if s.last_non_basic == Some(name) {
+                    // 同じスキルを続けると消える（余韻残響でも戻らない）
+                    if let Some(x) = s.until.iter_mut().find(|x| x.0 == K_MODULATION) { x.1 = 0.0; }
+                } else {
+                    if before.contains(&K_MODULATION) { renewed.push(K_MODULATION); }
+                    s.set(K_MODULATION, now + p.es_duration, p.es_duration);
+                }
             }
-            s.last_non_basic = Some(kind);
+            s.last_non_basic = Some(name);
         }
+        self.symphony_retarget(&renewed);
     }
 
-    pub fn symphony_hit(&mut self) { self.symphony_settle(); }
+    pub fn symphony_hit(&mut self) {
+        self.symphony_settle();
+        self.symphony_retarget(&[]);
+    }
+
+    /// `element_symphony._amount`
+    fn symphony_amount(&self, kinds: &[u8]) -> f64 {
+        let p = self.pat();
+        let mut amount = 0.0;
+        for (i, &k) in kinds.iter().enumerate() {
+            let x = p.es_per * self.symphony_scale(k);
+            amount = if i == 0 { 0.0 + x } else { amount + x };
+        }
+        if let Some(s) = &self.st.symphony {
+            if let Some(pu) = s.perfect_until { if self.time < pu { amount *= p.perfect.3; } }
+        }
+        amount
+    }
+
+    /// `element_symphony._retarget`（`renewed` は付き直した種類。消える前の分に新しい分も足して比べる）
+    fn symphony_retarget(&mut self, renewed: &[u8]) {
+        let now = self.time;
+        let s = self.symphony();
+        let stacks: Vec<(u8, f64)> = s.until.iter().filter(|x| x.1 > now + 1e-9).map(|x| (x.0, x.1)).collect();
+        let key = (stacks, s.perfect_until);
+        if key == s.target_key { return; }
+        let ended = s.target_key.0.iter().any(|x| !key.0.contains(x));
+        s.target_key = key;
+        let kinds = self.symphony_active();
+        let amount = self.symphony_amount(&kinds);
+        if ended || self.symphony().target.is_none() {
+            self.symphony().measuring = true;
+            let (mut rates, crit_up) = self.primary_rates();
+            let mut own = self.symphony().target_amount;
+            for &k in renewed { own += self.pat().es_per * self.symphony_scale(k); }
+            let s = self.symphony();
+            s.measuring = false;
+            if let Some(t) = s.target {
+                rates[t as usize] += own * if t == 0 { 1.0 + crit_up } else { 1.0 };
+            }
+            s.target = Some(crate::content::misc::highest_rate(&rates));
+        }
+        self.symphony().target_amount = amount;
+    }
 
     fn symphony_active(&self) -> Vec<u8> {
         match &self.st.symphony { Some(s) => s.active(self.time), None => Vec::new() }
     }
 
+    /// `element_symphony._kind_scale`
+    fn symphony_scale(&self, kind: u8) -> f64 {
+        let p = self.pat();
+        if kind == K_BASIC && p.has("StrongBeat") { p.strong_beat }
+        else if kind == K_ULTIMATE && p.has("GrandFinale") { p.grand_finale } else { 1.0 }
+    }
+
     pub fn symphony_raw(&self, ctx: &mut Ctx) {
         let p = self.pat();
         if !(p.has("Tempo") || p.has("Power")) { return; }
-        let count = self.symphony_active().len() as f64;
+        let mut count = 0.0;
+        for k in self.symphony_active() { count += self.symphony_scale(k); }
         if p.has("Tempo") { ctx.ws.attack_speed_bonus += p.tempo * count; }
         if p.has("Power") { self.add_adaptive_atk_up(ctx, p.power * count); }
     }
@@ -508,17 +581,15 @@ impl<'a> Sim<'a> {
         let p = self.pat();
         let kinds = self.symphony_active();
         if kinds.is_empty() { return; }
-        let mut amount = 0.0;
-        for (i, &k) in kinds.iter().enumerate() {
-            let scale = if k == K_BASIC && p.has("StrongBeat") { p.strong_beat }
-                else if k == K_ULTIMATE && p.has("GrandFinale") { p.grand_finale } else { 1.0 };
-            let x = p.es_per * scale;
-            amount = if i == 0 { 0.0 + x } else { amount + x };
-        }
         if let Some(s) = &self.st.symphony {
-            if let Some(pu) = s.perfect_until { if self.time < pu { amount *= p.perfect.3; } }
+            if !s.measuring {
+                let amount = self.symphony_amount(&kinds);
+                match s.target {
+                    None => ctx.fs.highest_primary_rate_bonus += amount,
+                    Some(t) => ctx.primary_additions.push((t, amount)),
+                }
+            }
         }
-        ctx.fs.highest_primary_rate_bonus += amount;
         if p.has("Quartet") && kinds.len() as f64 >= p.quartet.0 { ctx.fs.dmg_genmou += p.quartet.1; }
     }
 }

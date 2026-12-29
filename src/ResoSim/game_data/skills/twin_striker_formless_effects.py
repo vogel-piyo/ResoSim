@@ -3,7 +3,9 @@
 出典はゲーム内の表示（S3。S4 の予告に変更は無いので同じとした。仮）:
 
 - **鬼火**（燃焼）: 2秒ごとに攻撃力の35%×スタック数の物理ダメージ。持続10秒・10スタックまで。上限のときに
-  新たに付くと、直ちに攻撃力の35%の物理ダメージ
+  新たに付くと、直ちに攻撃力の35%の物理ダメージ。S4 の実測では、
+  - 直ちに出るのは**付与1回につき1回**（付いたスタック数によらない）で、9スタックから10になった付与でも出る
+  - 2秒ごとのダメージの1回目は、付いた瞬間に出る（付いていないところへ付けた8つの測定すべて）
 - **狂炎**: 10秒間更新が無いとすべて消える（実測）。12スタックでフレアバーストを発動してスタックを消す。
   フレアバーストの後1.5秒はクールダウンで、その間に12スタックに達しても発動せず、明けた後の次の付与で発動した（実測）
 - **フレアバースト**: 攻撃力の800%の物理ダメージ＋霊火10
@@ -11,16 +13,16 @@
 
 仮に決めたこと:
 
-- 対象は1体（メイン対象）だけ。鬼火・狂炎は対象のモデルが無くても BattleState に持つ
-- 鬼火は付くたびに全スタックの期限を10秒に更新する。2秒ごとのダメージは最初に付いてから2秒ごとで、
-  期限ちょうどの回も出す（1回付けて放っておくと5回）
+- 鬼火・狂炎は対象のモデルが無くても BattleState に持つ（鬼火のダメージはメイン対象の1体だけに出る——かかし5体の実測）
+- 鬼火は付くたびに全スタックの期限を10秒に更新する。期限ちょうどの回は出さない（1回付けて放っておくと
+  0・2・4・6・8秒の5回）
 - クールダウン中に12を超えて付いた分は持ち越し、フレアバーストは12だけ消費する（頭打ちにすると1分間の実測の
   フレアバースト18回に対して計算が13.6回で、付いた狂炎の約1/4が捨てられていた。持ち越すと付いた数÷12にほぼなる）
 - どれも発動効果なので幸運の一撃は出ない（アビリティ「フレアバースト[幸運]」で鬼火に出るようになる。
   流星火はクラス因子X5で出るようになる）。固定値は持たない（炎舞のフレイムスピン「倍率800%」が固定値0で
   実測に合うのと同じ扱い）
-- 「鬼火が付与されたとき」の効果（フレアバースト[烈焔]）は、付いた**1スタックごと**に1回（二重烈焔の3スタックなら3回。
-  1回の付与につき1回だと、1分間の実測のフレアバースト18回に対して計算が13回だった。仮）
+- 「鬼火が付与されたとき」の効果（フレアバースト[烈焔]）は、付与1回につき1回（スタック数によらない。S4 の6分間の実測2つの
+  フレアバースト 91・76回が、アクススパイラルの1ヒットに二重烈焔と烈焔で2回と数えた見込み 92・79回と合う）
 
 アビリティ・因子は次の属性/フックで関わる（ここから読む）:
 
@@ -72,6 +74,8 @@ def _total(sources, attribute):
 class OniBi(Skill):
     """鬼火のダメージ（2秒ごとの1回、または上限のときの追加の1回）。"""
 
+    max_targets = 1     # 付くのはメイン対象だけ（かかし5体の実測2つで、どのダメージも同じ1体に出ている）
+
     name = "oni_bi"
     skill_type = None
     can_be_lucky = False
@@ -98,6 +102,13 @@ class FlareBurst(Skill):
     def modify_final(self, context):
         if context.skill is self:
             context.final_stat.skill_dmg_bonus += self.damage_up
+
+    def adjust_target_bonuses(self, context, bonuses, indices):
+        """鬼火が付いているのは主対象だけなので、ほかの敵へのダメージからは上乗せを引く。"""
+        lead = context.battle_state.target.alive_indices()[0]
+        for position, index in enumerate(indices):
+            if index != lead:
+                bonuses[position] -= self.damage_up
 
 
 class HellfireMeteorStrike(Skill):
@@ -157,15 +168,13 @@ def apply_oni_bi(simulator, stacks=1):
     if battle_state.time >= state.expire:
         state.stacks = 0
     lucky = _any(_abilities(simulator), "ONI_BI_CAN_BE_LUCKY")
-    for _ in range(stacks):
-        if state.stacks >= ONI_BI_MAX_STACKS:
-            simulator.trigger_skill(OniBi(1, can_be_lucky=lucky))
-        else:
-            state.stacks += 1
+    state.stacks = min(ONI_BI_MAX_STACKS, state.stacks + stacks)
+    if state.stacks >= ONI_BI_MAX_STACKS:
+        simulator.trigger_skill(OniBi(1, can_be_lucky=lucky))
     state.expire = battle_state.time + ONI_BI_DURATION
     if not state.ticking:
         state.ticking = True
-        _schedule_oni_bi_tick(simulator)
+        _oni_bi_tick(simulator)   # 1回目は付いた瞬間に出る
     for ability in _abilities(simulator):
         hook = getattr(ability, "on_oni_bi_applied", None)
         if hook is not None:
@@ -188,8 +197,8 @@ def _schedule_oni_bi_tick(simulator):
 
 def _oni_bi_tick(simulator):
     state = _oni_bi_state(simulator.state)
-    # 期限ちょうどのダメージは出す（仮）
-    if simulator.state.time > state.expire + 1e-9 or state.stacks <= 0:
+    # 期限ちょうどのダメージは出さない（仮）
+    if simulator.state.time >= state.expire - 1e-9 or state.stacks <= 0:
         state.ticking = False
         state.stacks = 0
         return False

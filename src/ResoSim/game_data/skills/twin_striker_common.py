@@ -1,19 +1,19 @@
 """ツインストライカーの型間で共通のスキル。
 
 型固有（炎舞）のスキルは twin_striker_crimson.py にある。
-**倍率はすべて G6**、固定値は表の G0 行に
-書かれているものをそのまま使う。
+クラスに書いてある倍率・固定値は G6・Lv30 のもの。ランク・レベルは選べる（`skill_grades.GradedSkill`）。
 
 後半は双炎型で使われる、炎舞でも装備できるマスタースキル（ツインラッシュ・ラースアクス・
-アクススパイラル・バーニングギア）。この4つはランクを選べる（`skill_grades.GradedSkill`。既定は G6。
-`.skill("twin_rush:0")`）。G6 以外の値は双炎型の測定のもの（ツインラッシュ・ラースアクス・
-バーニングギアの G0、アクススパイラルの G3）。**固定値はランクで変わらない**（アクススパイラルの G3 は
-264%+880 で、G6 の 307.99%+880 と同じ固定値。ゲーム内で確認）。ほかのスキルも同じ（ツインラッシュ・ラースアクスの G0 も、攻撃力を変えた実測で固定値が G6 と同じ）。
+アクススパイラル・バーニングギア）。**固定値はランクで変わらない**（アクススパイラルの G3 は 264%+880 で、G6 の
+307.99%+880 と同じ固定値。ゲーム内で確認。ツインラッシュ・ラースアクスの G0 も、攻撃力を変えた実測で固定値が G6 と同じ）。
 """
+
+from dataclasses import replace
 
 from game_data.battle_helpers import factor_product
 from game_data.skills.skill import Attack, Skill
 from game_data.skills.skill_grades import GradedSkill
+from game_data.skills.skill_rank_tables import GEAR_RECAST_SPEED, value
 from model.modifier import Modifier
 
 
@@ -71,7 +71,7 @@ _SWING_TIMELINE = (
 )
 # 段の中のヒットの配分（実測のダメージ 1317 / 878・878 / 1317・700・700 / 3073）
 _SWING_SHARES = ((1.0,), (0.5, 0.5), (1317 / 2717, 700 / 2717, 700 / 2717), (1.0,))
-# 段ごとの合計（G6）。固定値は表の G0 行のもの（双炎型の実測で1ヒットの値まで一致）
+# 段ごとの合計（G6・Lv30。双炎型の実測で1ヒットの値まで一致）
 _SWING_TOTALS = ((0.21, 60), (0.28, 80), (0.434, 120), (0.49, 140))
 # 1段目の長さ（基準時間）。どの段もこれを発動時間とし、ヒットの位置はこれに対する割合で書く
 _SWING_BASE = (_SWING_TIMELINE[0][2] - _SWING_TIMELINE[0][0]) * SWING_MEASURED_AT
@@ -88,7 +88,14 @@ def _swing_stage(timeline, shares, total):
     return (end - start) * SWING_MEASURED_AT, attacks
 
 
-class BlazingSwing(Skill):
+def _swing_stage_timings(totals):
+    return tuple(
+        _swing_stage(timeline, shares, total)
+        for timeline, shares, total in zip(_SWING_TIMELINE, _SWING_SHARES, totals)
+    )
+
+
+class BlazingSwing(GradedSkill, Skill):
     """ブレイズスイング（基本攻撃。炎舞・双炎型で共通）
 
     最大4段の攻撃を行い、物理ダメージを与えて霊火を3pt回復する。
@@ -102,7 +109,7 @@ class BlazingSwing(Skill):
     炎魂は1ヒットごと。以前の炎舞の実測（使用→1ヒット目が基準0.33秒）とは少し違う（新しい測定では基準0.36秒）。
     """
 
-    max_targets = 3     # 届く範囲が狭い（配置によらず約3体。実測）
+    max_targets = 3     # 届く範囲が狭い（かかしの実測で約3体。配置で変わるので、戦闘の条件＝`Target.skill_reach` で変えられる）
 
     name = "blazing_swing"
     skill_type = "basic"
@@ -115,14 +122,24 @@ class BlazingSwing(Skill):
     # 通常攻撃のスタック（Basic Attack (Stat Symphony)）→クロスの使用は 中央0.07秒（0〜0.22秒）
     CANCEL_MIN_GAP = 0.09
 
-    STAGE_TIMINGS = tuple(
-        _swing_stage(timeline, shares, total)
-        for timeline, shares, total in zip(_SWING_TIMELINE, _SWING_SHARES, _SWING_TOTALS)
-    )
+    STAGE_TIMINGS = _swing_stage_timings(_SWING_TOTALS)
     STAGES = tuple(attacks for _, attacks in STAGE_TIMINGS)
     cast_time = _SWING_BASE
     # ヒットの位置を割合で持つ印（`uses_hit_fractions` は静的な `attacks` を見る）。実際の攻撃は `attacks_for`
     attacks = STAGES[0]
+
+    @classmethod
+    def rank_props(cls, grade, level):
+        timings = _swing_stage_timings([value(f"swing_{i}", grade, level) for i in range(1, 5)])
+        stages = tuple(attacks for _, attacks in timings)
+        return dict(STAGE_TIMINGS=timings, STAGES=stages, attacks=stages[0])
+
+    def can_use(self, simulator):
+        # 最後まで回したアクススパイラルの後隙の間は押せない（`AxeSpiral.END_RECOVERY`）
+        return simulator.state.time >= _stamina_state(simulator.state).recovery_until - 1e-9
+
+    def usable_by_waiting(self, simulator):
+        return True
 
     def _stage(self, simulator):
         return self.STAGE_TIMINGS[_combo_state(simulator.state, len(self.STAGES)).index]
@@ -180,7 +197,7 @@ class BlazingSwing(Skill):
 # ---------------------------------------------------------------------------
 # 双炎型で使われる、炎舞でも装備できるマスタースキル
 #
-# 倍率・固定値は G6 の値（固定値は炎舞のスキルと同じく倍率×2000/7）。
+# 倍率・固定値は G6・Lv30 の値（固定値は炎舞のスキルと同じく倍率×2000/7）。
 # 時間は「ファスト47.99%・攻撃速度76.78%・炎魂0」の実測で、攻撃速度で縮む前の基準時間に
 # 戻してある（炎舞のスキルの実測 MEASURED_AT＝1.7698 とは測った攻撃速度が違うので分けてある）。
 # ---------------------------------------------------------------------------
@@ -209,12 +226,14 @@ class TwinRush(GradedSkill, Skill):
     物理ダメージを与えて霊火を10pt回復する。2スタックまでチャージ可能（チャージ時間18秒）。
     合計ダメージ G0 500%・G6 700%(+2000)。
 
-    実測: 連続して使えない時間（リキャスト）0.5秒、発動→次のスキルまで0.68秒、ヒットは0.19秒後。
-    **1回の発動で2ヒット**（1分間の測定。合計を等分。2ヒット目の時刻は分からないので同じ0.19秒。仮）。
+    実測: 連続して使えない時間（リキャスト）0.5秒、1ヒット目は0.19秒後。
+    発動→次のスキルまで（0.45秒）と2ヒット目（0.35秒）は、S4双炎型のオートアシストの6分間の実測2つの手の間隔から
+    （攻撃速度の違うほかの4つの実測とも、速度で割り戻すと同じ長さになる。以前の0.68秒は約0.2秒長かった）。
+    **1回の発動で2ヒット**（合計を等分）。
     リキャスト0.5秒は攻撃速度では縮まない（リキャスト速度では縮む）が、発動時間より短いので経過には効かない。
     """
 
-    max_targets = 3     # 届く範囲が狭い（配置によらず約3体。実測）
+    max_targets = 3     # 届く範囲が狭い（かかしの実測で約3体。配置で変わるので、戦闘の条件＝`Target.skill_reach` で変えられる）
 
     name = "twin_rush"
     skill_type = "mastery"
@@ -222,11 +241,14 @@ class TwinRush(GradedSkill, Skill):
     max_charges = 2
     charge_time = 18
     is_melee = True
-    cast_time, _HITS = measured_twin(0.68, 0.19, 0.19)
+    cast_time, _HITS = measured_twin(0.45, 0.19, 0.35)
     attacks = _split(7.00, 2000, _HITS)
-    GRADES = {0: dict(attacks=_split(5.00, 2000, _HITS))}   # 固定値は G6 と同じ（実測）
 
     FRAME_ENERGY = 10
+
+    @classmethod
+    def rank_props(cls, grade, level):
+        return dict(attacks=_split(*value("twin_rush", grade, level), cls._HITS))
 
     def on_finish(self, simulator):
         gain_frame_energy(simulator, self.FRAME_ENERGY, self)
@@ -234,20 +256,17 @@ class TwinRush(GradedSkill, Skill):
 
 # ラースアクスの段ごとの実測（3回続けて押したときの、最初の発動からの秒）。
 # (段の開始, ヒット, 次の段の開始（4段目は終了）) から段ごとの発動時間とヒットの位置を作る。
+# 段の長さは S4双炎型のオートアシストの6分間の実測2つの手の間隔に合わせてある（攻撃速度の違うほかの4つの実測とも、
+# 速度で割り戻すと同じ傾き。オートアシストの判定の遅れ＝平均0.025秒を除いた長さ。以前の3回だけの測定では、2段目→3段目が約0.05秒・4段目の終わりが約0.13秒短かった）。
 # **どの段も2ヒット**（1分間の測定。以前の測定の2段目の3・4ヒット目はイラプションと見ている）。
-# 4段目の2ヒット目の時刻は分からないので、1ヒット目と終わりの間にした（仮）。
 _WRATH_AXE_TIMELINE = (
     (0.00, (0.10, 0.23), 0.34),
-    (0.34, (0.42, 0.55), 0.83),
-    (0.83, (1.09, 1.20), 1.30),
-    (1.30, (1.50, 1.60), 1.73),
+    (0.34, (0.42, 0.56), 0.88),
+    (0.88, (1.14, 1.30), 1.37),
+    (1.37, (1.57, 1.74), 1.91),
 )
-# 段ごとの合計（G6）
+# 段ごとの合計（G6・Lv30）
 _WRATH_AXE_DAMAGE = ((10.08, 2880), (12.5998, 3600), (12.5998, 3600), (15.12, 4320))
-# G0（測定のビルド）: 720% / 900% / 900% / 1080%。固定値は G6 と同じ（実測）
-_WRATH_AXE_DAMAGE_G0 = tuple(
-    (ratio, fixed) for ratio, (_, fixed) in zip((7.20, 9.00, 9.00, 10.80), _WRATH_AXE_DAMAGE)
-)
 
 
 def _wrath_axe_stage(start, hits, end, damage):
@@ -256,15 +275,19 @@ def _wrath_axe_stage(start, hits, end, damage):
 
 
 def _wrath_axe_attacks(damage_table):
-    return tuple(_wrath_axe_stage(*timeline, damage)[1]
-                 for timeline, damage in zip(_WRATH_AXE_TIMELINE, damage_table))
+    first, *rest = (_wrath_axe_stage(*timeline, damage)[1]
+                    for timeline, damage in zip(_WRATH_AXE_TIMELINE, damage_table))
+    # 1段目の1ヒット目は主対象だけに当たる（かかし5体の実測2つで108回すべて）
+    return ((replace(first[0], max_targets=1), *first[1:]), *rest)
 
 
 # 段ごとの (基準の発動時間, 攻撃の並び)
 WRATH_AXE_STAGES = tuple(
-    _wrath_axe_stage(*timeline, damage)
-    for timeline, damage in zip(_WRATH_AXE_TIMELINE, _WRATH_AXE_DAMAGE)
+    (_wrath_axe_stage(*timeline, damage)[0], attacks)
+    for timeline, damage, attacks in zip(_WRATH_AXE_TIMELINE, _WRATH_AXE_DAMAGE, _wrath_axe_attacks(_WRATH_AXE_DAMAGE))
 )
+# 段ごとの当たる敵の数の上限（かかし5体の実測2つで、2・4段目は毎回5体、1段目の2ヒット目と3段目は毎回3体）
+WRATH_AXE_MAX_TARGETS = (3, None, 3, None)
 
 
 class _WrathAxeChain:
@@ -274,6 +297,7 @@ class _WrathAxeChain:
         self.pending = None      # 発動中の段が終わったら押せるようになる段（0始まり）
         self.next_stage = None   # 今押せる段。None なら続けられない
         self.deadline = float("-inf")
+        self.first = None        # 1段目を押したラースアクス（リキャストを持つもの）
         self.stage_attacks = None  # 1段目を押したラースアクスのランクの段ごとの攻撃
 
 
@@ -297,13 +321,17 @@ class WrathAxe(GradedSkill, Skill):
     - 霊火は**1段目でだけ**減る（実測）。1段目の時点で85以上あれば自動で払い、
       払えたときだけ続きの段を押せる（85に届かなければ1段目だけ出る。仮）
     - 「各段の攻撃終了後の2秒間」は段の発動時間が明けてから2秒（`FOLLOW_UP_WINDOW`）
-    - リキャストは1段目の発動から入り、2〜4段目はリキャストを持たない
+    - **リキャストは4段目を押した時点から入る**（続きを押さなければ、受付時間が過ぎた時点から。どちらもゲーム内で確認。霊火が足りず
+      続きを押せないときは1段目から——仮）。連続技の途中は使えず、残りも減らない（`RecastManager.hold`）。オートアシストの6分間の
+      実測2つで、明けてすぐ押した48回のうち31回が、この形で明けてから0〜0.25秒にそろう（1段目からでは1回）
     - 1つの段の中のヒットはその段の合計を等分している（仮）。段の発動時間・ヒットの位置は
       実測で、攻撃速度で縮む（仮。炎魂0の1件しか測っていない）
-    - ランク（段ごとの倍率 `STAGE_ATTACKS`）は装備する1段目が持ち、続きの段は1段目のものを使う
+    - ランク・レベル（段ごとの値 `STAGE_ATTACKS`）は装備する1段目が持ち、続きの段は1段目のものを使う
+    - ランクで変わるのは倍率だけで、リキャスト20秒はどのランクも同じ（ゲーム内で確認）
     """
 
-    max_targets = 3     # 届く範囲が狭い（配置によらず約3体。実測）
+    # 1段目（2ヒット目）と3段目の上限。配置で変わるので、戦闘の条件＝`Target.skill_reach` で変えられる
+    max_targets = WRATH_AXE_MAX_TARGETS[0]
 
     name = "wrath_axe"
     skill_type = "mastery"
@@ -312,13 +340,16 @@ class WrathAxe(GradedSkill, Skill):
     STAGE = 0
     cast_time, attacks = WRATH_AXE_STAGES[0]
     STAGE_ATTACKS = _wrath_axe_attacks(_WRATH_AXE_DAMAGE)
-    GRADES = {0: dict(
-        STAGE_ATTACKS=_wrath_axe_attacks(_WRATH_AXE_DAMAGE_G0),
-        attacks=_wrath_axe_attacks(_WRATH_AXE_DAMAGE_G0)[0],
-    )}
 
     FRAME_ENERGY_COST = 85
     FOLLOW_UP_WINDOW = 2.0
+
+    @classmethod
+    def rank_props(cls, grade, level):
+        stages = _wrath_axe_attacks([
+            value(key, grade, level) for key in ("wrath_axe_1", "wrath_axe_2", "wrath_axe_2", "wrath_axe_4")
+        ])
+        return dict(STAGE_ATTACKS=stages, attacks=stages[0])
 
     def on_use(self, simulator):
         chain = _wrath_axe_chain(simulator.state)
@@ -326,18 +357,24 @@ class WrathAxe(GradedSkill, Skill):
         chain.pending = None
         if self.STAGE == 0:
             chain.stage_attacks = self.STAGE_ATTACKS
+            chain.first = self
             energy = simulator.state.resources.get("frame_energy")
             if energy.current < self.FRAME_ENERGY_COST:
                 return
             simulator.spend_resource("frame_energy", self.FRAME_ENERGY_COST, source=self)
         if self.STAGE + 1 < len(WRATH_AXE_STAGES):
             chain.pending = self.STAGE + 1
+            simulator.state.recasts.hold(chain.first, simulator.state.time)
+        else:
+            simulator.state.recasts.release(chain.first, simulator.state.time)
 
     def on_finish(self, simulator):
         # 発動時間が明けた（＝段の攻撃が終わった）ところから2秒、次の段を押せる
         chain = _wrath_axe_chain(simulator.state)
         chain.next_stage, chain.pending = chain.pending, None
         chain.deadline = simulator.state.time + self.FOLLOW_UP_WINDOW
+        if chain.next_stage is not None:
+            simulator.state.recasts.hold(chain.first, simulator.state.time, chain.deadline)
 
 
 class WrathAxeStage(WrathAxe):
@@ -368,6 +405,7 @@ def _wrath_axe_follow_up_class(index):
             "STAGE": index,
             "cast_time": cast_time,
             "attacks": attacks,
+            "max_targets": WRATH_AXE_MAX_TARGETS[index],
         },
     )
 
@@ -389,6 +427,7 @@ class _StaminaState:
     def __init__(self):
         self.regen_from = 0.0   # この時刻から回復が進む（最後の消費から STAMINA_REGEN_DELAY 後）
         self.blocked = False    # アクススパイラルの使用から終わりまで回復しない
+        self.recovery_until = float("-inf")  # アクススパイラルの後隙。この時刻まで通常攻撃を押せない
 
 
 def _stamina_state(battle_state):
@@ -479,14 +518,23 @@ class AxeSpiral(GradedSkill, Skill):
     # 1ヒット＝説明の倍率・固定値（G6 307.99%+880）。特異点X2 を着けていると 4/7 倍（因子の側で掛ける）
     attacks = (Attack(delay=0, ratio=3.0799, fixed=880),)
     channel_attacks = attacks
-    # G3（測定のビルド）: 説明は 264%+880（ゲーム内で確認）
-    GRADES = {3: dict(
-        attacks=(Attack(delay=0, ratio=2.64, fixed=880),),
-        channel_attacks=(Attack(delay=0, ratio=2.64, fixed=880),),
-    )}
 
     STAMINA_COST = 260
     HITS_PER_SPIN = 2
+
+    # 最後まで回したとき、最後のヒットから通常攻撃を押せるまで（基準時間。攻撃速度で縮む）。S4双炎型のオートアシストの
+    # 6分間の実測4つで、アクススパイラル→通常攻撃は計算より 0.083秒 ±0.006 遅かった（67回）。中止できるスキルは待たない
+    END_RECOVERY = 0.22
+
+    # 中止できるスキルの種別（`cancelable_by`）
+    CANCELED_BY = ("mastery", "special", "ultimate")
+    channel_cancel_restricted = True
+
+    @classmethod
+    def rank_props(cls, grade, level):
+        ratio, fixed = value("axe_spiral", grade, level)
+        attacks = (Attack(delay=0, ratio=ratio, fixed=fixed),)
+        return dict(attacks=attacks, channel_attacks=attacks)
 
     def stamina_cost(self, simulator):
         # S4 の特異点X2（スタミナ消費-50%）は因子の `AXE_SPIRAL_STAMINA_RATE`。S3 では1。
@@ -510,14 +558,16 @@ class AxeSpiral(GradedSkill, Skill):
                 and stamina_regen_per_second(simulator.character) > 0)
 
     def cancelable_by(self, simulator, activity, other):
-        """1ヒット目より前（発動中）でも、ほかのスキルを使えば中止してそちらを出せる。
+        """ほかのマスタースキル・特殊攻撃・究極スキルを使えば、1ヒット目より前（発動中）でも回転中でも中止してそちらを出せる。
 
+        通常攻撃・イマジン・同じアクススパイラルでは中止できない（ゲーム内で確認）。回転中も同じ条件なのは
+        `channel_cancel_restricted`。派生中のクリムゾンブロウは特殊攻撃のボタン。
         ほかのスキルで中止でき、ヒットが無くても双炎ランクは獲得する（ゲーム内で確認）。S4双炎型の3分間の実測2つにも、
         スタミナ回復停止のバフ（使用）が付いたのにヒットが1つも出ないアクススパイラルが計7回ある。使用は済んでいるので双炎ランクは獲得する（`FormlessRank.on_cast`）。
-        1ヒット目より前に止めればスタミナは払わない（払うのは `on_finish`。ゲーム内で確認）。同じスキルの再使用では中止しない。
+        1ヒット目より前に止めればスタミナは払わない（払うのは `on_finish`。ゲーム内で確認）。
         ローテーションでは双炎型の手順 `("axe_tap",)`（`scenarios/twin_striker_formless.axe_tap`）が使う。
         """
-        return not isinstance(other, AxeSpiral)
+        return other.skill_type in self.CANCELED_BY and not isinstance(other, AxeSpiral)
 
     def on_use(self, simulator):
         # 使用から終わりまでスタミナは回復しない（`AXE_SPIRAL_REGEN_RESTART`）
@@ -534,6 +584,9 @@ class AxeSpiral(GradedSkill, Skill):
 
     def on_channel_end(self, simulator):
         self._restart_regen(simulator)
+        _stamina_state(simulator.state).recovery_until = simulator.state.time + simulator.timing.by_attack_speed(
+            simulator, self, self.END_RECOVERY,
+        )
 
     def on_finish(self, simulator):
         # 1回転目の1ヒット目（can_use で払えることを確かめてあり、回復は減らさない）
@@ -580,8 +633,11 @@ class BurningGear(GradedSkill, Skill):
     RECAST_SPEED = 0.168
     FAST_RAW = 520
     FAST = 0.098
-    # G0（測定のビルド）: リキャスト加速12.48%・ファスト+7.28%。ファストの固定値は G6 と同じ520（仮）
-    GRADES = {0: dict(RECAST_SPEED=0.1248, FAST=0.0728)}
+
+    @classmethod
+    def rank_props(cls, grade, level):
+        fast, fast_raw = value("gear_fast", grade, level)
+        return dict(RECAST_SPEED=GEAR_RECAST_SPEED[grade], FAST=fast, FAST_RAW=fast_raw)
 
     class Buff(Modifier):
         def __init__(self, gear=None):

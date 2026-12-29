@@ -42,6 +42,7 @@ TWIN_STRIKER_CRIMSON = register_template(Template(
     rotation_moves=crimson.ROTATION_MOVES,
     rotation_wait_targets=crimson.ROTATION_WAIT_TARGETS,
     rotation_conditions=crimson.ROTATION_CONDITIONS,
+    rotation_starts=crimson.ROTATION_STARTS,
     mastery_skills=crimson.MASTERY_SKILLS,
     mastery_moves=crimson.MASTERY_MOVES,
     rotation_step_skills=crimson.ROTATION_STEP_SKILLS,

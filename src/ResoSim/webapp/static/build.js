@@ -351,10 +351,25 @@
   }
 
   // clean: 開いた時点のビルド（省略すると今のビルド＝変更なし。前回の編集を開き直すときは保存しておいたもの）
+  // 以前の形（`"twin_rush:0"`）のランクを `skill_ranks` へ移す（サーバーの `normalize_skill_ranks` と同じ形）
+  function moveSkillRanks(spec) {
+    const cat = B.catalog.skill_ranks;
+    const ranked = new Set(cat.skills.map((s) => s.name));
+    const ranks = { ...(spec.skill_ranks || {}) };
+    spec.skills = spec.skills.map((s) => {
+      const [name, grade] = s.split(":");
+      if (grade === undefined || !ranked.has(name)) return s;
+      ranks[name] = [Number(grade), (ranks[name] || [0, cat.max_level])[1]];
+      return name;
+    });
+    spec.skill_ranks = ranks;
+  }
+
   async function setBuild(spec, { preset, condition = null, buildId = null, name = "", origin = null, clean } = {}) {
     await loadCatalog(spec.template);
     hideCheck();
     fillModuleItems(spec);
+    moveSkillRanks(spec);
     B.spec = spec;
     if (preset !== undefined) {
       B.preset = preset;
@@ -576,14 +591,16 @@
     updateRotationStatus();
     updateBaseStatus();
     updateBattleSummary();
+    updateSubStatValues();
     if (!ev.stats) {
       body.replaceChildren();
       $("b-counters").replaceChildren();
       return;
     }
-    body.replaceChildren(...ev.stats.map((row) => el("tr", {},
+    // ゲームのステータス画面と同じ順・同じ区切り（組ごとに線を引く）
+    body.replaceChildren(...ev.stats.flatMap((group) => group.map((row, i) => el("tr", { class: i ? "" : "group" },
       el("th", {}, row.label),
-      el("td", { class: "num" }, row.unit === "%" ? `${row.value.toFixed(2)}%` : row.value.toLocaleString()))));
+      el("td", { class: "num" }, row.unit === "%" ? `${row.value.toFixed(2)}%` : row.value.toLocaleString())))));
     const counters = [];
     const ap = ev.ability_points;
     counters.push(`アビリティ ${ap.used}/${ap.limit ?? "-"}`);
@@ -649,6 +666,16 @@
   // ---- 装備 --------------------------------------------------------------
   const RARITY_LABELS = { red: "赤", gold: "金", purple: "紫", blue: "青" };
   const GRADE_LABELS = { normal: "通常", sei: "精", kiwami: "極" };
+
+  // 装備のステータス1〜3の値（完成度込み。サーバーが評価で返す）を、装備カードの値の欄に入れる
+  function updateSubStatValues() {
+    const values = (B.evaluation && B.evaluation.sub_stat_values) || {};
+    for (const span of document.querySelectorAll("#equipment-grid [data-sub-stat]")) {
+      const [slot, stage] = span.dataset.subStat.split(":");
+      const found = (values[slot] || []).find((v) => v.stage === Number(stage));
+      span.textContent = found ? `+${found.value.toLocaleString()}` : "—";
+    }
+  }
 
   function renderEquipment() {
     const grid = $("equipment-grid");
@@ -772,12 +799,18 @@
           piece.series || level.series[0].name, (v) => set({ series: v }))));
       }
       const pairs = pairsOf(level, piece.quality);
+      const stageRow = (stage, control) => row(stage.label, el("span", { class: "sub-stat" }, control,
+        el("span", { class: "sub-value", "data-sub-stat": `${slotInfo.slot}:${stage.stage}` }, "—")));
+      // 型で決まっている段（レイド装備・レイド武器・蒼海・暁光のステータス1・2）は値だけ見せる
+      for (const stage of level.fixed_stages) {
+        card.append(stageRow(stage, el("span", { class: "fixed-stat", title: "クラスの型で決まっています" }, stage.display_name)));
+      }
       level.stages.forEach((stage, i) => {
         // 組で決まる武器は、ステータス1は組の1つめに出るもの、ステータス2はステータス1と組になるものだけ
         let choices = stage.choices;
         if (pairs && i === 0) choices = choices.filter((c) => pairs.some((p) => p[0] === c.name));
         if (pairs && i === 1) choices = choices.filter((c) => partners(pairs, piece.sub_stats[0]).includes(c.name));
-        card.append(row(stage.label, select(choices.map((c) => ({ value: c.name, label: c.display_name })),
+        card.append(stageRow(stage, select(choices.map((c) => ({ value: c.name, label: c.display_name })),
           piece.sub_stats[i], (v) => {
             const subs = [...piece.sub_stats];
             subs[i] = v;
@@ -824,8 +857,51 @@
   }
 
   // ---- スキル・イマジン -----------------------------------------------------
-  // スキルのレベルとランク（倍率は G6。レベルは最大の30）
-  const SKILL_LEVEL_LABEL = "Lv30・G6";
+  // スキルのランク（G0〜G6。倍率）とレベル（Lv1〜30。固定値）。`B.spec.skill_ranks` に、G6・Lv30 でないものだけ書く。
+  // キャラクターの性質なので、装備を外しても値は残る
+  function rankOf(name) {
+    const cat = B.catalog.skill_ranks;
+    return (B.spec.skill_ranks || {})[name] || [cat.max_grade, cat.max_level];
+  }
+
+  // null の方は変えない
+  function setRank(names, newGrade, newLevel) {
+    const cat = B.catalog.skill_ranks;
+    const ranks = { ...(B.spec.skill_ranks || {}) };
+    for (const name of names) {
+      const [oldGrade, oldLevel] = rankOf(name);
+      const [grade, level] = [newGrade ?? oldGrade, newLevel ?? oldLevel];
+      if (grade === cat.max_grade && level === cat.max_level) delete ranks[name];
+      else ranks[name] = [grade, level];
+    }
+    B.spec.skill_ranks = ranks;
+    renderSkills();
+    changed();
+  }
+
+  // G と Lv の選択（`onchange(ランク, レベル)`）。null を渡すと「—」を出す
+  function rankInputs(grade, level, onchange, label) {
+    const cat = B.catalog.skill_ranks;
+    const grades = Array.from({ length: cat.max_grade + 1 }, (_, i) => ({ value: i, label: `G${i}` }));
+    const levels = Array.from({ length: cat.max_level }, (_, i) => ({ value: i + 1, label: `Lv${i + 1}` }));
+    const number = (v) => (v === null ? null : Number(v));
+    const levelSelect = select(levels, level, (v) => onchange(grade, number(v)), level === null ? { empty: "Lv —" } : {});
+    const gradeSelect = select(grades, grade, (v) => onchange(number(v), level), grade === null ? { empty: "G —" } : {});
+    levelSelect.setAttribute("aria-label", `${label}のレベル`);
+    gradeSelect.setAttribute("aria-label", `${label}のランク`);
+    return [levelSelect, gradeSelect];
+  }
+
+  // 1つのスキルの行: 選択（か名前）・Lv・G と、そのときの値
+  function rankedSkill(name, control) {
+    const info = name && B.catalog.skill_ranks.skills.find((s) => s.name === name);
+    if (!info) return el("div", { class: "ranked-skill" }, control);
+    const [grade, level] = rankOf(name);
+    const values = info.values.map((v) => `${v.label} ${v.rates[grade]}${v.fixed ? `+${v.fixed[level - 1].toLocaleString()}` : ""}`);
+    return el("div", { class: "ranked-skill" }, control,
+      ...rankInputs(grade, level, (g, l) => setRank([name], g, l), info.display_name),
+      el("p", { class: "note effect" }, values.join("・")));
+  }
   function renderSkills() {
     const cat = B.catalog;
     const mastery = new Set(cat.mastery.choices.map((c) => c.name));
@@ -836,18 +912,23 @@
     const others = B.spec.skills.filter((s) => !mastery.has(s) && !imagineNames.has(base(s)));
     const write = (m, i) => { B.spec.skills = [...i, ...m, ...others]; renderSkills(); renderRotation(); changed(); };
 
-    const masteryBox = el("div", { class: "slot-row" });
+    const masteryBox = el("div", { class: "slot-row wide" });
     for (let i = 0; i < cat.mastery.capacity; i++) {
-      masteryBox.append(select(
+      masteryBox.append(rankedSkill(masterySkills[i], select(
         cat.mastery.choices.filter((c) => c.name === masterySkills[i] || !masterySkills.includes(c.name))
-          .map((c) => ({ value: c.name, label: `${c.display_name}（${SKILL_LEVEL_LABEL}）` })),
+          .map((c) => ({ value: c.name, label: c.display_name })),
         masterySkills[i], (v) => { const m = [...masterySkills]; if (v) m[i] = v; else m.splice(i, 1); write(m.filter(Boolean), imagines); },
-        { empty: "（空き）" }));
+        { empty: "（空き）" })));
     }
+    const autoBox = el("div", { class: "slot-row wide" }, ...cat.skill_ranks.skills.filter((s) => s.auto)
+      .map((s) => rankedSkill(s.name, el("span", { class: "skill-name" }, s.display_name))));
+    // まとめて変える（変えた方だけを全部のスキルに当てる。装備していないスキルも）
+    const all = el("div", { class: "rank-all" }, el("span", {}, "まとめて変える"),
+      ...rankInputs(null, null, (g, l) => setRank(cat.skill_ranks.skills.map((s) => s.name), g, l), "すべてのスキル"));
     const imagineSelect = (choices, value, onchange) => el("select", { onchange: (e) => onchange(e.target.value || null) },
       option("", "（空き）", !value),
       ...window.ResoSim.imagineGroups(choices, (c) => option(c.name, c.display_name, c.name === value)));
-    const imagineBox = el("div", { class: "slot-row" });
+    const imagineBox = el("div", { class: "slot-row wide" });
     for (let i = 0; i < cat.imagines.capacity; i++) {
       const [name, refine] = (imagines[i] || "").split(":");
       imagineBox.append(el("div", { class: "pair" },
@@ -857,8 +938,9 @@
     }
     $("b-tab-skills").replaceChildren(
       el("h3", {}, `マスタリースキル（${cat.mastery.capacity}枠）`),
-      el("p", { class: "note" }, `スキルはすべて ${SKILL_LEVEL_LABEL} として計算しています（ランクを指定したスキルはそのランク）。`),
-      masteryBox,
+      el("p", { class: "note" }, "ランク（G）は倍率、レベル（Lv）は固定値だけを変えます。クリムゾンインパクト・炎舞エリアはラーヴァインパクト、クリムゾンブロウはスパイラルブロウのランク・レベルに従います。"),
+      all, masteryBox,
+      el("h3", {}, "基本攻撃・特殊攻撃・究極スキル"), autoBox,
       el("h3", {}, `イマジン（${cat.imagines.capacity}枠）`), imagineBox,
       others.length ? el("p", { class: "note" }, `ほかに装備しているスキル: ${others.map(skillLabel).join("・")}`) : "",
       el("p", { class: "note" }, "マスタリースキルを替えたら「ローテーション」タブで、外したスキルを押す手順を直してください（赤く出ます）。"));
@@ -2950,7 +3032,7 @@
       renderBattle();
       changed();
     }, { options: cat, defaultDuration: B.catalog.duration, templateTargetLabel: cat.template_target_label,
-         usesSeasonStrength: cat.uses_season_strength, startLabel: cat.start_label }));
+         usesSeasonStrength: cat.uses_season_strength, startLabel: cat.start_label, reachSkills: cat.reach_skills }));
     updateBattleSummary();
   }
 

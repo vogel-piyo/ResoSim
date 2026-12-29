@@ -81,6 +81,45 @@ class BattleSettingsTest(unittest.TestCase):
         zero = battle.target(spec.with_(battle=battle.normalize({"target": "enemy"})), tpl)
         self.assertIsNone(zero.season_strength)   # 0 は補正なし
 
+    def test_axe_targets(self):
+        """ブレイズアクスの当たる数だけが変わり、ほかの届く範囲の狭いスキルは変わらない。"""
+        from engine.battle.target import TargetState
+        from game_data.skills.twin_striker_common import WRATH_AXE_FOLLOW_UPS, BlazingSwing, TwinRush, WrathAxe
+        from game_data.skills.twin_striker_crimson import BlazeAxe
+
+        spec = preset_spec()
+        tpl = template(spec.template)
+
+        def reach(settings, skill):
+            return TargetState(battle.target(spec.with_(battle=battle.normalize(settings)), tpl)).reach(skill)
+
+        ten = {"target": "enemy", "count": 10}
+        self.assertEqual(reach(ten, BlazeAxe()), 3)
+        self.assertEqual(reach({**ten, "axe_targets": 10}, BlazeAxe()), 10)
+        self.assertEqual(reach({**ten, "axe_targets": 20}, BlazeAxe()), 10)
+        self.assertEqual(reach({**ten, "axe_targets": 10}, BlazingSwing()), 3)
+        self.assertEqual(reach({"target": "dummies5", "axe_targets": 4}, BlazeAxe()), 4)
+        # ほかの3つも同じ。ラースアクスは3段目も一緒に変わり、2・4段目は上限が無い
+        for key, skills in (("swing_targets", (BlazingSwing(),)), ("twin_rush_targets", (TwinRush(),)),
+                            ("wrath_axe_targets", (WrathAxe(), WRATH_AXE_FOLLOW_UPS[1]()))):
+            for skill in skills:
+                with self.subTest(key=key, skill=skill.name):
+                    self.assertEqual(reach(ten, skill), 3)
+                    self.assertEqual(reach({**ten, key: 8}, skill), 8)
+                    self.assertEqual(reach({"target": "dummies5", key: 5}, skill), 5)
+        for stage in (WRATH_AXE_FOLLOW_UPS[0](), WRATH_AXE_FOLLOW_UPS[2]()):
+            self.assertEqual(reach(ten, stage), 10)
+            self.assertEqual(reach({**ten, "wrath_axe_targets": 4}, stage), 10)
+        self.assertEqual([s["key"] for s in battle.reach_skills(tpl.job)], list(battle.REACH_SKILLS))
+        formless = template(PRESETS["s4_twin_striker_formless_320_3min"].start.template).job
+        self.assertEqual([s["key"] for s in battle.reach_skills(formless)], list(battle.REACH_SKILLS)[1:])
+        # 既定の3は書かないのと同じ。使わない対象では落とし、かかし5体は4体まで
+        self.assertEqual(battle.normalize({**ten, "axe_targets": 3}), battle.normalize(ten))
+        self.assertEqual(battle.normalize({"target": "dummy", "axe_targets": 5}), (("target", "dummy"),))
+        for bad in ({"target": "dummies5", "axe_targets": 5}, {**ten, "axe_targets": 0}, {**ten, "axe_targets": 21}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                battle.normalize(bad)
+
     def test_start_state(self):
         """開始状態（start_<リソース>）: 書いたリソースだけ上限に対する割合で上書きし、書かなければテンプレートのまま。"""
         from engine.simulator import Simulator

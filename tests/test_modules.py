@@ -394,6 +394,70 @@ class HighestPrimaryRateTest(unittest.TestCase):
                 0.10 * job.mastery_element_bonus_rate,
             )
 
+    def _hp_wave_sim(self, *allies):
+        from engine.simulator import Simulator
+
+        builder = _builder(TWIN_STRIKER_CRIMSON, TWIN_STRIKER_CRIMSON_ABILITY_TREE)
+        builder.module("kiwami_hp_wave", 20).module_link_total(0)
+        for ally in allies:
+            builder.ally(ally)
+        return Simulator(builder.build(), expected_damage=True)
+
+    @staticmethod
+    def _boost(field, amount):
+        from model.modifier import Modifier
+
+        class Boost(Modifier):
+            def modify_active_final(self, context):
+                setattr(context.final_stat, field, getattr(context.final_stat, field) + amount)
+
+        return Boost()
+
+    def _rates(self, sim):
+        from game_data.battle_helpers import primary_rates
+        return primary_rates(sim)[0]
+
+    def test_hp_wave_destination_is_fixed_until_it_is_attached_again(self):
+        """極・HP変動の行き先は付いた時点で決まり、ほかの率が追い越しても、切れて付き直すまで動かない。"""
+        from game_data.modules.power_cores import HpWaveStack, KiwamiHpWave
+
+        sim = self._hp_wave_sim()
+        sim.buff_manager.add(self._boost("mastery", 0.30), 100)
+        base = self._rates(sim)
+        sim.gain_resource("hp", 1)                      # 満タンなので増えない＝付かない
+        self.assertEqual(self._rates(sim), base)
+        sim.spend_resource("hp", 1)
+        self.assertAlmostEqual(self._rates(sim)["mastery"], base["mastery"] + 0.10)
+        sim.buff_manager.add(self._boost("fast", base["mastery"] - base["fast"] + 0.05), 100)
+        sim.spend_resource("hp", 1)                     # 付いている間は付け直さない
+        rates = self._rates(sim)
+        self.assertAlmostEqual(rates["mastery"], base["mastery"] + 0.10)
+        self.assertAlmostEqual(rates["fast"], base["mastery"] + 0.05)
+        wave = next(a for a in sim.state.active_modifiers if isinstance(a.modifier, HpWaveStack))
+        sim.buff_manager.remove(wave)
+        sim.spend_resource("hp", 1)                     # 自分の+10%を含まない率で比べる
+        rates = self._rates(sim)
+        self.assertAlmostEqual(rates["mastery"], base["mastery"])
+        self.assertAlmostEqual(rates["fast"], base["mastery"] + 0.15)
+        self.assertEqual(KiwamiHpWave.DURATION, 5)
+
+    def test_hp_wave_in_constant_hp_change_moves_every_duration(self):
+        """HPが常に変化する状況では、行き先を効果時間ごとに決め直す。"""
+        sim = self._hp_wave_sim("real_combat")
+        sim.buff_manager.add(self._boost("mastery", 0.30), 100)
+        wave = next(m for m in sim.character.modules if m.name == "kiwami_hp_wave")
+        wave._retarget(sim)
+        before = self._rates(sim)
+        sim.buff_manager.add(self._boost("fast", before["mastery"] - before["fast"] - 0.05), 100)
+        sim.state.time = 4.9
+        wave._retarget(sim)
+        self.assertAlmostEqual(self._rates(sim)["mastery"], before["mastery"])
+        sim.state.time = 5.0
+        wave._retarget(sim)
+        rates = self._rates(sim)
+        self.assertAlmostEqual(rates["mastery"], before["mastery"] - 0.10)
+        self.assertAlmostEqual(rates["fast"], before["mastery"] + 0.05)
+
     @staticmethod
     def _stat(**rates):
         from model.final_stat import FinalStat

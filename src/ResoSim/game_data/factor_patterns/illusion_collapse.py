@@ -1,4 +1,4 @@
-"""祈願心相晶「幻滅の崩壊」（大陸版の名前は幻灭崩界、固有効果は幻灭冲击）。
+"""祈願心相晶「幻滅の崩界」（大陸版の名前は幻灭崩界、固有効果は幻灭冲击）。
 
 固有効果: 敵にダメージを与えると「幻滅の衝撃」が発動する（リキャスト5秒）。幻滅の衝撃は祈り強度×4000%の
 固定ダメージで、ダメージアップ・属性ボーナス・万能・増強・シーズンダメージを受けず、「暴」以外は会心しない。
@@ -106,7 +106,7 @@ class IllusionCollapseCore(Modifier):
         if has_node_modifier(character, Erosion):
             simulator.buff_manager.refresh(ErosionBuff(), Erosion.DURATION)
         if has_node_modifier(character, Weaken):
-            counter(simulator.state, "_illusion_collapse_weaken").value = 1
+            counter(simulator.state, "_illusion_collapse_weaken").value = simulator.state.time + Weaken.DURATION
 
     def _chain(self, simulator):
         if simulator.accumulate_events:
@@ -196,12 +196,14 @@ class Resolve(Modifier):
 
 
 class Weaken(Modifier):
-    """弱体化: 対象の被祈願ダメージ+2%（重複不可）。最初の発動から付いているものとする。"""
+    """弱体化: 対象の被祈願ダメージ+2%（重複不可）。幻滅の衝撃が出てから6秒間（出るたびに6秒に戻る）。"""
 
     DMG_GENMOU = 0.02
+    DURATION = 6.0
 
     def modify_final(self, context):
-        if counter(context.battle_state, "_illusion_collapse_weaken").value:
+        # 値は消える時刻
+        if context.battle_state.time < counter(context.battle_state, "_illusion_collapse_weaken").value:
             context.final_stat.dmg_genmou += self.DMG_GENMOU
 
 
@@ -227,7 +229,7 @@ class FinalCollapse(Modifier):
 
 ILLUSION_COLLAPSE = oath_pattern(
     id=PREFIX,
-    display_name="幻滅の崩壊",
+    display_name="幻滅の崩界",
     core=node(f"{PREFIX}_core", "幻滅の衝撃", IllusionCollapseCore()),
     branches=(
         branch(PREFIX, "a",

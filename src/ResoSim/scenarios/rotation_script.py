@@ -22,7 +22,7 @@
 | その他 | `compile_script(..., extra=...)` に渡したジョブ固有の手順（例: `("crimson",)`） |
 
 `steps[:loop_from]` が開幕、`steps[loop_from:]` が周回で、周回は戦闘時間の打ち切りまで
-繰り返す（`CYCLE_REPEATS` 回ぶん並べる）。
+繰り返す（`Rotation` の `cycle`。戦闘時間の無い実行では `CYCLE_REPEATS` 周で終わる）。
 
 条件の書き方は `scenarios/rotation_conditions.py`（リソース・残りリキャスト・バフの残り・
 押した回数など。ジョブ固有の条件は `compile_script(..., conditions=...)`）。
@@ -33,7 +33,7 @@ from dataclasses import dataclass
 
 from engine.actions import Guard, SkillAction, WaitUntil, When
 from engine.battle.activity import ActivityKind
-from engine.rotation.rotation import Rotation
+from engine.rotation.rotation import CYCLE_REPEATS, Rotation
 from game_data.battle_helpers import count_active, counter
 from scenarios.rotation_conditions import (
     compile_condition, format_condition, resolve_skill, uses_key,
@@ -46,9 +46,6 @@ CANCEL_WAIT_LIMIT = 3.0
 # 「条件まで待つ」の上限（秒）。条件が成り立たないまま止まり続けないように（戦闘時間の
 # 打ち切りが無いと、待ちの判定がキューに残り続けて戦闘が終わらない）
 WAIT_UNTIL_LIMIT = 30.0
-
-# 周回を並べる回数。1分の打ち切りに十分届く数（周回が短い候補でも尽きないように多め）
-CYCLE_REPEATS = 30
 
 # スキルを押す手順。`probe_steps` はこれらの手が実際に出た（使用が受理された）かを集める
 PROBED_KINDS = ("press", "use", "basic_cancel")
@@ -241,6 +238,10 @@ class BasicSkillAction(CountedSkillAction):
         self.skill = basic_skill(simulator.character).name
         return super().schedule(simulator, now)
 
+    def blocked_by_channel(self, simulator):
+        self.skill = basic_skill(simulator.character).name
+        return super().blocked_by_channel(simulator)
+
 
 def cancel_ready(name, gap=0.0):
     """通常攻撃キャンセルで `name` を押してよいか（`basic_cancel` の手順）。
@@ -366,7 +367,8 @@ def compile_script(script, imagines, extra=None, repeats=CYCLE_REPEATS, conditio
 
     `imagines` は装備しているイマジンの名前、`extra` はジョブ固有の手順
     （種類 → 引数を受けて `Action` の列を返す関数）、`conditions` はジョブ固有の条件
-    （種類 → 引数を受けて `predicate(simulator)` を返す関数）。
+    （種類 → 引数を受けて `predicate(simulator)` を返す関数）。`repeats` は戦闘時間の無い
+    実行での周回の上限（あれば、打ち切られるまで繰り返す）。
     """
     def expand(steps, offset):
         actions = []
@@ -380,8 +382,7 @@ def compile_script(script, imagines, extra=None, repeats=CYCLE_REPEATS, conditio
             actions.extend(compiled)
         return actions
 
-    cycle = expand(script.cycle, script.loop_from)
-    return Rotation(expand(script.opening, 0) + cycle * (repeats if cycle else 0))
+    return Rotation(expand(script.opening, 0), expand(script.cycle, script.loop_from), repeats)
 
 
 # ----------------------------------------------------------------

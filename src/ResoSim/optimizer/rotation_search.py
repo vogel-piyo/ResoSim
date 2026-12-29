@@ -10,6 +10,7 @@
 | 挿入 | テンプレートの `rotation_moves`（手順の短い列）を任意の位置へ挿し込む |
 | しきい値 | 「待つ」の秒数と、条件（`if`/`wait_until`）の中のしきい値を、種類ごとの幅（`THRESHOLD_DELTAS`。「待つ」は ±0.25/0.5/1秒）だけ増減する（範囲の外には出さない） |
 | 待ちの対象 | 「待つ」の対象を `rotation_wait_targets` の別のスキルへ替える |
+| 待つ条件 | 「待つ」と「条件で待つ」を、`rotation_moves` に出てくる別の「条件で待つ」へ替える（挿し込むだけでは元の待ちと直列になり、待ちを短くできない） |
 | イマジンの対象 | 「切れたイマジンを入れ直す」を片方のイマジンだけ（`"@imagine1"`/`"@imagine2"`）にする・片方だけを両方/もう片方にする（条件の中の手順も） |
 | 条件を付ける | 手順を `("if", 条件, 手順)` で包む（条件はテンプレートの `rotation_conditions`） |
 | 条件を外す/替える/反転 | `if` を外す・別の候補の条件へ替える・`not` を付け外しする |
@@ -18,6 +19,7 @@
 条件の付け外しは `conditions` を渡したときだけ作る（空なら以前と同じ近傍）。
 `threshold_grid` は近傍とは別に、しきい値1つを広い範囲の格子で動かした候補を作る
 （`optimizer/rotation_methods.py` の精度用の手法が、山登りの後に使う）。
+条件そのものを組み立てる候補は `optimizer/condition_compose.py`（手法 `compose`）。
 
 周回に「押す」手順が1つも無い候補は時間が進まないので作らない。
 採否は他のブロックと同じくレース（実際のシミュレーション）で決める。
@@ -175,6 +177,25 @@ def _wait_changes(script, wait_targets):
                 yield key, _replace_step(script, i, variant)
 
 
+def wait_conditions(moves):
+    """挿し込む手順の候補に出てくる「条件で待つ」の条件（重複なし・出てきた順）。"""
+    return tuple(dict.fromkeys(
+        step[1] for move in moves for step in move if step[0] == "wait_until"))
+
+
+def _wait_condition_changes(script, conditions):
+    """「待つ」「条件で待つ」を別の条件で待つ形に替える。"""
+    steps = script.steps
+    for i, step in enumerate(steps):
+        if step[0] not in ("wait", "wait_until"):
+            continue
+        for condition in conditions:
+            variant = ("wait_until", condition)
+            if variant != step:
+                key = ("rewait", _region(script, i), _around(steps, i, i + 1), condition)
+                yield key, _replace_step(script, i, variant)
+
+
 # 「入れ直す」の対象。名前ではなく枠で書く（最適化はイマジンを差し替えるので、名前だと装備していない
 # ものを指しうる）
 IMAGINE_TARGETS = (("imagines",), ("imagine", "@imagine1"), ("imagine", "@imagine2"))
@@ -264,10 +285,16 @@ def labeled_rotation_neighbors(script, moves=(), wait_targets=(), conditions=(),
         *_insertions(script, moves),
         *_threshold_changes(script, THRESHOLD_DELTAS if deltas is None else deltas),
         *_wait_changes(script, wait_targets),
+        *_wait_condition_changes(script, wait_conditions(moves)),
         *_imagine_target_changes(script),
         *_guards(script, conditions),
         *_loop_shifts(script),
     )
+    return number_labels(script, generated)
+
+
+def number_labels(script, generated):
+    """`(手のラベル, 候補)` の並びから、元と同じもの・重複・組めないものを除き、ラベルを一意にする。"""
     seen = set()
     occurrences = {}
     result = []

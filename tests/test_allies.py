@@ -394,7 +394,8 @@ class AllyImagineTest(unittest.TestCase):
             return builder.build()
 
         def rotation():
-            return Rotation([SkillAction("raging_gold")] + list(crimson_rotation().actions))
+            steps = crimson_rotation()
+            return Rotation([SkillAction("raging_gold")] + steps.actions, steps.cycle)
 
         alone = run(character(), rotation()).result.skill_count["raging_gold_lightning"]
         both = run(character("imagine_raging_gold"), rotation()).result.skill_count["raging_gold_lightning"]

@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from engine.events.event import SkillUseEvent
+from engine.events.event import SkillUseEvent, channel_blocks
 
 
 class Action(ABC):
@@ -7,6 +7,10 @@ class Action(ABC):
     # 実行中の発動/詠唱が終わる（＝操作可能になる）のを待ってから実行するか。
     # Rotation がこのフラグを見る。
     waits_for_idle = True
+
+    def blocked_by_channel(self, simulator):
+        """実行中の発動の継続を中止できない手か（`Rotation` は継続が終わるまで待つ）。"""
+        return False
 
     @abstractmethod
     def schedule(self, simulator, now):
@@ -40,6 +44,12 @@ class SkillAction(Action):
         self.delay = delay
         self.waits_for_idle = not interrupt
         self.on_accepted = on_accepted
+
+    def blocked_by_channel(self, simulator):
+        skill = self.skill
+        if isinstance(skill, str):
+            skill = simulator.character.skill(skill)
+        return self.waits_for_idle and channel_blocks(simulator, skill)
 
     def schedule(self, simulator, now):
         skill = self.skill
@@ -98,6 +108,9 @@ class When(Action):
         self.predicate = predicate
         self.action = action
         self.waits_for_idle = action.waits_for_idle
+
+    def blocked_by_channel(self, simulator):
+        return self.action.blocked_by_channel(simulator) and self.predicate(simulator)
 
     def schedule(self, simulator, now):
         if not self.predicate(simulator):

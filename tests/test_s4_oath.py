@@ -7,6 +7,7 @@
 
 import dataclasses
 import unittest
+from types import SimpleNamespace
 
 import _bootstrap  # noqa: F401  (sys.path 設定)
 
@@ -302,7 +303,8 @@ class MeritMarksTest(unittest.TestCase):
         # 最初のヒットの前に待っても刻傷が貯まってはいけない（最適化が開幕に待ちを並べていた）
         def total(wait, selections):
             simulator = Simulator(crimson(MERIT_MARKS, selections), seed=0, expected_damage=True)
-            simulator.execute_action(Rotation([WaitAction(wait)] + list(rotation().actions)))
+            steps = rotation()
+            simulator.execute_action(Rotation([WaitAction(wait)] + steps.actions, steps.cycle))
             simulator.run(until=40, from_first_hit=True)
             return simulator.result.total_damage
 
@@ -362,10 +364,19 @@ class ImprintTest(unittest.TestCase):
             Imprint("atk_up", 0.031)
 
     def test_same_conversion_imprint_counts_once(self):
+        # 同じ効果は値の一番大きい1つだけ（着けた順によらない）
         character = crimson(factors=self.G3, imprints=(
-            "crit_up_mastery_down:0.1", "crit_up_mastery_down:0.1",
+            "crit_up_mastery_down:0.05", "crit_up_mastery_down:0.1",
         ))
-        self.assertEqual([i.inactive for i in character.imprints], [False, True])
+        self.assertEqual([i.inactive for i in character.imprints], [True, False])
+
+    def test_conversion_imprint_lowers_a_fixed_amount(self):
+        # 上げる側だけが値で変わり、下げる側は値によらず6%
+        for value in (0.03, 0.10):
+            stat = SimpleNamespace(crit_conversion_multiplier=1.0, mastery_conversion_multiplier=1.0)
+            Imprint("crit_up_mastery_down", value).modify_raw(SimpleNamespace(working_stat=stat))
+            self.assertAlmostEqual(stat.crit_conversion_multiplier, 1 + value)
+            self.assertAlmostEqual(stat.mastery_conversion_multiplier, 0.94)
 
     def test_class_imprint_only_raises_its_skill(self):
         # 1ヒットのステータスで見る（合計はゲージを通して経過が変わる）
@@ -454,9 +465,13 @@ class TwinStrikerFactorTest(unittest.TestCase):
 
     def test_sixth_sense_x5_multiplies_the_bonus_of_the_final_strike(self):
         x5 = crimson(factors=("twin_striker_s4_sixth_x5_g1",))
-        plain = self._final_strike_stat(crimson(), 10).final_dmg_bonus
+        plain = self._final_strike_stat(crimson(), 5).final_dmg_bonus
+        self.assertAlmostEqual(self._final_strike_stat(x5, 5).final_dmg_bonus, 6 * plain)
+        # 1回ごとにたまる量が6倍で、上限はそのまま。特異点X3 も着ければ上限が無くなる
+        self.assertAlmostEqual(self._final_strike_stat(x5, 10).final_dmg_bonus, FinalStrike.FINAL_DMG_CAP)
+        both = crimson(factors=("twin_striker_s4_sixth_x5_g1", "twin_striker_s4_singularity_x3_g1"))
         self.assertAlmostEqual(
-            self._final_strike_stat(x5, 10).final_dmg_bonus, 6 * plain)
+            self._final_strike_stat(both, 10).final_dmg_bonus, 10 * 6 * FinalStrike.FINAL_DMG_PER_CRIT)
 
     def test_singularity_x3_crit_damage_follows_the_final_crit_rate(self):
         """会心1%につき+3%。会心率は、後から積まれるバフと会心率に掛かる割合まで入れた値。"""
@@ -530,7 +545,7 @@ class NodeEffectTest(unittest.TestCase):
 
         def final(stacks):
             state = BattleState.from_character(character)
-            state_of(state, "_imagine_manifest_chain", imagine_manifest._ChainStacks).expiries = [9.0] * stacks
+            state_of(state, "_imagine_manifest_chain", imagine_manifest._ChainStacks).__dict__.update(count=stacks, until=9.0)
             context = DamageContext(battle_state=state, character=character, skill=imagine)
             StatCalculator().build(context)
             return context.final_stat
@@ -552,6 +567,73 @@ class NodeEffectTest(unittest.TestCase):
             return battle_will.will_stacks(sim.state)
 
         self.assertEqual((stacks(0), stacks(1)), (1, 0))
+
+    def test_strong_beat_also_multiplies_the_attack_of_the_basic_stack(self):
+        """強拍重奏の1.6倍は、力奏の章の攻撃力の分にも掛かる（実測の終了時の攻撃力+%が 1.12%×4.6）。"""
+        from game_data.factor_patterns.element_symphony import Power, StrongBeat, _state
+        from game_data.factor_patterns.oath import has_node_modifier
+
+        pattern = self._pattern("element_symphony")
+        selections = tuple(
+            next((i for i, option in enumerate(b.options)
+                  if any(isinstance(m, (Power, StrongBeat)) for m in option.modifiers)), 0)
+            for b in pattern.branches)
+        character = crimson(pattern=pattern, selections=selections)
+        self.assertTrue(has_node_modifier(character, Power) and has_node_modifier(character, StrongBeat))
+
+        def atk(*kinds):
+            sim = Simulator(character, expected_damage=True)
+            _state(sim.state).until.update({kind: 100.0 for kind in kinds})
+            return sim.final_stat().atk
+
+        special = atk("special") - atk()
+        self.assertGreater(special, 0)
+        self.assertAlmostEqual((atk("basic") - atk()) / special, StrongBeat.MULTIPLIER)
+
+    def _with_option(self, pattern_id, name):
+        """名前のノードを選んだ炎舞（ほかの分岐は0番目）。"""
+        pattern = self._pattern(pattern_id)
+        return crimson(pattern=pattern, selections=tuple(
+            next((i for i, option in enumerate(b.options) if option.display_name == name), 0) for b in pattern.branches))
+
+    def test_modulation_looks_at_the_skill_not_its_type(self):
+        """転調共鳴: 前回と違うスキル（種別が同じでも）で付き、同じスキルを続けると消える。通常攻撃は数えない。"""
+        from game_data.factor_patterns.element_symphony import MODULATION, _state
+
+        character = self._with_option("element_symphony", "転調共鳴")
+        sim = Simulator(character, expected_damage=True)
+        core = next(m for m in character.factor_modifiers if type(m).__name__ == "ElementSymphonyCore")
+        found = []
+        for name in ("burning_cross", "burning_rush", "blazing_swing", "burning_rush", "burning_cross"):
+            core.on_cast(character.skill(name), sim)
+            found.append(MODULATION in _state(sim.state).active(0.0))
+        self.assertEqual(found, [False, True, True, False, True])
+
+    def test_burst_marks_do_not_gather_during_the_effect(self):
+        """思念爆発: 効果中は印がたまらず、もう一度共鳴スキルを使うと消える。"""
+        from game_data.battle_helpers import count_active, counter
+        from game_data.factor_patterns.imagine_manifest import _MARKS, BurstBuff
+        from game_data.imagines.gold import MukuBoss
+
+        character = self._with_option("imagine_manifest", "思念爆発")
+        sim = Simulator(character, expected_damage=True)
+        core = next(m for m in character.factor_modifiers if type(m).__name__ == "ImagineManifestCore")
+        rush, boss = character.skill("burning_rush"), MukuBoss()
+        seen = []
+        for skill in (rush, rush, boss, rush, boss, rush):
+            core.on_cast(skill, sim)
+            seen.append((counter(sim.state, _MARKS).value, count_active(sim.state, BurstBuff)))
+        self.assertEqual(seen, [(1, 0), (2, 0), (0, 1), (0, 1), (0, 0), (1, 0)])
+
+    def test_weaken_ends_after_six_seconds(self):
+        character = self._with_option("illusion_collapse", "弱体化")
+        sim = Simulator(character, expected_damage=True)
+        before = sim.final_stat().dmg_genmou
+        core = next(m for m in character.factor_modifiers if type(m).__name__ == "IllusionCollapseCore")
+        core.on_hit(SimpleNamespace(skill=character.skill("burning_rush")), None, sim)
+        self.assertAlmostEqual(sim.final_stat().dmg_genmou - before, 0.02)
+        sim.state.time = 6.0
+        self.assertAlmostEqual(sim.final_stat().dmg_genmou, before)
 
     def test_shrimpshroom_paralyze_ratio(self):
         from game_data.imagines.new_s4 import ShrimpshroomParalyze

@@ -81,16 +81,14 @@ class EclipseBloomShade(_ScalingRemnant):
     （汎用ダメージの区分とした。仮）。ほかの敵へのダメージには乗らない。"""
 
     class Buff(ImagineBuff):
-        def adjust_target_damages(self, context, damages, indices):
-            stat = context.final_stat
-            extra = stat.main_target_dmg_bonus
-            region = 1 + stat.dmg_bonus + stat.skill_dmg_bonus
-            if not extra or region <= 0:
+        def adjust_target_bonuses(self, context, bonuses, indices):
+            extra = context.final_stat.main_target_dmg_bonus
+            if not extra:
                 return
             lead = context.battle_state.target.alive_indices()[0]
             for position, index in enumerate(indices):
                 if index != lead:
-                    damages[position] *= (region - extra) / region
+                    bonuses[position] -= extra
 
     name = "eclipse_bloom_shade"
     display_name = "蝕花の残影"
@@ -327,7 +325,8 @@ class StreamShadow(Imagine):
             return      # 当たる敵が決まっている攻撃
         target = target_state(context.battle_state)
         reached = 1 if target is None or not target.multi else len(result.target_damages)
-        for limit in (skill.max_targets, context.attack.max_targets):
+        skill_limit = skill.max_targets if target is None else target.skill_limit(skill)
+        for limit in (skill_limit, context.attack.max_targets):
             if limit is not None and limit <= reached:
                 return
         if reached:

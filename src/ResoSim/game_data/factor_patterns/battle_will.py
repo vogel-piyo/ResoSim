@@ -147,7 +147,7 @@ class RaisedLimit(Modifier):
 
 
 class Lingering(Modifier):
-    """余剰持続: 戦意が減るとき30%で返還（静止中は減らないので効かない）。"""
+    """余勢持続: 戦意が減るとき30%で返還（静止中は減らないので効かない）。"""
 
 
 class TenfoldCollapse(Modifier):
@@ -172,7 +172,7 @@ BATTLE_WILL = oath_pattern(
                node(f"{PREFIX}_boiling", "闘気沸騰", BoilingSpirit())),
         branch(PREFIX, "d",
                node(f"{PREFIX}_raised_limit", "激情上限", RaisedLimit()),
-               node(f"{PREFIX}_lingering", "余剰持続", Lingering())),
+               node(f"{PREFIX}_lingering", "余勢持続", Lingering())),
     ),
     capstone=node(f"{PREFIX}_final", "十重崩撃", TenfoldCollapse()),
 )

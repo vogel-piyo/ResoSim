@@ -28,6 +28,7 @@ from game_data.battle_helpers import (
     target_is_elite,
     target_state,
 )
+from game_data.skills.skill_grades import derived_class
 from game_data.skills.twin_striker_crimson import (
     CrimsonImpact,
     Eruption,
@@ -44,7 +45,7 @@ from model.modifier import Modifier
 from model.plain_sum import plain_sum
 
 
-# 「クロス／ラーヴァ／クリムゾン」の3種（炎舞連撃・堕炎の宿命が対象にする）
+# 「クロス／ラーヴァ／クリムゾン」の3種（炎舞連撃・墜炎の宿命が対象にする）
 COMBO_TARGET_SKILLS = ("burning_cross", "lava_impact", "crimson_impact")
 
 
@@ -345,9 +346,10 @@ class FlameContract(Ability):
     イグニッション中、炎舞回復効果2倍、炎舞ゲージの最終コスト半減。
 
     「回復効果2倍」は回復効果（crimson_gauge_up）のバケットへ+100%。
-    「最終コスト半減」は BurningRush._pay が読む倍率（炎舞ゲージの支払いにだけ掛かる）。
+    「最終コスト半減」は BurningRush._pay が読む倍率（炎舞ゲージの支払いにだけ掛かる）。いまのゲーム内の説明には無く、
+    バーニングラッシュも炎舞ゲージを払わないので何も変わらない。
     """
-    EFFECT = "イグニッション中、炎舞回復効果が2倍、炎舞ゲージの最終コストが半減。"
+    EFFECT = "イグニッション中、炎舞回復効果が2倍。"
 
     name = "crimson_flame_contract"
 
@@ -411,7 +413,7 @@ def use_crimson_impact(simulator):
     if state.activity is not None:
         simulator.activity_manager.cancel(simulator, "other_skill")
     counter(state, "_crimson_lava_uses").value = 0
-    skill = CrimsonImpact()
+    skill = derived_class(simulator.character, CrimsonImpact)()
     timing = simulator.timing.for_skill(simulator, skill)
     state.busy_until = max(state.busy_until, state.time + timing.activation_time)
     if simulator.debug_log is not None:
@@ -588,7 +590,7 @@ class InfernoMastery(Ability):
 
     「炎魂が減少しない」は**ほぼ no-op**（frame_soul の持続10秒＝時間減衰そのものが
     ResourceManager に無いので、放っておいても減らない）。実際に減る経路は
-    堕炎の宿命による消費だけなので、そちらがこのアビリティの有無を見て消費を止めている。
+    墜炎の宿命による消費だけなので、そちらがこのアビリティの有無を見て消費を止めている。
     """
     EFFECT = "イグニッションの発動時に炎魂を5スタック獲得し、効果中は炎魂が減少しない。イグニッションの効果中は筋力+15%。"
 
@@ -681,6 +683,19 @@ def eruption_stage_chances(simulator):
     return tuple(chance + bonus for chance in ERUPTION_STAGE_CHANCES)
 
 
+def capped_stage_chances(chances):
+    """段の確率の合計が1を超えるときは、比例で縮めて合計を1にする（超えなければそのまま）。
+
+    第六感X4 とバーニングギア（各段+20%）にイラプション［幸運］の上乗せが重なると合計が1を超える。6分間の2つの
+    測定の約6450ヒットでは必ずどれかの段が出て、割合は 1/2/3段 44.9/30.5/24.5%。比例で縮める形は 43.2/31.4/25.4%、
+    3段目から埋める形は 41.8/32.2/26.1% で、後者は合わない（実測は1段目がさらに多く、比例で縮める形も仮）。
+    """
+    total = plain_sum(chances)
+    if total <= 1:
+        return chances
+    return tuple(chance / total for chance in chances)
+
+
 def expected_stages(chances):
     return plain_sum((i + 1) * chance for i, chance in enumerate(chances))
 
@@ -712,6 +727,7 @@ def trigger_eruptions(simulator, context, ratio, fixed, chances, rng_key, source
               else [None])
     if not struck:
         return
+    chances = capped_stage_chances(chances)
     if simulator.accumulate_events:
         eruption = Eruption(ratio=ratio, fixed=fixed, count=1, max_targets=len(struck))
         eruption.source_skill = source_skill
@@ -785,7 +801,7 @@ class EruptionFlameDance(Ability):
 
 
 class FallenFlameFate(Ability):
-    """堕炎の宿命
+    """墜炎の宿命
 
     クロス／ラーヴァ／クリムゾン発動時、炎魂を最大2スタック消費。
     1スタックにつきその回のスキルの火属性ボーナス+10%。

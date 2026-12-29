@@ -13,7 +13,7 @@
 | 因子 | 装備している因子を同じ種別の別の因子へ1つ差し替える | レース |
 | 映痕 | 着けている映痕の1つ（または同じもの全部）を、同じ種類（属性/クラス）の別の効果へ替える。値は外した映痕と同じ品質（不朽の値に対する割合）にする（`optimize_imprints`） | レース |
 | アビリティ | 名前付きアビリティの集合を1つ外す/足す/入れ替える（ノードは `AbilityTree.complete`） | レース |
-| ローテーション | 手順の列を1か所だけ変える（削除・入れ替え・挿入・しきい値・待ちの対象・条件の付け外し・周回の開始。`rotation_search`）。手法（`rotation_method`。`rotation_methods`）で近傍の広さ・レースの段・仕上げのしきい値の格子探索を切り替える。`combine=True` なら、採用したあと同じレースで有意に良かった他の手を重ねた案も試す。最後に結果を変えない手を取り除く（`prune_rotation`）。登る前に、手持ちのローテーション（`rotation_pool`: 外から渡したもの＋この回で採用したもの）から出発点を選び直す | レース |
+| ローテーション | 手順の列を1か所だけ変える（削除・入れ替え・挿入・しきい値・待ちの対象・条件の付け外し・周回の開始。`rotation_search`）。手法（`rotation_method`。`rotation_methods`）で近傍の広さ・レースの段・仕上げ（しきい値の格子探索・待つ条件の総当たり）を切り替える。`combine=True` なら、採用したあと同じレースで有意に良かった他の手を重ねた案も試す。最後に結果を変えない手を取り除く（`prune_rotation`）。登る前に、手持ちのローテーション（`rotation_pool`: 外から渡したもの＋この回で採用したもの）から出発点を選び直す。周が終わったら、2周ぶんに並べた形とテンプレートの骨組みからも登って比べる（`explore_rotation_starts`） | レース |
 
 「レース」は `Evaluator.race`。今のビルドも候補に入れて測り、最後の段で今のビルドより
 **標準誤差の `accept_z` 倍を超えて良い**ときだけ乗り換える（騒がしい評価で、たまたま
@@ -30,6 +30,7 @@
 """
 
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from itertools import combinations, product
 
@@ -44,8 +45,12 @@ from optimizer.equipment_search import (
 from optimizer.dead_weight import dead_weight
 from optimizer.evaluator import t_threshold
 from optimizer.objective import MEAN, objective as resolve_objective
+from optimizer.condition_compose import (
+    composed_neighbors, condition_atoms, enumerated_waits, simplified,
+)
 from optimizer.rotation_methods import DEFAULT_METHOD, rotation_method as resolve_rotation_method
 from scenarios.rotation_conditions import IMAGINE_SLOTS
+from scenarios.rotation_script import RotationScript
 from optimizer.rotation_search import (
     _valid as _valid_script, labeled_rotation_neighbors, threshold_grid, uses_any, without_skills,
 )
@@ -77,6 +82,9 @@ PRUNE_MARGIN = 0.0003
 OBJECTIVE_PRUNE_MARGIN = 0.001
 # 「一度も出ない手」を調べる本数（seed 0..N-1。どの seed でも受理されなかった押す/即押しの手を抜く）
 PRUNE_PROBE_RUNS = 16
+
+# 2周ぶんに並べた出発点（`Optimizer.rotation_starts`）を作る周回の長さの上限（手の数）
+DOUBLED_CYCLE_LIMIT = 16
 
 # イマジン2枠の全組をレースにかける上限。候補が多い（全種なら67体で2千組を超える）ときは
 # 1枠ずつの差し替えにして、座標上昇の周回で2枠とも動かす
@@ -281,7 +289,18 @@ class Optimizer:
 
     # ----------------------------------------------------------------
     def run(self):
-        spec = self.start
+        spec = self._rounds(self.start, self.blocks)
+        if "rotation" in self.blocks and self.rotation_method.starts:
+            found = self.explore_rotation_starts(spec)
+            if found != spec and len(self.blocks) > 1:
+                # ローテーションの形が変わったので、ほかのブロックも合わせ直す
+                self.log("新しいローテーションに合わせて、ほかのブロックを見直す")
+                found = self._rounds(found, self.blocks)
+            spec = found
+        return spec
+
+    def _rounds(self, spec, blocks):
+        """`blocks` を順に回す周を、変化が無くなるまで（`max_rounds` 周まで）繰り返す。"""
         rounds = 0
         verifying = False
         # 確認の周回は max_rounds に数えない（上限の周で変化が無くなっても確認はする）
@@ -305,8 +324,8 @@ class Optimizer:
                 "abilities": self.optimize_abilities,
                 "rotation": self.optimize_rotation,
             }
-            for name in self.blocks:
-                if name == "branches" and "imagines" in self.blocks:
+            for name in blocks:
+                if name == "branches" and "imagines" in blocks:
                     continue   # イマジンのブロックが一緒に回している
                 simulations = self.evaluator.simulations
                 started = time.time()
@@ -933,6 +952,21 @@ class Optimizer:
                 spec = self._choose("映痕（効いていないもの）", spec, moves)
         return spec
 
+    @contextmanager
+    def _isolated(self):
+        """手の記憶・一度も出ない手の記録・採用の履歴・レースの段などを、この間だけ別にする（ログは字下げする）。"""
+        names = ("memory", "dead_rotation_steps", "history", "filtering", "skipped", "improving",
+                 "stages", "keep", "log", "_tuned")
+        saved = {name: getattr(self, name) for name in names}
+        log = self.log
+        self.memory, self.dead_rotation_steps, self.history = {}, set(), []
+        self.log = lambda message: log("    " + message)
+        try:
+            yield
+        finally:
+            for name, value in saved.items():
+                setattr(self, name, value)
+
     def _retune(self, spec, label, light=False):
         """アビリティとローテーションを少しだけ詰め直したもの（`optimize_mastery` の比較用）。
 
@@ -948,19 +982,14 @@ class Optimizer:
             self.log(f"    -- 詰め直し: {label}（前の結果を使う） --")
             return cached
         start = spec
-        saved = (self.memory, self.dead_rotation_steps, self.history, self.filtering, self.skipped,
-                 self.improving, self.stages, self.keep)
-        self.memory, self.dead_rotation_steps, self.history = {}, set(), []
-        if light:
-            # 軽く: 少ない本数で、ローテーションを数手（取り除く手順も省く）・効いていない
-            # アビリティと映痕の片付け・アビリティを数手
-            self.stages, self.keep = self.stages[:2], (None,)
-        self.filtering = False
-        log = self.log
-        self.log = lambda message: log("    " + message)
-        log(f"    -- 詰め直し: {label} --")
         rotation = "rotation" in self.blocks and self.template.rotation_script is not None
-        try:
+        self.log(f"    -- 詰め直し: {label} --")
+        with self._isolated():
+            self.filtering = False
+            if light:
+                # 軽く: 少ない本数で、ローテーションを数手（取り除く手順も省く）・効いていない
+                # アビリティと映痕の片付け・アビリティを数手
+                self.stages, self.keep = self.stages[:2], (None,)
             if light:
                 if rotation:
                     spec = self.optimize_rotation(
@@ -985,10 +1014,6 @@ class Optimizer:
                         spec = self.optimize_rotation(spec)
                     if spec == before:
                         break
-        finally:
-            self.log = log
-            (self.memory, self.dead_rotation_steps, self.history, self.filtering, self.skipped,
-             self.improving, self.stages, self.keep) = saved
         self._retuned[(start, light)] = spec
         return spec
 
@@ -1129,7 +1154,8 @@ class Optimizer:
         """手順の列を1か所ずつ変えた候補をレースにかけ、採用されなくなるまで繰り返す。
 
         近傍の広さ・レースの段・仕上げは手法（`self.rotation_method`）で決まる。仕上げの
-        しきい値の格子探索（精度用）で採用があれば、構造が変わりうるので山登りへ戻る。
+        しきい値の格子探索（`precise`）・待つ条件の総当たり（`compose`。`prune=False` の軽い詰め直しでは
+        行わない）で採用があれば、構造が変わりうるので山登りへ戻る。
         アビリティの数値ノードを揃えるのに使う重み（`self.weights`）は読まない。
 
         `steep`（割合）を渡すと、`max_iterations` 手を使い切っても、直前に採用した手の伸びが
@@ -1156,9 +1182,10 @@ class Optimizer:
             ]
             new = self._choose("ローテーション", spec, candidates, stages, keep)
             if new == spec:
-                if not method.line_points:
-                    break
-                new = self.line_search_rotation(spec)
+                if method.line_points:
+                    new = self.line_search_rotation(spec)
+                elif method.compose and prune:
+                    new = self.search_wait_conditions(spec)
                 if new == spec:
                     break
                 spec = new
@@ -1186,6 +1213,15 @@ class Optimizer:
             spec = new
         return spec
 
+    def search_wait_conditions(self, spec):
+        """周回の「待つ」1つを、部品3つまでで書ける条件のすべてに替えた候補をレースにかける。"""
+        candidates = [
+            (key, spec.with_(rotation=script))
+            for key, script in enumerated_waits(spec.rotation_script, self._condition_atoms(spec))
+        ]
+        stages, keep = self._rotation_stages()
+        return self._choose("ローテーション（条件の総当たり）", spec, candidates, stages, keep)
+
     def _seed_rotation(self, spec):
         """ローテーションの出発点を、手持ちの良いローテーション（`rotation_pool`）から選び直す。
 
@@ -1204,6 +1240,51 @@ class Optimizer:
             return spec
         stages, keep = self._rotation_stages()
         return self._choose("ローテーション（出発点）", spec, candidates, stages, keep)
+
+    def rotation_starts(self, spec):
+        """別に登ってみる出発点 `[(名前, RotationScript), ...]`（`explore_rotation_starts`）。
+
+        - 今の周回を2周ぶんに並べたもの: 結果は同じだが、1周目と2周目で違う手にできるようになる
+          （周回が `DOUBLED_CYCLE_LIMIT` 手より長ければ作らない。すでに2周ぶんのことが多く、近傍も増えすぎる）
+        - テンプレートの骨組み（`Template.rotation_starts`）。装備していないスキルの手は除く
+        """
+        current = spec.rotation_script
+        starts = []
+        if 0 < len(current.cycle) <= DOUBLED_CYCLE_LIMIT:
+            starts.append(("2周ぶん", RotationScript(current.steps + current.cycle, current.loop_from)))
+        for index, script in enumerate(self.template.rotation_starts, start=1):
+            starts.append((f"骨組み{index}", without_skills(
+                script, self._unequipped(spec), self.template.rotation_step_skills)))
+        return [
+            (label, script) for label, script in starts
+            if script != current and _valid_script(script)
+            and not (self.preset.no_auto_assist and _adds_auto_assist(script, current))
+        ]
+
+    def explore_rotation_starts(self, spec):
+        """別の出発点からもローテーションだけを登り、有意に良ければ乗り換える。
+
+        1手ずつ登るので、今のローテーションから2手以上同時に変えないと良くならない形には届かない。周ごとに違う手を
+        押す形と、クロスをチャージが無ければ待たずに飛ばす形がそうだった（手の候補には足りている）。
+        登る間は手の記憶と手持ちのローテーション（`rotation_pool`）を空にする——手持ちがあると、登り始める前に
+        今のローテーションへ戻ってしまう（`_seed_rotation`）。
+        """
+        if self.template.rotation_script is None:
+            return spec
+        pool, found = self.rotation_pool, []
+        for label, script in self.rotation_starts(spec):
+            self.log(f"== 別の出発点から登る: {label} ==")
+            with self._isolated():
+                self.rotation_pool = []
+                try:
+                    found.append(self._rounds(spec.with_(rotation=script), ("rotation",)))
+                finally:
+                    self.rotation_pool = pool
+            self._remember_rotation(found[-1].rotation_script)
+        if not found:
+            return spec
+        stages, keep = self._rotation_stages()
+        return self._choose("ローテーション（別の出発点）", spec, found, stages, keep)
 
     def _remember_rotation(self, script):
         if script not in self.rotation_pool:
@@ -1232,6 +1313,7 @@ class Optimizer:
         手順だけにする）。条件を外す手は登る途中の近傍にもあるが、有意に良くなければ採用されないので、
         効いていない条件が残る（3分間の人型2の最適解で、ロローラだけの入れ直しに付いた「霊火100以上」は
         外しても +0.005% ±0.007% だった。出発点の条件の名残り）。手順ごと抜く方を先に試す。
+        手法が条件を組み立てるもの（`compose`）なら、最後に、組んだ条件の中の部品も同じ基準で外す。
         """
         if self.template.rotation_script is None:
             return spec
@@ -1289,7 +1371,11 @@ class Optimizer:
                     if negligible(variant, spec) and negligible(variant, best)
                 ]
                 if not loose:
-                    return spec
+                    shorter = self._simplify_condition(spec, best, runs, negligible)
+                    if shorter is None:
+                        return spec
+                    spec = shorter
+                    continue
                 chosen = max(loose, key=lambda i: self.evaluator.estimate(unwrapped[i], runs).mean)
                 self.log("  [ローテーション] 結果をほとんど変えない条件を 1 つ外した")
                 spec = unwrapped[chosen]
@@ -1308,6 +1394,28 @@ class Optimizer:
             chosen = max(idle, key=lambda i: self.evaluator.estimate(variants[i], runs).mean)
             self.log("  [ローテーション] 結果をほとんど変えない手を 1 つ取り除いた")
             spec = variants[chosen]
+
+    def _simplify_condition(self, spec, best, runs, negligible):
+        """組んだ条件（`and`/`or`）の中の、外しても結果のほとんど変わらない部品を1つ外したもの（無ければ None）。"""
+        if not self.rotation_method.compose:
+            return None
+        script = spec.rotation_script
+        variants = []
+        for index, step in enumerate(script.steps):
+            if step[0] in ("wait_until", "if"):
+                variants += [
+                    spec.with_(rotation=script.replace_steps(
+                        script.steps[:index] + ((step[0], shorter) + step[2:],) + script.steps[index + 1:],
+                        script.loop_from,
+                    ))
+                    for shorter in simplified(step[1])
+                ]
+        self.evaluator.ensure(variants, runs)
+        idle = [v for v in variants if negligible(v, spec) and negligible(v, best)]
+        if not idle:
+            return None
+        self.log("  [ローテーション] 条件の中の、結果をほとんど変えない部品を 1 つ外した")
+        return max(idle, key=lambda v: self.evaluator.estimate(v, runs).mean)
 
     def replace_dead_steps(self, spec, probe_runs=PRUNE_PROBE_RUNS):
         """一度も出ない手を直したローテーション（直す手が無ければ None）。
@@ -1381,32 +1489,59 @@ class Optimizer:
     def _uses_unequipped(self, step, spec):
         return uses_any(step, self._unequipped(spec), self.template.rotation_step_skills)
 
-    def _rotation_neighbors(self, script, spec=None):
-        """ローテーションの近傍（ラベル → 手順の列）。一度も出ないので直した手を、同じ前後の間へ戻すものは除く。
+    def _rotation_parts(self, spec):
+        """挿し込む手順と、付ける条件の候補（ビルドで意味の無いものを除いたもの）。
 
-        挿す手順・待つ対象・条件の候補は、装備していないスキルに触れるものを除く（`spec` が None なら除かない）。
+        装備していないスキルに触れるものは除く（`spec` が None なら除かない）。
         """
-        method = self.rotation_method
         unequipped = set() if spec is None else self._unequipped(spec)
         step_map = self.template.rotation_step_skills
         moves = [m for m in self.template.rotation_moves
                  if not any(uses_any(step, unequipped, step_map) for step in m)]
+        conditions = [c for c in self.template.rotation_conditions if not uses_any(c, unequipped)]
         if spec is not None and not self._rewards_basic_use(spec):
             moves = [m for m in moves if not any(step[0] == "basic_cancel" for step in m)]
         if self.preset.no_auto_assist:
             # オートアシストを新しく足さない（`--no-auto-assist`）。出発点にある手はそのまま残る
             moves = [m for m in moves if not any(step[0] == "auto_assist" for step in m)]
-        conditions = self.template.rotation_conditions if method.conditions else ()
         if spec is not None and "crimson_flame_flash" not in spec.abilities:
             # 最後の一撃はアビリティ「炎舞一閃」が無ければ派生しない
             moves = [m for m in moves if ("final_strike",) not in m]
             conditions = [c for c in conditions if c != ("final_strike_ready",)]
+        if spec is not None and "crimson_cross_rush" not in spec.abilities:
+            # クロスラッシュはアビリティが無ければ付かず、残りを見る条件に意味が無い
+            moves = [m for m in moves if not any(uses_any(step, {"cross_rush"}) for step in m)]
+            conditions = [c for c in conditions if not uses_any(c, {"cross_rush"})]
+        return moves, conditions
+
+    def _condition_atoms(self, spec):
+        """条件を組み立てる部品（手法 `compose`）。装備・アビリティが同じ間は使い回す。"""
+        from optimizer.spec import build_character
+
+        key = (spec.template, spec.skills, spec.abilities)
+        cache = self.__dict__.setdefault("_condition_atoms_cache", {})
+        if key not in cache:
+            moves, conditions = self._rotation_parts(spec)
+            cache[key] = condition_atoms(build_character(spec), spec.abilities, moves, conditions)
+        return cache[key]
+
+    def _rotation_neighbors(self, script, spec=None):
+        """ローテーションの近傍（ラベル → 手順の列）。一度も出ないので直した手を、同じ前後の間へ戻すものは除く。"""
+        method = self.rotation_method
+        unequipped = set() if spec is None else self._unequipped(spec)
+        moves, conditions = self._rotation_parts(spec)
         neighbors = labeled_rotation_neighbors(
             script, moves,
             [t for t in self.template.rotation_wait_targets if t not in unequipped],
-            conditions=[c for c in conditions if not uses_any(c, unequipped)],
+            conditions=conditions if method.conditions else (),
             deltas=method.threshold_deltas(),
         )
+        if method.compose and spec is not None:
+            known = {candidate for _, candidate in neighbors}
+            neighbors += [
+                (key, candidate) for key, candidate
+                in composed_neighbors(script, self._condition_atoms(spec)) if candidate not in known
+            ]
         # 「入れ直す」の対象を枠へ替える手（`_imagine_target_changes`）は空いた枠も指すので除く
         empty = set() if spec is None else empty_imagine_slots(spec)
         if empty:

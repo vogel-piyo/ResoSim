@@ -106,7 +106,7 @@ class Skill(Modifier):
     # 召喚物の攻撃か。特殊攻撃のスタック（敵が受ける**自身の**ダメージアップ）が乗らない
     by_summon: bool = False
 
-    # 複数の敵に当たるときの扱い。"single"（単体タグ。主対象100%・2体目以降38%）か
+    # 複数の敵に当たるときの扱い。"single"（単体タグ。主対象100%・2体目以降は 1.9÷体数、下限20%）か
     # "area"（範囲タグ。当たった体数の表で全員が同率に減衰）。ツインストライカーの
     # バフ以外のスキルは単体。"full" は当たった全員に減衰なし（100%）で、実ダメージの決まった
     # 追加発動（flat_damage）も全員に同じ値で当たる（イラプション・幻夢の断罪の追加発動。
@@ -121,7 +121,7 @@ class Skill(Modifier):
     # 主対象へのダメージだけを見る効果（炎舞ゲージへの変換）が全員分を数える
     separate_target_hits: bool = False
     # 単体タグの体数ごとの減衰をこのスキルだけ変えるとき（当たった体数 → (100%の体数, 残りの倍率)）。
-    # None なら `engine/battle/target.py` の SINGLE_TARGET_FALLOFF（クロスの実測）
+    # None なら `engine/battle/target.py` の `single_falloff_rate`（実測の式）
     single_target_falloff: dict | None = None
 
     # 会心の判定。always_crit なら必ず会心（イマジン「ムークウォーリアー」）、can_crit=False なら
@@ -175,6 +175,10 @@ class Skill(Modifier):
         使用（`on_use`/`on_cast`）は済んでいるので「使った」ことにはなる。実例は BlazingSwing（通常攻撃キャンセル）。
         """
         return False
+
+    # 発動の継続中も、`cancelable_by` が許すスキルでしか中止できないか（既定は継続中ならどのスキルでも中止できる）。
+    # 中止できないスキルをローテーションで押すと、継続が終わるまで待つ。実例は AxeSpiral
+    channel_cancel_restricted = False
 
     def derived_ready(self, simulator):
         """ボタンが派生スキルに変わっていて、押すと代わりに派生スキルが出るか（実例は BurningRush → 最後の一撃）。"""

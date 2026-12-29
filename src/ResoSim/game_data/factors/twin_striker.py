@@ -13,9 +13,7 @@
 **仮**:
 - 第六感X1 の「会心ダメージ180%で固定」は、イラプションの会心ダメージ（`dmg_crit`）を 0.8 に置く
   （会心ダメージを足すほかの効果は効かない）
-- 第六感X5 の「×6」は、最後の一撃に乗る最終ダメージボーナス（上限で切った後の値）を6倍にする
-- 特異点X3 の「上限の撤廃」は、上限で切られた分を足し戻す（X5 と一緒に着けても、足し戻した分は6倍にしない）。
-  「会心1%につき会心ダメージ+3%」は最後の一撃の会心ダメージに足す。会心率は、バフの分と会心率に掛かる割合まで
+- 特異点X3 の「会心1%につき会心ダメージ+3%」は最後の一撃の会心ダメージに足す。会心率は、バフの分と会心率に掛かる割合まで
   入れた後の値で見る
 - 特異点X2 の幸運・器用さも、バフの分まで入れた後の値で見る
 - 第六感X8 は発動したフレイムスピン（重なってダメージが出なかったものも含む）を数える
@@ -55,14 +53,20 @@ def _genmou_for(context, skill_name, amount):
 # ---------------------------------------------------------------- 第六感
 
 class SixthSenseX1(_SixthSense):
-    """イラプションは必ず会心になり、会心ダメージは180%で固定される"""
+    """イラプションは必ず会心になり、会心ダメージは180%で固定される
+
+    **必ず会心になるのはイラプション本体だけ**で、イラプションから出た幸運の一撃の会心率は上げる前のまま
+    （双炎型の実測5つで、必ず会心のイラプションから出た幸運の一撃の会心は約1600回中1回以下）。
+    """
     BASE_NAME = "twin_striker_s4_sixth_x1"
     CRIT_DAMAGE = 0.80
 
     def modify_final(self, context):
         if context.skill.name == "eruption":
             stat = context.final_stat
-            stat.crit = max(stat.crit, 1.0)
+            before = stat.crit
+            stat.crit = max(before, 1.0)
+            stat.lucky_crit -= stat.crit - before    # 幸運の一撃の会心率は変えない
 
     def modify_settled(self, context):
         # 固定なので、会心ダメージを足す効果がすべて済んだ後で置き換える
@@ -112,7 +116,7 @@ class SixthSenseX4(_SixthSense):
 
 
 class SixthSenseX5(_SixthSense):
-    """バーニングラッシュの会心で溜まる「最後の一撃」の最終ダメージボーナスが×6"""
+    """バーニングラッシュの会心1回ごとに溜まる「最後の一撃」の最終ダメージボーナスが×6（上限はそのまま）"""
     BASE_NAME = "twin_striker_s4_sixth_x5"
     FINAL_STRIKE_BONUS_MULTIPLIER = 6      # `FinalStrike.modify_final` が読む
 

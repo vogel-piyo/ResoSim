@@ -1,7 +1,7 @@
 """炎舞（Twin Striker Crimson）のスキル。
 
-**倍率はすべて G6** で、固定値は表の G0 行に
-書かれているものをそのまま使う（ランクで変わるのは倍率だけ）。
+クラスに書いてある倍率・固定値は G6・Lv30 のもの。ランク・レベルは選べる（`skill_grades.GradedSkill`。
+クリムゾンインパクト・炎舞エリアはラーヴァインパクトのランク・レベルに従う）。
 
 前半は装備できるスキル、後半はアビリティによって派生・追加発動するスキル。
 後半のスキルは装備できないので Job.available_skills には載せない
@@ -15,6 +15,8 @@ from dataclasses import replace
 
 from game_data.battle_helpers import count_active, counter, factor_product, state_of
 from game_data.skills.skill import Attack, ResourceCost, Skill
+from game_data.skills.skill_grades import GradedSkill, derived_class
+from game_data.skills.skill_rank_tables import value
 from game_data.skills.twin_striker_common import BUFF_SKILL_CAST_TIME, gain_frame_energy
 from model.modifier import Modifier
 
@@ -45,11 +47,19 @@ FLAME_AREA_DURATION = 5
 FLAME_AREA_INTERVAL = 1
 FLAME_AREA_FIRST_DELAY = 0.5625
 FLAME_AREA_TICKS = 5
-# 1tickの倍率。ゲーム内の説明どおり「28%物理攻撃力+80」（G6。固定値はランクで変わらない）
+# 1tickの倍率。ゲーム内の説明どおり「28%物理攻撃力+80」（G6・Lv30）
 FLAME_AREA_RATIO = 0.28
+FLAME_AREA_FIXED = 80
 
 
-class FlameArea(Skill):
+def _flame_area_attacks(ratio, fixed):
+    return tuple(
+        Attack(delay=FLAME_AREA_FIRST_DELAY + FLAME_AREA_INTERVAL * i, ratio=ratio, fixed=fixed)
+        for i in range(FLAME_AREA_TICKS)
+    )
+
+
+class FlameArea(GradedSkill, Skill):
     """炎舞エリアの追加ダメージ。
 
     5回の tick を「1回の攻撃発生＋Attack.delay」で表す（Attack.delay は攻撃発生からの
@@ -69,14 +79,12 @@ class FlameArea(Skill):
     #     クラス因子X8（ラーヴァ/クリムゾンの滅妄+29.16%）
     #   - 乗らない: 墜炎ノ舞・弐式（火属性ボーナス+15%、エリア内で+15%）
     # 因子なしでは弐式を乗せると ×1.247 多すぎ、因子ありでは X8 を乗せないと ×1.28 足りない。
-    attacks = tuple(
-        Attack(
-            delay=FLAME_AREA_FIRST_DELAY + FLAME_AREA_INTERVAL * i,
-            ratio=FLAME_AREA_RATIO,
-            fixed=80,
-        )
-        for i in range(FLAME_AREA_TICKS)
-    )
+    attacks = _flame_area_attacks(FLAME_AREA_RATIO, FLAME_AREA_FIXED)
+    RANK_SOURCE = "lava_impact"
+
+    @classmethod
+    def rank_props(cls, grade, level):
+        return dict(attacks=_flame_area_attacks(*value("flame_area", grade, level)))
 
     def hit_is_live(self, simulator, attack):
         # エリアは1つだけで、新しく張られると前のエリアの残りの tick は出ない
@@ -107,7 +115,7 @@ def in_flame_area(battle_state):
 def create_flame_area(simulator, source):
     """炎舞エリアを生成する（領域の印＋1秒ごとの追加ダメージ）。"""
     simulator.buff_manager.refresh(FlameAreaZone(), FLAME_AREA_DURATION)
-    area = FlameArea()
+    area = derived_class(simulator.character, FlameArea)()
     simulator.state._current_flame_area = area
     simulator.trigger_skill(area)
 
@@ -159,7 +167,7 @@ AXE_RECOVERY = 0.366
 # バーニングクロスの1ヒット目→次の手（後隙）の基準の長さ（`BurningCross`）
 CROSS_RECOVERY = 0.115
 
-class BlazeAxe(Skill):
+class BlazeAxe(GradedSkill, Skill):
     """ブレイズアクス（炎舞専用・特殊攻撃）
 
     物理ダメージを与え、霊火を25pt回復する。
@@ -171,7 +179,9 @@ class BlazeAxe(Skill):
     以前の実測（攻撃速度76.98%で 0.60−0.32＝0.28秒＝基準0.496秒）では3条件とも約0.1秒長かった。
     """
 
-    max_targets = 3     # 届く範囲が狭い（配置によらず約3体。実測）
+    # 届く範囲が狭い。当たる数は敵の配置で変わり（かかし5体は約3体・最大4体、密集した実戦では11体まで確認）、
+    # 戦闘の条件（`Target.skill_reach`）で変えられる
+    max_targets = 3
 
     name = "blaze_axe"
     skill_type = "special"
@@ -187,6 +197,11 @@ class BlazeAxe(Skill):
 
     FRAME_ENERGY = 25
     HEAL_RATE = 0.05
+
+    @classmethod
+    def rank_props(cls, grade, level):
+        ratio, fixed = value("blaze_axe", grade, level)
+        return dict(attacks=(replace(cls.attacks[0], ratio=ratio, fixed=fixed),))
 
     def on_hit(self, context, result, simulator):
         # 装備しているスキルの on_hit は gather_modifiers 経由で「全ての攻撃」に対して
@@ -212,7 +227,11 @@ VORTEX_IMPACT_HITS = tuple(
 )
 
 
-class VortexImpact(Skill):
+def _vortex_attacks(ratio, fixed):
+    return tuple(Attack(at=at, ratio=ratio * share, fixed=fixed * share) for at, share in VORTEX_IMPACT_HITS)
+
+
+class VortexImpact(GradedSkill, Skill):
     """ヴォルテクスインパクト（究極スキル）
 
     物理ダメージを与える。「奮迅」効果を獲得し、霊火を直ちに全回復する。
@@ -232,12 +251,13 @@ class VortexImpact(Skill):
     is_melee = True
     cast_time = VORTEX_IMPACT_CAST_TIME
     fixed_cast_time = True
-    attacks = tuple(
-        Attack(at=at, ratio=14.00 * share, fixed=4000 * share)
-        for at, share in VORTEX_IMPACT_HITS
-    )
+    attacks = _vortex_attacks(14.00, 4000)
 
-    RECAST_SPEED = 0.10
+    RECAST_SPEED = 0.10     # ランクで変わらない
+
+    @classmethod
+    def rank_props(cls, grade, level):
+        return dict(attacks=_vortex_attacks(*value("vortex_impact", grade, level)))
 
     class Buff(Modifier):
         """「奮迅」。有効中はマスタースキルのリキャスト加速+10%。
@@ -257,7 +277,7 @@ class VortexImpact(Skill):
         simulator.gain_resource("frame_energy", energy.maximum, source=self)
 
 
-class BurningRush(Skill):
+class BurningRush(GradedSkill, Skill):
     """バーニングラッシュ（マスタースキル）
 
     発動が継続され、霊火を50pt、または最大HPの15%を消費し物理ダメージを与える（炎舞ゲージは払わない）。
@@ -350,6 +370,14 @@ class BurningRush(Skill):
     FRAME_ENERGY_COST = 50
     COST_RATE = 0.15     # HPで払うときの最大HPに対する割合
     HP_GATE = 0.5
+
+    @classmethod
+    def rank_props(cls, grade, level):
+        ratio, fixed = value("burning_rush", grade, level)
+        return dict(
+            attacks=(replace(cls.attacks[0], ratio=ratio, fixed=fixed),),
+            channel_attacks=(replace(cls.channel_attacks[0], ratio=ratio, fixed=fixed),),
+        )
 
     def on_use(self, simulator):
         # 1ヒット目が確定するまで次の手を出さない（ローテーションは busy_until を見て待つ）。
@@ -478,7 +506,7 @@ class LifestealBuff(Modifier):
         simulator.gain_resource("hp", result.damage * self.rate, source=self)
 
 
-class LavaImpact(Skill):
+class LavaImpact(GradedSkill, Skill):
     """ラーヴァインパクト（マスタースキル）
 
     物理ダメージを与える。霊火を15pt回復する。
@@ -494,6 +522,11 @@ class LavaImpact(Skill):
     attacks = (Attack(at=_HITS[0], ratio=6.72, fixed=1920),)
 
     FRAME_ENERGY = 15
+
+    @classmethod
+    def rank_props(cls, grade, level):
+        ratio, fixed = value("lava_impact", grade, level)
+        return dict(attacks=(replace(cls.attacks[0], ratio=ratio, fixed=fixed),))
 
     def can_use(self, simulator):
         """クリムゾンインパクトへ派生している間は使えない（ボタンがクリムゾンインパクトに変わる。ゲーム内で確認）。
@@ -512,7 +545,7 @@ class LavaImpact(Skill):
             create_flame_area(simulator, self)
 
 
-class BurningCross(Skill):
+class BurningCross(GradedSkill, Skill):
     """バーニングクロス（マスタースキル）
 
     霊火を50pt消費し、物理ダメージを与える。ダメージを与えると100%HPに変換し、
@@ -545,7 +578,7 @@ class BurningCross(Skill):
     # 当たる敵の数の上限なし（5体まで全員）。基本は5体に当たるものとする（S4炎舞3分5体の実測は5体）。
     # S3 の1分間の測定の5体のかかしの配置では毎回4体だったが、配置のモデルは持たない
     max_targets = None
-    # 減り方は標準の表（`SINGLE_TARGET_FALLOFF`）。1分間の測定の4体のヒットも、残りの敵は会心でも会心でなくても
+    # 減り方は標準の式（`target.single_falloff_rate`）。1分間の測定の4体のヒットも、残りの敵は会心でも会心でなくても
     # 主対象の約47%だった（以前「会心でないときは39%」としていたのは、会心でない主対象を残りの敵と読み違えていた）
     # 使用→1ヒット目は実測（炎魂0）: 発動→次のスキルまで0.73秒、ヒットは発動の0.60秒後と0.73秒後。
     # 1ヒット目→次の手（後隙）の基準の長さは CROSS_RECOVERY で、2ヒット目は発動時間の終わり
@@ -563,6 +596,11 @@ class BurningCross(Skill):
     HP_CONVERSION = 1.0
     LIFESTEAL = 0.5
     LIFESTEAL_DURATION = 12
+
+    @classmethod
+    def rank_props(cls, grade, level):
+        ratio, fixed = value("burning_cross", grade, level)
+        return dict(attacks=tuple(replace(a, ratio=ratio / 2, fixed=fixed / 2) for a in cls.attacks))
 
     def costs_for(self, simulator):
         # アビリティ「バーニングチャージ」が立てたフラグがあれば、この1回は霊火を消費しない。
@@ -590,7 +628,7 @@ class BurningCross(Skill):
             )
 
 
-class Ignition(Skill):
+class Ignition(GradedSkill, Skill):
     """イグニッション（マスタースキル）
 
     一定時間、生成される霊火+100%。かつ、自身の会心がアップする。
@@ -613,14 +651,26 @@ class Ignition(Skill):
 
     FRAME_ENERGY_UP = 1.0
     BUFF_DELAY = 0.70
+    CRIT = 0.196
+    CRIT_RAW = 1040
+
+    @classmethod
+    def rank_props(cls, grade, level):
+        crit, crit_raw = value("ignition", grade, level)
+        return dict(CRIT=crit, CRIT_RAW=crit_raw)
 
     class Buff(Modifier):
+        def __init__(self, ignition=None):
+            ignition = ignition if ignition is not None else Ignition
+            self.crit = ignition.CRIT
+            self.crit_raw = ignition.CRIT_RAW
+
         def modify_active_raw(self, context):
-            context.working_stat.crit_raw += 1040
+            context.working_stat.crit_raw += self.crit_raw
             context.working_stat.frame_energy_up += Ignition.FRAME_ENERGY_UP
 
         def modify_active_final(self, context):
-            context.final_stat.crit += 0.196
+            context.final_stat.crit += self.crit
 
     class FrameEnergyLead(Modifier):
         """発動の終わりからバフが付くまでの霊火2倍（業炎の極意が付いた時点から霊火は2倍になる）。"""
@@ -648,7 +698,7 @@ class Ignition(Skill):
             # 効果時間は発動の終わりから数える（付くのは BUFF_DELAY 秒後でも、消えるのは発動の終わり＋効果時間＋延長）。
             # 320紫 の記録では Endless Hellfire の効果時間（DurationMs 17000〜18500）が業炎の極意（発動の終わり）から消えるまでと一致し、
             # バフの付いた時刻からでは0.4〜0.7秒短い。5体 の記録（発動の終わりに付き 19.5秒）でも同じ
-            simulator.buff_manager.refresh(self.Buff(), self.duration - self.BUFF_DELAY)
+            simulator.buff_manager.refresh(self.Buff(self), self.duration - self.BUFF_DELAY)
             self._notify_equipment(simulator, "on_ignition_buff")
             return False   # 1回だけ
         simulator.schedule_periodic(self.BUFF_DELAY, apply, delay=self.BUFF_DELAY)
@@ -672,19 +722,22 @@ CRIMSON_IMPACT_CAST_TIME, CRIMSON_IMPACT_HIT_FRACTIONS = measured(1.80, 0.72, 1.
 CRIMSON_IMPACT_HITS = len(CRIMSON_IMPACT_HIT_FRACTIONS)
 CRIMSON_IMPACT_RATIO = 13.44
 CRIMSON_IMPACT_FIXED = 3840
-CRIMSON_IMPACT_COMBO_ATTACKS = tuple(
-    Attack(at=at, ratio=CRIMSON_IMPACT_RATIO, fixed=CRIMSON_IMPACT_FIXED)
-    for at in CRIMSON_IMPACT_HIT_FRACTIONS
-)
 
 
-class CrimsonImpact(Skill):
+def _crimson_impact_combo(ratio, fixed):
+    return tuple(Attack(at=at, ratio=ratio, fixed=fixed) for at in CRIMSON_IMPACT_HIT_FRACTIONS)
+
+
+CRIMSON_IMPACT_COMBO_ATTACKS = _crimson_impact_combo(CRIMSON_IMPACT_RATIO, CRIMSON_IMPACT_FIXED)
+
+
+class CrimsonImpact(GradedSkill, Skill):
     """クリムゾンインパクト（アビリティ「墜炎ノ舞・初式」による派生）
 
     物理ダメージを与え、霊火を15pt回復し、炎舞エリアを生成する。
 
     **倍率は 1344%＋固定値3840＝ラーヴァインパクト（G6: 672%＋1920）のちょうど2倍**
-    （仕様メモは「1200%。ラーヴァインパクトがG6のとき、ランクで変化する可能性あり」）。
+    で、ランク・レベルもラーヴァに従う（ゲーム内の説明は「攻撃力の1200%（威力はラーヴァインパクトのレベル/ランクアップに応じてアップ）」）。
     炎舞のスキルは固定値がどれも倍率×2000/7 になっている（ラッシュ600・クロス1200・
     ラーヴァ1920・ヴォルテクス4000・エリア80）。以前は固定値0の 1428% で、通常のヒットは
     合うが会心だけ実測より0.35%高かった（固定値には会心時の防御無視の上乗せが効かないので、
@@ -718,6 +771,14 @@ class CrimsonImpact(Skill):
     FRAME_ENERGY = 15
 
     COMBO_ATTACKS = CRIMSON_IMPACT_COMBO_ATTACKS
+    RANK_SOURCE = "lava_impact"
+
+    @classmethod
+    def rank_props(cls, grade, level):
+        # ラーヴァインパクトの2倍
+        ratio, fixed = value("lava_impact", grade, level)
+        combo = _crimson_impact_combo(2 * ratio, 2 * fixed)
+        return dict(COMBO_ATTACKS=combo, attacks=(replace(cls.attacks[0], ratio=2 * ratio, fixed=2 * fixed),))
 
     def attacks_for(self, simulator):
         # 連撃化はアビリティの有無で決まるので、静的な attacks ではなくここで選ぶ。
@@ -772,12 +833,11 @@ class FinalStrike(Skill):
         if context.skill is not self:
             return
         character = context.character
-        bonus = self.FINAL_DMG_PER_CRIT * self.crits
-        # 特異点X3 は上限を撤廃し、第六感X5 はボーナスを6倍にする（どちらも着けていれば両方。仮）
+        # 第六感X5 は会心1回ごとにたまる量を6倍にし（上限はそのまま）、特異点X3 は上限を撤廃する
+        bonus = self.FINAL_DMG_PER_CRIT * self.crits * factor_product(character, "FINAL_STRIKE_BONUS_MULTIPLIER")
         if factor_product(character, "FINAL_STRIKE_CAPPED"):
             bonus = min(self.FINAL_DMG_CAP, bonus)
-        context.final_stat.add_final_dmg(
-            bonus * factor_product(character, "FINAL_STRIKE_BONUS_MULTIPLIER"))
+        context.final_stat.add_final_dmg(bonus)
 
 
 class Eruption(Skill):

@@ -9,44 +9,63 @@
 対象のHPを見る効果は従来どおり「条件が常に最大で成立している」ものとして振る舞う
 （`game_data/battle_helpers.py` の `target_state` 参照）。既存のシナリオはそのまま動く。
 
-**複数体**（`Target.count`、1〜5）: 同じ定義（最大HP・初期HP）の敵が `count` 体いて、
+**複数体**（`Target.count`、1〜20）: 同じ定義（最大HP・初期HP）の敵が `count` 体いて、
 攻撃は生きている敵のうちスキルの届く範囲（`Skill.max_targets`。None なら全員）に当たる。
-ダメージはタグで変わる（`spread`）: 単体タグは当たった体数の表（`SINGLE_TARGET_FALLOFF`。何体が100%で残りが何%か）、範囲タグは
-当たった体数の表（`MULTI_TARGET_DAMAGE`）。HPを見る効果（`hp`/`ratio`/`lost_ratio`）は
+ダメージはタグと当たった体数で変わる（`spread`）: 単体タグは主対象だけ100%で残りが `single_falloff_rate`、範囲タグは
+全員が `area_falloff`。HPを見る効果（`hp`/`ratio`/`lost_ratio`）は
 **生きている先頭の敵**を見る。撃破（`mortal=True` のとき、HPが0になった敵は以後当たらない）は
 `Modifier.on_kill` で通知する。既定の `count=1, mortal=False` は従来と完全に同じ振る舞い。
 """
 
 from dataclasses import dataclass
 
+MAX_TARGETS = 20
+
 # 範囲タグ（ゲーム内の説明: 対象が多いほど強い。全対象へのダメージが同時に減衰する）:
-# 当たった体数 → 1体あたりのダメージ倍率。範囲タグのスキルを訓練用ダミーで測った実測
-# （スタレゾふぁん！「ダメージ計算式」 https://blueprotocol-fan.com/bpsr-damage-formula/ 。
-# 著者はルールを調べておらず、1〜5体の表だけ）
-MULTI_TARGET_DAMAGE = {0: 0.0, 1: 1.0, 2: 1.0, 3: 1.0, 4: 0.812, 5: 0.718}
-MAX_TARGETS = 5
+# 1体あたりの倍率 = (当たった体数 − 2) の −0.3乗。3体までは100%。
+# かかしの実測の表（スタレゾふぁん！「ダメージ計算式」 https://blueprotocol-fan.com/bpsr-damage-formula/ の
+# 4体81.2%・5体71.8%）と、実戦のログで同じ敵への続けて当たったヒットの体数が変わったときの比（4→5体 0.8855、
+# 5→6体 0.9173、…、19→20体 0.9830。ラッシュ・フレイムスピン）がどれもこの式で合う
+AREA_FULL_TARGETS = 3
+AREA_FALLOFF_EXPONENT = -0.3
+
+# 単体タグ（対象が少ないほど強い。主対象は減衰せず、他の対象は急激に減衰する）:
+# 2体目以降の1体あたりの倍率 = 1.9 ÷ 当たった体数（下限20%）。生きている先頭の1体が100%の側になる。
+# かかしの実測（バーニングクロス。3体63.3%・4体47.5%・5体38%。会心の有無によらない）と、実戦のログの同じヒットの中の比
+# （2体 0.9500・3体 0.6333・9体 0.2111・10体以上 0.2000。17体まで確認）がこの式で合う。
+# スキルごとに違えば `Skill.single_target_falloff` に {当たった体数: (100%で当たる体数, 残りの倍率)} を書く
+SINGLE_FALLOFF_TOTAL = 1.9
+SINGLE_FALLOFF_MIN = 0.2
+
+
+def area_falloff(reached):
+    """範囲タグ: 当たった体数 → 1体あたりのダメージ倍率。"""
+    if reached <= 0:
+        return 0.0
+    if reached <= AREA_FULL_TARGETS:
+        return 1.0
+    return float(reached - 2) ** AREA_FALLOFF_EXPONENT
+
+
+def single_falloff_rate(reached):
+    """単体タグ: 当たった体数 → 2体目以降の1体あたりのダメージ倍率。"""
+    if reached <= 1:
+        return 1.0
+    return max(SINGLE_FALLOFF_MIN, SINGLE_FALLOFF_TOTAL / reached)
+
+
 # 敵の種別（`Target.rank`）と表示名
 RANKS = ("normal", "elite", "boss")
 RANK_LABELS = {"normal": "ノーマル", "elite": "精鋭", "boss": "ボス"}
-# 単体タグ（対象が少ないほど強い。主対象は減衰せず、他の対象は急激に減衰する）:
-# 当たった体数 → (100%で当たる体数, 残りの1体あたりの倍率)。生きている先頭から順に100%の側になる。
-# バーニングクロスの新品のかかしへの実測（会心どうしの比。2体は両方100%、4体に当てると 62.03k/130.60k＝47.5%、
-# 5体に当てると 52.39k/137.88k＝38.0%で、100%は主対象の1体だけ）。会心でも会心でなくても同じ割合
-# （5体のラーヴァ・クリムゾンは会心の有無によらず38%、1分間の測定の4体のクロスも約47%）。
-# ラーヴァ・クリムゾンの5体の行も同じ値だったので、ほかのスキルもこの表を使う。
-# スキルごとに違えば `Skill.single_target_falloff` に同じ形の表を書く
-SINGLE_TARGET_FALLOFF = {1: (1, 1.0), 2: (2, 1.0), 3: (1, 0.633), 4: (1, 0.475), 5: (1, 0.38)}
 
 
 def extra_target_rate(tag, reached):
     """`reached` 体に当たった攻撃がもう1体にも当たるとしたときの、その1体へのダメージの倍率（主対象のダメージに対する比）。"""
-    more = min(reached + 1, MAX_TARGETS)
     if tag == "full":
         return 1.0
     if tag == "area":
-        return MULTI_TARGET_DAMAGE[more] / MULTI_TARGET_DAMAGE[min(reached, MAX_TARGETS)]
-    full, rate = SINGLE_TARGET_FALLOFF[more]
-    return 1.0 if full >= more else rate
+        return area_falloff(reached + 1) / area_falloff(max(reached, 1))
+    return single_falloff_rate(reached + 1)
 
 
 @dataclass(frozen=True)
@@ -62,7 +81,7 @@ class Target:
     season_strength: float | None = None
     # 過去のシーズンのフィールドの敵・レイドボス（S4: 与ダメージ+100%）
     past_season: bool = False
-    # 敵の数（1〜5。同じ最大HP・初期HPの敵が並ぶ）
+    # 敵の数（1〜20。同じ最大HP・初期HPの敵が並ぶ）
     count: int = 1
     # True なら、無敵のライン（invulnerable_ratio）が0のときHPが0になった敵は撃破されて以後当たらない
     mortal: bool = False
@@ -80,6 +99,9 @@ class Target:
     # **測定用のかかしは持たない**（祈り強度の補正が掛からないのと同じ。S4炎舞3分320紫の実測で、掛けると全スキルが
     # 一様に0.7倍＝1 − 2142÷7142 になり、外すと合計が −0.9%。ゲーム内で確認）。S3 は祈願防御が無いので関係しない
     season_defense: bool = True
+    # 配置: スキルごとの当たる敵の数の上限 `((スキル名, 体数), ...)`。書いたスキルだけ `Skill.max_targets` の代わりに使う
+    # （届く範囲の狭いスキルが何体に当たるかは敵の密集のしかたで変わるため。ブレイズアクスは実戦で11体まで確認）
+    skill_reach: tuple = ()
 
     def __post_init__(self):
         if self.max_hp <= 0:
@@ -92,6 +114,9 @@ class Target:
             raise ValueError(f"rank は {RANKS} のどれか (given {self.rank!r})")
         if not 1 <= self.count <= MAX_TARGETS:
             raise ValueError(f"count は 1~{MAX_TARGETS} で書くこと (given {self.count})")
+        for name, reach in self.skill_reach:
+            if not 1 <= reach <= MAX_TARGETS:
+                raise ValueError(f"skill_reach は 1~{MAX_TARGETS} で書くこと (given {name}: {reach})")
 
     @property
     def elite(self):
@@ -174,8 +199,16 @@ class TargetState:
 
     @staticmethod
     def damage_multiplier(hit_count):
-        """範囲タグ: 当たった体数 → 1体あたりのダメージ倍率（`MULTI_TARGET_DAMAGE`）。"""
-        return MULTI_TARGET_DAMAGE[min(hit_count, MAX_TARGETS)]
+        """範囲タグ: 当たった体数 → 1体あたりのダメージ倍率（`area_falloff`）。"""
+        return area_falloff(hit_count)
+
+    def skill_limit(self, skill):
+        """そのスキルが当たる敵の数の上限（`Target.skill_reach` に書いてあればそちら。None なら全員）。"""
+        name = getattr(skill, "name", None)
+        for skill_name, reach in self.target.skill_reach:
+            if skill_name == name:
+                return reach
+        return getattr(skill, "max_targets", None)
 
     def reach(self, skill=None, attack=None):
         """その攻撃が当たる敵の数（生きている敵のうち、スキルの届く範囲 `Skill.max_targets` と
@@ -194,7 +227,7 @@ class TargetState:
         else:
             alive = [i for i in indices if not self._defeated[i]]
         reached = len(alive)
-        for limit in (getattr(skill, "max_targets", None), getattr(attack, "max_targets", None)):
+        for limit in (self.skill_limit(skill), getattr(attack, "max_targets", None)):
             if limit is not None:
                 reached = min(reached, limit)
         return alive[:reached]
@@ -202,8 +235,8 @@ class TargetState:
     def spread(self, damage, skill, attack=None, tag=None):
         """主対象へのダメージ `damage` を、当たる敵ごとのダメージの並び（生きている順）に直す。
 
-        単体タグ（`Skill.target_tag == "single"`。既定）は体数の表（`SINGLE_TARGET_FALLOFF`）の数だけ100%・残りは表の倍率、
-        範囲タグ（`"area"`）は全員が当たった体数の表（`MULTI_TARGET_DAMAGE`）の倍率、
+        単体タグ（`Skill.target_tag == "single"`。既定）は主対象が100%・残りは `single_falloff_rate`、
+        範囲タグ（`"area"`）は全員が `area_falloff` の倍率、
         `"full"` は全員が減衰なし（100%）。`tag` を渡すとスキルのタグの代わりに使う（シーズンの差し替え）。
         """
         reached = self.reach(skill, attack)
@@ -219,10 +252,9 @@ class TargetState:
         return [damage] * full + [damage * rate] * (reached - full)
 
     def single_falloff(self, skill, reached):
-        """単体タグ: (100%で当たる体数, 残りの倍率)。表は当たった体数で引く。"""
-        table = getattr(skill, "single_target_falloff", None) or SINGLE_TARGET_FALLOFF
-        row = table[min(reached, MAX_TARGETS)]
-        full, rate = row
+        """単体タグ: (100%で当たる体数, 残りの倍率)。スキルの表があれば当たった体数で引く（表より多ければ最後の行）。"""
+        table = getattr(skill, "single_target_falloff", None)
+        full, rate = (1, single_falloff_rate(reached)) if table is None else table[min(reached, max(table))]
         return min(full, reached), rate
 
     def take(self, damage):

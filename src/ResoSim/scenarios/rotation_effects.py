@@ -14,14 +14,15 @@
 | `ending_flame` | 終焉の焔 | アビリティ |
 | `formless_combo` | 双炎[連撃]（スタック） | 双炎型のアビリティ |
 | `formless_starfire` | 星火（スタック） | 双炎型のアビリティ |
-| `blaze` | 灼炎（火属性ボーナス+10%） | 双炎型のアビリティ「クリムゾンブロウ」。クリムゾンブロウで付く |
+| `blaze` | 熾炎（火属性ボーナス+10%） | 双炎型のアビリティ「クリムゾンブロウ」。クリムゾンブロウで付く |
 | `formless_ending_flame` | 終焉の焔 | 双炎型のアビリティ |
 | `arrow_rain_lingering` / `arrow_rain_gale` / `arrow_rain_specialist` | 余韻・疾風矢影・特化の矢（召喚後6秒） | 祈願心相晶「夢幻アローレイン」 |
 
 `jobs` はその効果が付きうるジョブの id の頭（None ならどのジョブでも）。GUI はビルドのジョブに合うものだけを
 選択肢に出す。付かないビルドで書いても組めて、条件は常に「付いていない」になる。
 
-**最適化の候補には入れていない**（GUI・JSON で組むためのもの）。調べたところ、S4 の1分間の最適解2つに
+**テンプレートの候補（手法 `standard` など）に入れているのはクロスラッシュの残りだけ**（炎舞の `CROSS_RUSH_ENDING`・`RUSH_UNTIL_CROSS_RUSH_ENDS`。
+クロスのチャージ・イグニッションの残りと組み合わせて、ラッシュの止めどころに使う）。ほかは GUI・JSON で組むためのもので、S4 の1分間の最適解2つに
 クロスラッシュ・炎舞エリア・HP吸収・夢幻アローレインのバフ・怒炎狂鋭の条件を各手順に付けた手・その条件まで待つ手（計 924/308 件）を
 足しても、良かった手はどれも「その手順を消す」「開幕に待つ」と同じ結果で、条件ごとの伸びは無かった。
 """
@@ -44,6 +45,9 @@ class Effect:
     buff_type: object         # バフの型（型のタプルでもよい。`isinstance` に渡す）
     jobs: tuple = None        # ジョブの id の頭（None ならどのジョブでも）
     stacks: bool = False      # スタックする効果か（GUI が「スタック数」を出すか）
+    # この効果を付けるアビリティのノードの id。最適化の手法 `compose` が、選んでいるビルドで条件の部品にする
+    # （None なら部品にしない。`optimizer/condition_compose.py`）
+    ability: str = None
 
     def available_for(self, job_id):
         return self.jobs is None or any(job_id.startswith(prefix) for prefix in self.jobs)
@@ -53,7 +57,7 @@ _CRIMSON = ("twin_striker_crimson",)
 _FORMLESS = ("twin_striker_formless",)
 
 EFFECTS = {
-    "cross_rush": Effect("クロスラッシュ", CrossRushBuff, _CRIMSON),
+    "cross_rush": Effect("クロスラッシュ", CrossRushBuff, _CRIMSON, ability="crimson_cross_rush"),
     "lifesteal": Effect("HP吸収（クロス）", LifestealBuff, _CRIMSON),
     "flame_area": Effect("炎舞エリア", FlameAreaZone, _CRIMSON),
     "raging_flame_edge": Effect("怒炎狂鋭・一", RagingFlameEdge1Stack, _CRIMSON, stacks=True),
@@ -61,7 +65,7 @@ EFFECTS = {
     "ending_flame": Effect("終焉の焔", EndingFlameBuff, _CRIMSON),
     "formless_combo": Effect("双炎[連撃]", FormlessCombo.Stack, _FORMLESS, stacks=True),
     "formless_starfire": Effect("星火", FormlessStarfire.Stack, _FORMLESS, stacks=True),
-    "blaze": Effect("灼炎", CrimsonBlowDerive.Blaze, _FORMLESS),
+    "blaze": Effect("熾炎", CrimsonBlowDerive.Blaze, _FORMLESS),
     "formless_ending_flame": Effect("終焉の焔", FormlessEndingFlame.Buff, _FORMLESS),
     "arrow_rain_lingering": Effect("余韻（夢幻アローレイン）", LingeringBuff),
     "arrow_rain_gale": Effect("疾風矢影（夢幻アローレイン）", GaleBuff),

@@ -24,6 +24,8 @@ class _RecastState:
     rate: float = 1.0
     rate_version: int | None = None
     rate_skill: object = None
+    # リキャストの始まりを待っている間の、始まる時刻（hold）。None なら待っていない、inf なら時刻が決まっていない
+    held_until: float | None = None
 
     @property
     def idle(self):
@@ -72,6 +74,9 @@ class RecastManager:
         """そのスキルの最大チャージ数（クラスの値＋アビリティ等による加算）。"""
         return _base_max_charges_of(skill_type) + self._max_charge_bonus.get(skill_type, 0)
 
+    def max_charges(self, skill):
+        return self._max_charges(self._type_of(skill))
+
     def set_max_charge_bonus(self, skill, amount):
         """最大チャージ数への加算を設定する（戦闘開始時に1度だけ呼ぶ）。
 
@@ -108,7 +113,13 @@ class RecastManager:
             if state.idle:
                 # 待っているものが無ければ、速度を引く（＝ステータス構築）必要すら無い
                 continue
-            progress = dt * self._rate(state)
+            elapsed = dt
+            if state.held_until is not None:
+                if now <= state.held_until:
+                    continue
+                elapsed = now - state.held_until
+                state.held_until = None
+            progress = elapsed * self._rate(state)
             state.recast_remaining -= progress
             self._recover_charges(skill_type, state, progress)
         self._time = now
@@ -191,6 +202,21 @@ class RecastManager:
         if state.charge_remaining is None:
             state.charge_remaining = _charge_time_of(skill_type)
 
+    def hold(self, skill, now, until=float("inf")):
+        """使ったスキルのリキャスト（とチャージ回復）の始まりを until まで遅らせる。
+
+        連続技のように、続きを出し終えてから始まるもの用（`start` の後に呼ぶ）。待っている間は残りが減らず、使えない。
+        """
+        self._state(skill, now).held_until = until
+
+    def release(self, skill, now):
+        """待たせていたリキャストを今から始める。"""
+        self._state(skill, now).held_until = None
+
+    def held(self, skill, now):
+        """リキャストの始まりを待っているか。"""
+        return self._state(skill, now).held_until is not None
+
     def grant_charge(self, skill, now):
         """リキャストを進めずにチャージだけを1つ返す。
 
@@ -221,6 +247,8 @@ class RecastManager:
         if state is None:
             return
         self.advance(now)
+        if state.held_until is not None:
+            return    # まだ始まっていない
         state.recast_remaining -= seconds
         self._recover_charges(skill_type, state, seconds)
 

@@ -194,6 +194,21 @@ def mark_formless_rank_gained(battle_state):
     setattr(battle_state, FORMLESS_RANK_EVER_GAINED, True)
 
 
+def primary_rates(simulator):
+    """今の会心/ファスト/幸運/器用さ/万能の率（スキルに依らないステータス。会心は会心率に掛かる割合の後）と `FinalStat`。
+
+    「最も高い率に+X」の行き先を、効果が付いた時点で決めるときに使う。"""
+    from model.damage_context import NO_SKILL, DamageContext   # 循環 import を避ける
+    stat = simulator.attack_resolver.stat_calculator.build(DamageContext(
+        battle_state=simulator.state, character=simulator.character, skill=NO_SKILL, attack=None))
+    return {name: getattr(stat, name) for name in stat._primary_names}, stat
+
+
+def highest_rate(rates):
+    """`primary_rates` の率のうち最も高いものの名前。"""
+    return max(rates, key=rates.get)
+
+
 def count_active(battle_state, modifier_type, match=None):
     """有効なバフのうち、その型のスタック数の合計（`stacks` を持たないバフは1つで1）。
 
@@ -319,3 +334,16 @@ def state_of(battle_state, key, factory):
         state = factory()
         setattr(battle_state, key, state)
     return state
+
+
+def base_skill_name(skill):
+    """続きの段を1段目と同じスキルとして扱う名前（ラースアクスの wrath_axe_2〜4、クリムゾンブロウの crimson_blow_2）。
+
+    違う段を続けて撃っても双炎ランクは上がらない（実測）。「前回と異なるスキル」を見るほかの効果も同じとした。
+    """
+    name = skill.name
+    if name and name.startswith("wrath_axe_"):
+        return "wrath_axe"
+    if name == "crimson_blow_2":
+        return "crimson_blow"
+    return name

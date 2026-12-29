@@ -7,8 +7,9 @@
 |---|---|---|---|---|---|---|
 | `basic` | しない | 全部 | 既定 | 12 | なし | 条件を入れる前の探索（比べる用） |
 | `fast` | する | 大きい半分だけ（「待つ」なら ±0.5/1秒） | 最後の段を省く | 8 | なし | 下見。採用の判定が最後の段の1/4の本数なので、たまたまの採用が混ざりやすい |
-| `standard` | する | 全部 | 既定 | 12 | なし | 既定 |
-| `precise` | する | 全部 | 倍の本数の段を足す | 20 | しきい値の格子探索 | 時間をかけて詰める |
+| `standard` | する | 全部 | 既定 | 12 | 別の出発点 | 既定 |
+| `precise` | する | 全部 | 倍の本数の段を足す | 20 | しきい値の格子探索・別の出発点 | 時間をかけて詰める |
+| `compose` | する＋自分で組み立てる | 全部 | 既定 | 20 | 待つ条件の総当たり・別の出発点 | テンプレートの候補に無い条件を探す |
 
 炎舞の標準ローテーションで近傍は `basic` 277件・それ以外は約370件（増えたぶんの大半が
 「条件を付ける」手＝手順14 × 条件7）。`fast` は近傍の数ではなく、最後の段（128本）を測らない・
@@ -18,6 +19,15 @@
 止まった所から遠くの良い値へ届かない。登り終えたら、しきい値1つずつを最小の幅の ±1〜±`line_points`
 倍の格子に並べてレースにかけ（`rotation_search.threshold_grid`）、変わらなくなるまで繰り返す。
 採用したら、構造（手の並び）が変わりうるので山登りへ戻る。
+
+**条件の組み立て**（`compose`。部品と候補は `optimizer/condition_compose.py`）: `standard` の近傍に、今の条件を
+1か所だけ組み替えた手（部品を `and`/`or` で足す・替える・外す）を加える。登り終えたら、周回の「待つ」1つを部品3つまでの
+条件のすべてに替えてレースにかけ、採用したら山登りへ戻る。最後に、組んだ条件の中の効いていない部品を外す。
+マスタリースキルの差し替えの軽い詰め直しでは総当たりをしない（組ごとに数千件を測ることになるため）。
+
+**別の出発点**（`basic`/`fast` 以外。`Optimizer.explore_rotation_starts`）: 1手ずつの山登りは、2手以上同時に変えないと
+良くならない形に届かない。最適化を終える前に1度だけ、今の周回を2周ぶんに並べたもの（1周目と2周目で違う手にできる）と、
+テンプレートの骨組み（`Template.rotation_starts`）からも別々に登り、一番良いものを採る。
 
 レースの段は `Optimizer` の段（`--quick` なら短い段）から作るので、`--quick` と組み合わせても
 それぞれの手法の比率は保たれる。
@@ -55,6 +65,11 @@ class RotationMethod:
     line_rounds: int = 3
     # 結果をほとんど変えない手を取り除くときの本数（`Optimizer.prune_rotation`）
     prune_runs: int = 128
+    # 条件を自分で組み立てるか（`optimizer/condition_compose.py`）
+    compose: bool = False
+    # 登り終えたら、別の出発点（2周ぶん・テンプレートの骨組み）からも登って比べるか
+    # （`Optimizer.explore_rotation_starts`）
+    starts: bool = True
 
     def threshold_deltas(self):
         return THRESHOLD_DELTAS if self.deltas is None else self.deltas
@@ -77,6 +92,7 @@ METHODS = {
             name="basic",
             description="条件を入れる前と同じ探索（手順の並びと「待つ」だけ）",
             conditions=False,
+            starts=False,
         ),
         RotationMethod(
             name="fast",
@@ -85,10 +101,11 @@ METHODS = {
             stage_change=-1,
             max_iterations=8,
             prune_runs=64,
+            starts=False,
         ),
         RotationMethod(
             name="standard",
-            description="標準：条件の付け外し＋全部の幅",
+            description="標準：条件の付け外し＋全部の幅＋別の出発点（2周ぶんなど）",
         ),
         RotationMethod(
             name="precise",
@@ -97,6 +114,12 @@ METHODS = {
             max_iterations=20,
             line_points=6,
             prune_runs=256,
+        ),
+        RotationMethod(
+            name="compose",
+            description="条件の組み立て：「かつ」「または」を自分で組む（標準より数分長い）",
+            max_iterations=20,
+            compose=True,
         ),
     )
 }

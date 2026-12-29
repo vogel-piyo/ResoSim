@@ -186,6 +186,11 @@ def format_build(spec, start=None):
             f"{EquipmentSlot(slot).display_name} Lv{level}" for slot, level in refinement
         ))
 
+    if spec.skill_ranks:
+        lines.append("  スキルのランク・レベル（書いていないものは G6・Lv30）: " + "・".join(
+            f"{SKILL_DISPLAY_NAMES.get(name, name)} G{grade} Lv{level}" for name, grade, level in spec.skill_ranks
+        ))
+
     lines += format_rotation(spec, start=start)
     return lines
 

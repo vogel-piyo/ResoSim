@@ -91,7 +91,7 @@ STRENGTH_SUPREME = _str("strength_supreme", (BURN_ATTACK, BURN_ACCELERATION))
 SUPREME_BATTLEFIELD = _later(
     "supreme_battlefield", "無上の戦域", SupremeBattlefield(), (STRENGTH_SUPREME,),
 )
-LUCKY_BLADE = _later("lucky_blade", "幸運の連刀", LuckyBlade(), (BURN_ACCELERATION,))
+LUCKY_BLADE = _later("lucky_blade", "幸運の連刃", LuckyBlade(), (BURN_ACCELERATION,))
 ENDURANCE_10 = _end("endurance_10", (LUCKY_BLADE,))
 STRENGTH_BURN_ATTACK = _str("strength_burn_attack", (BURN_ATTACK,))
 ENDURANCE_STRENGTH_SOUL = _end(

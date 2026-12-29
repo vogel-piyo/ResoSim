@@ -8,13 +8,17 @@ S4 でもスキルの数値は S3 のまま（S4 のアップデート予告に�
 - スパイラルブロウ（特殊攻撃）: 560%+1600・リキャスト3秒・霊火+15（空振りでも回復）・2ヒット
 - クリムゾンブロウ: アビリティ「クリムゾンブロウ」でスパイラルブロウが派生したもの（2段）。
   倍率は「攻撃力の900%（威力はスパイラルブロウのレベル/ランクアップに応じてアップ）」（ゲーム内の表示）。
-  灼炎はアビリティ「クリムゾンブロウ」（`abilities/twin_striker_formless.py`）が付ける
+  熾炎はアビリティ「クリムゾンブロウ」（`abilities/twin_striker_formless.py`）が付ける
 
 時間は実測（双炎ランクなし・炎魂0・ファスト36.81%・素の攻撃速度58.86%。`MEASURED_AT_FORMLESS`）。
 """
 
+from dataclasses import replace
+
 from game_data.battle_helpers import counter, state_of
 from game_data.skills.skill import Attack, Skill
+from game_data.skills.skill_grades import GradedSkill, derived_class
+from game_data.skills.skill_rank_tables import value
 from game_data.skills.twin_striker_common import gain_frame_energy, regenerate_stamina
 
 
@@ -84,12 +88,12 @@ def crimson_blow_follow_up_ready(battle_state):
     return battle_state.time <= _crimson_blow_chain(battle_state).deadline
 
 
-class SpiralBlow(Skill):
+class SpiralBlow(GradedSkill, Skill):
     """スパイラルブロウ（双炎型・特殊攻撃）
 
     物理ダメージを与え、霊火を15pt回復する（空振りでも回復）。
 
-    説明は560%+1600・リキャスト3秒。実測で2ヒット（発動から0.25秒・0.45秒）、次のスキルまで0.55秒、炎魂+2
+    説明は560%+1600・リキャスト3秒。実測で2ヒット（発動から0.25秒・0.45秒）、次のスキルまで0.55秒（今は0.56秒。`_CRIMSON_BLOW_STAGE_1` の注）、炎魂+2
     （1ヒットごと。共通アビリティのまま）。2ヒットは等分（実測で同値）。説明どおりの値で、火属性攻撃力25/212
     （虚蝕2部位）・炎魂0/5の測定が±4以内で合う。
     クリムゾンブロウへ派生している間はボタンが入れ替わるので、押すとクリムゾンブロウ1段目が出る（`derived_ready`。
@@ -101,12 +105,17 @@ class SpiralBlow(Skill):
     skill_type = "special"
     recast = 3
     is_melee = True
-    cast_time, _HITS = measured_formless(0.55, 0.25, 0.45)
+    cast_time, _HITS = measured_formless(0.56, 0.25, 0.43)
     RATIO = 5.60
     FIXED = 1600
     attacks = _split(RATIO, FIXED, _HITS)
 
     FRAME_ENERGY = 15
+
+    @classmethod
+    def rank_props(cls, grade, level):
+        ratio, fixed = value("spiral_blow", grade, level)
+        return dict(RATIO=ratio, FIXED=fixed, attacks=_split(ratio, fixed, cls._HITS))
 
     def derived_ready(self, simulator):
         return crimson_blow_ready(simulator.state)
@@ -121,34 +130,47 @@ class SpiralBlow(Skill):
 
 
 # クリムゾンブロウの段ごとの実測（1段目の発動からの秒）: 1段目は0.3秒付近でヒット・0.59秒で2段目を押せた、
-# 2段目は0.97秒でヒット・1.31秒に終わった。どちらも1ヒット（同時に見えた残りはイラプション）
-_CRIMSON_BLOW_STAGE_1 = measured_formless(0.59, 0.30)
+# 2段目は0.97秒でヒット・1.31秒に終わった。1段目はその後、S4 のオートアシストの6分間の実測2つの手の間隔から
+# 0.21秒でヒット・0.52秒で2段目に直した（スパイラルブロウの0.56秒・2ヒット目0.43秒も同じ実測から。オートアシストの判定の遅れを除いた長さ）。どちらも1ヒット（同時に見えた残りはイラプション）
+_CRIMSON_BLOW_STAGE_1 = measured_formless(0.52, 0.21)
 _CRIMSON_BLOW_STAGE_2 = measured_formless(1.31 - 0.59, 0.97 - 0.59)
 
-# 段ごとの倍率は 420%+1200・840%+2400（ちょうど1:2。固定値はほかのスキルと同じ 倍率×2000/7）。ゲーム内の説明は「攻撃力の900%」。
+# 段ごとの倍率は 420%+1200・840%+2400（ちょうど1:2。固定値はほかのスキルと同じ 倍率×2000/7）。
+# ゲーム内の説明の「攻撃力の900%」は、G0 の2段の合計（300%＋600%）と一致する。
 # S4双炎型の3分間の実測2つで、1ヒット（会心でないもの）の実測÷計算が 1.008〜1.016 でほかのスキル（1.005〜1.027）とそろう。
 # 以前の 462%+1320・924%+2640（ちょうど1.1倍）は S3 の測定から、攻撃力と精錬値の違う2つの測定で倍率と固定値を別々に解いたもの
-# （対象は少し削れた状態・緋炎追撃0・炎魂5・灼炎なし。全装備 29,986/61,368・護符を外す 27,139/55,541 が4つとも0.03%以内）で、
+# （対象は少し削れた状態・緋炎追撃0・炎魂5・熾炎なし。全装備 29,986/61,368・護符を外す 27,139/55,541 が4つとも0.03%以内）で、
 # S4 の実測ではどのヒットも 0.905〜0.91 倍だった（同じ時点のスパイラルブロウとの比。対象のHP・スタックによらず一定）。
 # S3 から S4 で値が変わったのか、S3 の測定に何かが乗っていたのかは分からない（S3 と S4 で計算の形は同じ）
 CRIMSON_BLOW_STAGE_1_RATIO = 4.20
 CRIMSON_BLOW_STAGE_2_RATIO = 8.40
 
 
+# スパイラルブロウの合計に対する段ごとの比（ランク・レベルはスパイラルブロウに従う）
+CRIMSON_BLOW_STAGE_1_SHARE = 0.75
+CRIMSON_BLOW_STAGE_2_SHARE = 1.5
+
+
 def _crimson_blow_attack(stage, ratio):
     return (Attack(at=stage[1][0], ratio=ratio, fixed=ratio * 2000 / 7),)
 
 
-class CrimsonBlow(Skill):
+def _crimson_blow_rank(attack, share, grade, level):
+    ratio, fixed = value("spiral_blow", grade, level)
+    return dict(attacks=(replace(attack, ratio=ratio * share, fixed=fixed * share),))
+
+
+class CrimsonBlow(GradedSkill, Skill):
     """クリムゾンブロウ1段目（アビリティ「クリムゾンブロウ」によるスパイラルブロウの派生）
 
     2段あり、1段目の発動から4秒以内に2段目（`CrimsonBlowStage2`）を押せる（実測）。どちらの段も1ヒット。
 
     - 時間は実測: 1段目は発動から0.3秒でヒット・0.59秒で2段目を押せる。2段目は発動から0.38秒でヒット・0.72秒で終わる
     - 霊火は1段目+15・2段目+10、炎魂は1段ごとに1つ（実測）
-    - 倍率は実測のダメージから割り戻した 420%・840%（`CRIMSON_BLOW_STAGE_*_RATIO`。ゲーム内の説明は「攻撃力の900%」）
+    - 倍率は実測のダメージから割り戻した 420%・840%（`CRIMSON_BLOW_STAGE_*_RATIO`。ゲーム内の説明の
+      「攻撃力の900%」は G0 の2段の合計）
     - リキャストを持たない派生スキルで、`use_crimson_blow` が `Simulator.trigger_skill` で撃つ。
-      灼炎はアビリティ側が付ける。双炎ランクではスパイラルブロウと同じスキルとして数える（`rank_skill_name`）
+      熾炎はアビリティ側が付ける。双炎ランクではスパイラルブロウと同じスキルとして数える（`rank_skill_name`）
     """
 
     name = CRIMSON_BLOW
@@ -160,6 +182,11 @@ class CrimsonBlow(Skill):
     FRAME_ENERGY = 15
     # 1段目の発動から2段目を押せる期限
     FOLLOW_UP_WINDOW = 4
+    RANK_SOURCE = SPIRAL_BLOW
+
+    @classmethod
+    def rank_props(cls, grade, level):
+        return _crimson_blow_rank(cls.attacks[0], CRIMSON_BLOW_STAGE_1_SHARE, grade, level)
 
     def on_finish(self, simulator):
         # 派生スキルは trigger_skill（free）で撃つので、発動の瞬間に on_finish が呼ばれる
@@ -167,8 +194,10 @@ class CrimsonBlow(Skill):
         gain_frame_energy(simulator, self.FRAME_ENERGY, self)
 
 
-class CrimsonBlowStage2(Skill):
+class CrimsonBlowStage2(GradedSkill, Skill):
     """クリムゾンブロウ2段目（1段目の発動から4秒以内に押せる）。1ヒット・霊火+10。"""
+
+    max_targets = 1     # 主対象だけ（かかし5体の実測2つで126回すべて。1段目は5体に当たる）
 
     name = CRIMSON_BLOW_2
     skill_type = "special"
@@ -177,6 +206,11 @@ class CrimsonBlowStage2(Skill):
     attacks = _crimson_blow_attack(_CRIMSON_BLOW_STAGE_2, CRIMSON_BLOW_STAGE_2_RATIO)
 
     FRAME_ENERGY = 10
+    RANK_SOURCE = SPIRAL_BLOW
+
+    @classmethod
+    def rank_props(cls, grade, level):
+        return _crimson_blow_rank(cls.attacks[0], CRIMSON_BLOW_STAGE_2_SHARE, grade, level)
 
     def on_finish(self, simulator):
         gain_frame_energy(simulator, self.FRAME_ENERGY, self)
@@ -196,10 +230,10 @@ def use_crimson_blow(simulator):
     if crimson_blow_follow_up_ready(state):
         _crimson_blow_chain(state).deadline = float("-inf")
         counter(state, CRIMSON_BLOW_ARMED).value = 0
-        skill = CrimsonBlowStage2()
+        skill = derived_class(simulator.character, CrimsonBlowStage2)()
     elif crimson_blow_ready(state):
         counter(state, CRIMSON_BLOW_ARMED).value = 0
-        skill = CrimsonBlow()
+        skill = derived_class(simulator.character, CrimsonBlow)()
     else:
         return False
     if state.activity is not None:

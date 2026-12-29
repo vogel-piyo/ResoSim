@@ -28,12 +28,14 @@ def is_imagine_damage(skill):
 
 
 class _ChainStacks:
+    """連鎖のスタック（タイマーは全体で1つ。命中のたびに戻る）。"""
+
     def __init__(self):
-        self.expiries = []
+        self.count = 0
+        self.until = 0.0
 
     def active(self, now):
-        self.expiries = [t for t in self.expiries if t > now + 1e-9]
-        return len(self.expiries)
+        return self.count if self.until > now + 1e-9 else 0
 
 
 class ImagineManifestCore(Modifier):
@@ -74,19 +76,23 @@ class ImagineManifestCore(Modifier):
             return
         stacks = state_of(simulator.state, "_imagine_manifest_chain", _ChainStacks)
         now = simulator.state.time
-        if stacks.active(now) >= ChainLink.MAX_STACKS:
-            stacks.expiries.pop(0)
-        stacks.expiries.append(now + ChainLink.DURATION)
+        stacks.count = min(ChainLink.MAX_STACKS, stacks.active(now) + 1)
+        stacks.until = now + ChainLink.DURATION
 
     def on_cast(self, skill, simulator):
         if not has_node_modifier(simulator.character, Burst):
             return
         marks = counter(simulator.state, _MARKS)
+        active = [a for a in simulator.state.active_modifiers if isinstance(a.modifier, BurstBuff)]
         if is_class_skill(skill) and skill.can_be_lucky:
-            marks.value = min(Burst.MAX_MARKS, marks.value + 1)
-        elif skill.skill_type == "imagine" and marks.value:
-            simulator.buff_manager.refresh(BurstBuff(marks.value), Burst.DURATION)
-            marks.value = 0
+            if not active:      # 効果中は印がたまらない
+                marks.value = min(Burst.MAX_MARKS, marks.value + 1)
+        elif skill.skill_type == "imagine":
+            for buff in active:     # 効果中にもう一度使うと消える
+                simulator.buff_manager.remove(buff)
+            if marks.value:
+                simulator.buff_manager.refresh(BurstBuff(marks.value), Burst.DURATION)
+                marks.value = 0
 
 
 class BurstBuff(Modifier):
@@ -131,7 +137,10 @@ class PhantomBody(Modifier):
 
 
 class Burst(Modifier):
-    """思念爆発: クラススキルで印（最大10）、共鳴スキルの使用で全部使って1つにつき祈願ダメージ+20%（5秒）。"""
+    """思念爆発: クラススキルで印（最大10）、共鳴スキルの使用で全部使って1つにつき祈願ダメージ+20%（5秒）。
+
+    効果中は印がたまらず、もう一度共鳴スキルを使うと消える。
+    """
 
     MAX_MARKS = 10
     PER_MARK = 0.20

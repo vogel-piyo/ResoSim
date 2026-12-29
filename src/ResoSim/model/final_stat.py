@@ -53,7 +53,7 @@ class FinalStat:
     # （modify_final の途中で会心率を読むと、後から足されるイグニッションなどの会心が入らない）
     crit_excess_to_dmg_crit: list = field(default_factory=list)
     # dmg_bonus に入っている分のうち、主対象（生きている先頭の敵）へのダメージにだけ乗る分。ほかの敵の
-    # ダメージからは `adjust_target_damages` で引く（イマジン「蝕花の残影」）
+    # ダメージからは `adjust_target_bonuses` で引く（イマジン「蝕花の残影」）
     main_target_dmg_bonus: float = 0
     # crit_excess_to_dmg_crit のうち実際に dmg_crit へ足した量（炎舞ゲージはこの分を数えない。`CrimsonGaugeConversion`）
     crit_excess_dmg_crit: float = 0
@@ -62,6 +62,9 @@ class FinalStat:
     # フィールドへ max(0, 攻撃速度 − しきい値) × 1あたり を足す（modify_final の途中で読むと、ステータスハーモニーの
     # ファストの分の攻撃速度が入らない。S4炎舞3分320金の実測で、その分だけラッシュが一律 0.73% 低かった）
     general_attack_speed_to: list = field(default_factory=list)
+    # 行き先の決まっている率への加算 [(名前, 量), ...]。「最も高い率に+X」（`add_to_highest_primary`）と同じく、
+    # 全部の効果を積んだ後に、換算される値（ファスト→速度など）まで届かせて足す（ステータスハーモニー）
+    primary_rate_additions: list = field(default_factory=list)
 
     atk: float = 0
     matk_refinement: float = 0
@@ -87,6 +90,8 @@ class FinalStat:
     magic_amp: float = 0
     # 幸運の一撃のダメージにだけ足す増強%（蒼海・暁光の武器改造「幸運の一撃の物理/魔法増強」。足すのはジョブの側だけ）
     lucky_amp: float = 0
+    # 幸運の一撃のダメージの汎用の区分（1＋幸運率＋汎用）にだけ足す分（双炎・幸運）。ステータス画面には出ない
+    lucky_dmg_bonus: float = 0
 
     # 敵の防御力（DamageCalculator._defense_multiplier）:
     #   敵の防御力 = (基礎防御力 － defense_down) × (1 － 防御力無視%)

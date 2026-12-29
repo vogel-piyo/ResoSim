@@ -93,9 +93,9 @@ class FlameWheelReturn(Ability):
     双炎ランクを獲得した際、ツインラッシュ・ラースアクス・アクススパイラルのうち残りリキャストが
     最も長いスキルのリキャストを1.5秒短縮する（基準時間で数える。装備していないものは比べない）。
 
-    **残りには戻っている途中のチャージも数える**（ツインラッシュはチャージが1つ残っていても、2つ目のチャージの
-    残りで比べる）。双炎型の3分間の実測で、チャージが残っているツインラッシュを残り0と見ると、140秒すぎの
-    ツインラッシュが2回とも約1秒遅れ（2回続けて押した2回目にチャージが戻っていない）、数える形では遅れが無い。
+    **チャージが残っているツインラッシュは残り0とみなす**（使えるため。回復中のチャージは比べない）。続きの段を出している途中の
+    ラースアクスも、リキャストが始まっていないので比べない。オートアシストの6分間の実測2つで、明けてすぐ押した
+    ツインラッシュ45回のうち23回がこの形で明けてから0〜0.25秒にそろう（回復中のチャージを数えると17回で、1〜3秒ずれる回が増える）。
     """
     EFFECT = "双炎ランクを獲得した際、ツインラッシュ・ラースアクス・アクススパイラルのうち残りリキャストが最も長いスキルのリキャスト-1.5秒。"
 
@@ -112,10 +112,9 @@ class FlameWheelReturn(Ability):
             skill = equipped_skill(simulator.character, name)
             if skill is None:
                 continue
-            remaining = max(
-                recasts.displayed_remaining(skill, now),
-                recasts.displayed_charge_remaining(skill, now),
-            )
+            if recasts.held(skill, now):
+                continue
+            remaining = recasts.displayed_remaining(skill, now)
             if remaining > longest_remaining:
                 longest, longest_remaining = skill, remaining
         if longest is not None:
@@ -157,17 +156,17 @@ class CrimsonBlowDerive(Ability):
     """クリムゾンブロウ（maxroll: Soaring Flame）
 
     双炎ランクを6回獲得するか、バーニングギアを発動するごとに、スパイラルブロウがクリムゾンブロウに派生する。
-    クリムゾンブロウを発動した後、灼炎（Blaze: 火属性ボーナス+10%・8秒）を獲得する。
+    クリムゾンブロウを発動した後、熾炎（Blaze: 火属性ボーナス+10%・8秒）を獲得する。
 
     - 派生を押すのは `skills/twin_striker_formless.py` の `use_crimson_blow`
     - 獲得の数え方は `FormlessRank`（クリムゾンブロウはスパイラルブロウと同じスキル・ヒットの無いアクススパイラルも獲得）。
       バーニングギアでの派生は獲得の数を戻さない。S4双炎型の3分間の実測2つで、Soaring Flame の53回（ギア12回・獲得6回ごと41回）が
       すべて計算と0.4秒以内で合う（`scenarios/twin_striker_formless_320.py`）
     - バーニングギアでの派生は発動の終わり（`BurningGear.on_finish` が `on_burning_gear_finish` を呼ぶ）
-    - 灼炎は重ならず付け直す（`refresh`）。クリムゾンブロウの1段目・2段目のどちらでも付く（S4双炎型の3分間の実測で、
+    - 熾炎は重ならず付け直す（`refresh`）。クリムゾンブロウの1段目・2段目のどちらでも付く（S4双炎型の3分間の実測で、
       Blaze が段ごとに付き直していた。1段目だけでは2段目の約0.8秒ぶん早く切れ、アクススパイラルの1ヒットが実測より8%低い区間があった）
     """
-    EFFECT = "双炎ランクを6回獲得するか、バーニングギアを発動するごとに、スパイラルブロウがクリムゾンブロウへ派生する。クリムゾンブロウの発動後、灼炎（火属性ボーナス+10%・8秒）を獲得。"
+    EFFECT = "双炎ランクを6回獲得するか、バーニングギアを発動するごとに、スパイラルブロウがクリムゾンブロウへ派生する。クリムゾンブロウの発動後、熾炎（火属性ボーナス+10%・8秒）を獲得。"
 
     name = "formless_crimson_blow"
 
@@ -175,7 +174,7 @@ class CrimsonBlowDerive(Ability):
     BLAZE_DURATION = 8
 
     class Blaze(Modifier):
-        """灼炎: 火属性ボーナス+10%。"""
+        """熾炎: 火属性ボーナス+10%。"""
 
         affects_recast_speed = False
         FIRE_BONUS = 0.10
@@ -273,13 +272,22 @@ class EruptionLuck(Ability):
 class FormlessLuckySoul(Ability):
     """双炎・幸運（maxroll: Time Wheel Lucky Soul。対応は仮）
 
-    説明は「双炎ランク1段階につき、幸運の一撃倍率+2%」だが、**効果を入れていない**。ランクS・炎魂5・
-    双炎[連撃]3スタックのステータス画面が 197.42% で、素の 108.42%＋炎魂 8%＋連撃 81% でちょうど尽きる
-    （ランクの分が残らない）。実際の効果は分からない。
+    説明は「双炎ランク1段階につき、幸運の一撃倍率+2%」だが、ステータス画面の幸運の一撃倍率には入らない（ランクS・
+    炎魂5・双炎[連撃]3スタックで 197.42% ＝ 素の 108.42%＋炎魂 8%＋連撃 81%）。実測では**幸運の一撃のダメージの
+    汎用の区分**（1＋幸運率＋汎用ダメージ）に足される: 6分間の4つの測定で、ランクSの幸運の一撃は入れない計算の
+    1.0767倍で、攻撃力・火属性ボーナス・幸運の一撃倍率の違う場面でも変わらず（区分 1.5516 に 0.12 を足すと 1.0773倍）、
+    ランク0のうちは 1.005倍だった。
     """
-    EFFECT = "双炎ランク1段階につき、幸運の一撃倍率+2%（ステータス画面に現れないので、計算には入れていない）。"
+    EFFECT = "双炎ランク1段階につき、幸運の一撃倍率+2%（ステータス画面には現れない）。"
 
     name = "formless_lucky_soul"
+
+    LUCKY_DMG_PER_RANK = 0.02
+
+    def modify_final(self, context):
+        context.final_stat.lucky_dmg_bonus += (
+            self.LUCKY_DMG_PER_RANK * formless_rank(context.battle_state)
+        )
 
 
 class FormlessStrengthSoul(Ability):
@@ -355,29 +363,6 @@ class FlameAssault(Ability):
 
 
 AXE_SPIRAL = "axe_spiral"
-AXE_SPIRAL_HITS = "_formless_axe_spiral_hits"
-AXE_SPIRAL_HITS_AT = "_formless_axe_spiral_hits_at"
-
-
-def _count_axe_spiral_hit(context, simulator):
-    """アクススパイラルの命中を数えて、何ヒット目かを返す（同じヒットで複数のアビリティが呼んでも1回）。"""
-    hits = counter(simulator.state, AXE_SPIRAL_HITS)
-    seen = state_of(simulator.state, AXE_SPIRAL_HITS_AT, lambda: [None])
-    if seen[0] is not context:
-        seen[0] = context
-        hits.value += 1
-    return int(hits.value)
-
-
-def _reset_axe_spiral_hits(skill, simulator):
-    if skill.name == AXE_SPIRAL:
-        counter(simulator.state, AXE_SPIRAL_HITS).value = 0
-
-
-def _is_spin_start(hit):
-    """回転（2ヒット）の1ヒット目か。"""
-    return hit % 2 == 1
-
 
 class DoubleInferno(Ability):
     """二重烈焔
@@ -386,7 +371,9 @@ class DoubleInferno(Ability):
     対象に命中すると10秒間持続する狂炎を1スタック付加し、12スタックまで累積されるとフレアバーストを
     発動して狂炎スタック数をクリアする（ゲーム内の表示）。
 
-    鬼火は**2ヒット（1回転）につき3スタック**（実測）。回転の1ヒット目で付けた（仮）。狂炎は命中ごと（仮）。
+    鬼火は**1ヒットごとに1回の付与**。S4双炎型の6分間の実測2つで、アクススパイラルの全1070ヒットが、上限の鬼火の追加のダメージを
+    ちょうど2回（烈焔の1回とこの1回）出していた。1回で付くスタック数は表示の3とした（仮。実測はほぼ常に上限なので分からない）。
+    狂炎も命中ごと。
     """
     EFFECT = "アクススパイラルがメイン対象に鬼火を3スタック付与する。双炎ランクSのとき、アクススパイラルの命中で狂炎（10秒）を1スタック付与し、12スタックでフレアバーストが発動して狂炎がリセットされる。"
 
@@ -395,14 +382,10 @@ class DoubleInferno(Ability):
     TARGET_SKILL = AXE_SPIRAL
     ONI_BI_STACKS = 3
 
-    def on_cast(self, skill, simulator):
-        _reset_axe_spiral_hits(skill, simulator)
-
     def on_hit(self, context, result, simulator):
         if context.skill.name != self.TARGET_SKILL:
             return
-        if _is_spin_start(_count_axe_spiral_hit(context, simulator)):
-            apply_oni_bi(simulator, self.ONI_BI_STACKS)
+        apply_oni_bi(simulator, self.ONI_BI_STACKS)
         if formless_rank(simulator.state) >= RANK_S:
             add_kyouen(simulator, 1)
 
@@ -413,7 +396,7 @@ class FlareBurstInferno(Ability):
     ターゲットに鬼火が付与されたとき、30%の固定確率で持続10秒の狂炎を1スタック蓄積する。狂炎が12スタックに
     達するとフレアバーストが発動し、狂炎のスタック数がリセットされる（ゲーム内の表示）。
 
-    抽選は付いた鬼火1スタックごと（仮。1分間の実測のフレアバーストの回数に合わせた）。
+    抽選は付与1回につき1回（S4双炎型の6分間の実測2つのフレアバーストの回数と合う）。
     """
     EFFECT = "対象に鬼火が付与されたとき、30%の固定確率で狂炎（10秒）を1スタック蓄積。12スタックでフレアバーストが発動し、狂炎がリセットされる。"
 
@@ -422,16 +405,15 @@ class FlareBurstInferno(Ability):
     CHANCE = 0.30
 
     def on_oni_bi_applied(self, simulator, stacks):
-        for _ in range(stacks):
-            if roll_chance(simulator, self.CHANCE, simulator.state, "formless_flare_burst_inferno"):
-                add_kyouen(simulator, 1)
+        if roll_chance(simulator, self.CHANCE, simulator.state, "formless_flare_burst_inferno"):
+            add_kyouen(simulator, 1)
 
 
 class Inferno(Ability):
     """烈焔
 
     熾炎状態のとき、マスタリースキルがメイン対象に命中すると鬼火を付与する（ゲーム内の表示）。
-    熾炎＝クリムゾンブロウの後の灼炎（maxroll の「Blaze の間」）。
+    熾炎＝クリムゾンブロウの後の熾炎（maxroll の「Blaze の間」）。
 
     付く数は1ヒットにつき1つ。S4双炎型の3分間の実測で、アクススパイラルの341ヒットのうち268ヒットで同じ時刻に
     鬼火の追加のダメージ（上限のときに付けた分）が出ていて、2ヒット（1回転）につき1つでは足りない（計算は311ヒット中
@@ -589,7 +571,9 @@ class FlareBurstLuck(Ability):
     """フレアバースト[幸運]
 
     鬼火で幸運の一撃が発生可能になる。対象のその時点の鬼火スタック数に応じてフレアバーストのダメージが
-    アップする（鬼火1スタックにつき+5%）（ゲーム内の表示）。「ダメージ+」は `skill_dmg_bonus`（仮）。
+    アップする（鬼火1スタックにつき+5%）（ゲーム内の表示）。「ダメージ+」は `skill_dmg_bonus` で、鬼火の付いている
+    メイン対象へのダメージにだけ乗る（かかし5体の実測で、ほかの4体は主対象の 0.276倍＝0.38×1.335÷1.835。
+    取らないビルドでは 0.38倍）。
     """
     EFFECT = "鬼火で幸運の一撃が発生するようになる。対象の鬼火1スタックにつき、フレアバーストのダメージ+5%。"
 

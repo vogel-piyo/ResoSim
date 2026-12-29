@@ -22,6 +22,7 @@ from engine.battle.battle_state import BattleState
 from engine.modifier_sources import character_modifiers, is_constant_raw, overrides
 from engine.simulator import Simulator
 from engine.stat_calculator import StatCalculator
+from game_data.skills.skill_grades import derived_class
 from model.damage_context import NO_SKILL, DamageContext
 from model.modifier import Modifier
 from model.working_stat import WorkingStat
@@ -36,7 +37,7 @@ SKILL_HOOKS = (
     "attacks_for", "hit_is_live", "cancelable_by", "activation_length", "costs_for", "can_use", "on_use", "on_activate",
     "on_finish", "on_channel_tick", "on_cancel", "on_channel_end",
 )
-OTHER_HOOKS = ("adjust_target_damages", "on_crimson_boiling", "on_crimson_boiling_end",
+OTHER_HOOKS = ("adjust_target_bonuses", "on_crimson_boiling", "on_crimson_boiling_end",
                "on_ignition_use", "on_ignition_buff", "eruption_stage_bonus", "axe_spiral_stamina_rate",
                "psychoscope_ready_time", "on_formless_rank_gain", "on_burning_gear_finish", "on_oni_bi_applied",
                "eruption_luck_bonus")
@@ -225,6 +226,11 @@ def _extra_classes():
     ]
 
 
+def _derived_skills():
+    from game_data.skills import twin_striker_crimson as crimson, twin_striker_formless as formless
+    return (crimson.CrimsonImpact, crimson.FlameArea, formless.CrimsonBlow, formless.CrimsonBlowStage2)
+
+
 def _template(character):
     index = character_modifiers(character)
     context = DamageContext(battle_state=BattleState(), character=character, skill=NO_SKILL)
@@ -283,6 +289,12 @@ def export_character(character, *, resources, target, duration, clock_from_first
         for new in set(enc.classes) - before:
             if new not in classes:
                 pending[new] = enc.classes[new]
+
+    # 派生スキル（ラーヴァ・スパイラルブロウのランクに従うもの）は、そのランクの値を元のクラスの名前で渡す
+    for cls in _derived_skills():
+        ranked = derived_class(character, cls)
+        if ranked is not cls:
+            classes[qualname(cls)]["props"] = enc.class_props(ranked)
 
     out = {
         "format": FORMAT_VERSION,

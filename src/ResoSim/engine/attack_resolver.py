@@ -24,34 +24,16 @@ class AttackResolver:
         # ダメージ計算
         combat = self.damage_calculator.calculate(context)
 
-        # 複数体（または撃破のある対象）: スキルの届く範囲の敵に当たり、ダメージは単体/範囲の
-        # タグで割り振られる（TargetState.spread）。combat.damage は全員ぶんの合計にする
-        # （記録・炎舞ゲージへの変換・追加発動はこの合計を見る）。実ダメージが決まっている
-        # 追加発動（flat_damage）はすでに合計から作られているので、主対象だけに当てる
-        # （`target_tag == "full"` のものだけは全員に同じ値で当てる）。
-        # 1体の対象・対象なしは従来と同じ値のまま。
+        # 複数体（または撃破のある対象）: 当たった敵へ割り振り、combat.damage は全員ぶんの合計にする
+        # （記録・炎舞ゲージへの変換・追加発動はこの合計を見る）。1体の対象・対象なしは従来と同じ値のまま。
         target = simulator.state.target
         damages = None
         indices = None
         if target is not None:
             if target.multi:
-                season = getattr(context.character.job, "season", None)
-                tag = (season.target_tag(context.skill) if season is not None
-                       else getattr(context.skill, "target_tag", "single"))
-                if getattr(context.skill, "flat_damage", None) is None or tag == "full":
-                    damages = target.spread(combat.damage, context.skill, context.attack, tag)
-                    # 敵ごとに違う補正（敵に付くデバフ。`Modifier.adjust_target_damages`）
-                    indices = target.struck_indices(context.skill, context.attack)[:len(damages)]
-                    for modifier in gather_modifiers(context.character, context.skill, context.battle_state):
-                        hook = getattr(modifier, "adjust_target_damages", None)
-                        if hook is not None:
-                            hook(context, damages, indices)
-                    combat.damage = plain_sum(damages)
-                else:
-                    damages = [combat.damage]
-                    indices = target.alive_indices()[:1]
-                combat.target_damages = damages
-                combat.target_indices = indices
+                self._distribute(context, combat)
+                damages = combat.target_damages
+                indices = combat.target_indices
             else:
                 damages = [combat.damage]
 
@@ -84,3 +66,51 @@ class AttackResolver:
                 modifier.on_kill(context, simulator)
 
         return combat
+
+    @classmethod
+    def _distribute(cls, context, combat):
+        """1体ぶんのダメージ `combat.damage` を、当たる敵へ割り振って全員ぶんの合計に直す（`target.multi` のときだけ呼ぶ）。
+
+        スキルの届く範囲の敵に当たり、ダメージは単体/範囲のタグで割り振られる（`TargetState.spread`）。
+        実ダメージが決まっている追加発動（flat_damage）はすでに合計から作られているので、主対象だけに当てる
+        （`target_tag == "full"` のものだけは全員に同じ値で当てる）。戦闘の状態は書き換えない——
+        影の評価（`optimizer/stat_weights.py`）も同じ割り振りをここで行う。
+        """
+        target = context.battle_state.target
+        season = getattr(context.character.job, "season", None)
+        tag = (season.target_tag(context.skill) if season is not None
+               else getattr(context.skill, "target_tag", "single"))
+        if getattr(context.skill, "flat_damage", None) is None or tag == "full":
+            # 幸運の一撃は減衰せず、当たった敵のすべてに同じ値で入る（5体のかかしの実測。敵ごとに抽選されているが、
+            # 会心と同じく平均は変わらないので1つの抽選を全員に使う）
+            luck = combat.luck_damage
+            damages = target.spread(combat.damage - luck, context.skill, context.attack, tag)
+            if luck:
+                damages = [damage + luck for damage in damages]
+            indices = target.struck_indices(context.skill, context.attack)[:len(damages)]
+            cls._adjust_targets(context, damages, indices)
+            combat.damage = plain_sum(damages)
+        else:
+            damages = [combat.damage]
+            indices = target.alive_indices()[:1]
+        combat.target_damages = damages
+        combat.target_indices = indices
+
+    @staticmethod
+    def _adjust_targets(context, damages, indices):
+        """敵ごとに違う汎用ダメージ（敵に付くデバフ。`adjust_target_bonuses`）の分だけ、敵ごとのダメージを直す。
+
+        ステータスには主対象の分だけが入っているので、各効果が主対象との差を `bonuses` に足し、
+        汎用の区分（1＋汎用＋スキルダメージ）の中でまとめて1回掛ける。実ダメージが決まっている追加発動には掛けない。"""
+        stat = context.final_stat
+        region = 1 + stat.dmg_bonus + stat.skill_dmg_bonus
+        if not indices or region <= 0 or getattr(context.skill, "flat_damage", None) is not None:
+            return
+        bonuses = [0.0] * len(indices)
+        for modifier in gather_modifiers(context.character, context.skill, context.battle_state):
+            hook = getattr(modifier, "adjust_target_bonuses", None)
+            if hook is not None:
+                hook(context, bonuses, indices)
+        for position, bonus in enumerate(bonuses):
+            if bonus != 0:
+                damages[position] *= (region + bonus) / region

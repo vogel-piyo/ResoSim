@@ -84,6 +84,7 @@ from game_data.abilities.twin_striker_crimson import (
     InfernoMastery,
     RagingFlameEdge1,
     RagingFlameEdge1Stack,
+    capped_stage_chances,
     eruption_stage_count,
 )
 from game_data.skills.common import EmeraldHorn
@@ -2936,6 +2937,15 @@ class TwinStrikerCrimsonSkillInvariantTest(unittest.TestCase):
         self.assertEqual(eruption_stage_count(_Roll(threshold + 1e-9)), 0)
         self.assertEqual(eruption_stage_count(_Roll(1 - 1e-9)), 0)
 
+    def test_eruption_stage_chances_are_capped_in_proportion(self):
+        """段の確率の合計が1を超えたら、段どうしの比を保って合計1に縮める。超えなければ変えない。"""
+        self.assertIs(capped_stage_chances(ERUPTION_STAGE_CHANCES), ERUPTION_STAGE_CHANCES)
+        over = (0.6, 0.5, 0.3)
+        capped = capped_stage_chances(over)
+        self.assertAlmostEqual(sum(capped), 1.0)
+        for before, after in zip(over, capped):
+            self.assertAlmostEqual(after / capped[0], before / over[0])
+
     # ---- 期待値モードの決定論 ----
 
     def test_random_derived_skills_fire_but_stay_seed_independent(self):
@@ -3078,7 +3088,7 @@ class TargetInvariantTest(unittest.TestCase):
         self.assertAlmostEqual(scratched, without_target)
 
     def test_hp_advantage_counts_souls_at_cast(self):
-        """「炎魂があれば+7.5%」は発動時の炎魂で決まる。堕炎の宿命が最後の炎魂を消費しても、
+        """「炎魂があれば+7.5%」は発動時の炎魂で決まる。墜炎の宿命が最後の炎魂を消費しても、
         その発動の攻撃には+7.5%が乗る（消費後の炎魂0で数えると+5%になる）。"""
         character = twin_striker_crimson.build_character()
         seen = {}
@@ -3105,7 +3115,7 @@ class TargetInvariantTest(unittest.TestCase):
             simulator.run()
 
         left, consumed_bonus = seen[1]
-        self.assertEqual(left, 0)   # 堕炎の宿命が消費して、命中時は0
+        self.assertEqual(left, 0)   # 墜炎の宿命が消費して、命中時は0
         self.assertAlmostEqual(
             consumed_bonus - seen[0][1],
             TwinStrikerCommonPassive.HP_ADVANTAGE_DAMAGE
@@ -3659,7 +3669,7 @@ class TwinStrikerCrimsonAbilityInvariantTest(unittest.TestCase):
             self._final_stat_for(simulator, "blaze_axe").final_dmg_bonus, 0
         )
 
-    # ---- 堕炎の宿命 ----
+    # ---- 墜炎の宿命 ----
 
     def test_fallen_flame_fate_consumes_at_most_two_souls(self):
         ability = FallenFlameFate()

@@ -15,9 +15,17 @@
 振る舞い:
 
 - 操作できる（前の手の発動が終わった）たびに、順位の一番高い使えるスキルを押す（使えるか＝リキャスト・使用条件・コスト）
-- **アクススパイラルと通常攻撃は途中で止める**: 実行中に、それより順位の高いスキルが使えるようになったらすぐ押す。
+- **アクススパイラルは途中で止める**: 発動した直後から、止められるスキル（ほかのマスタースキル・特殊攻撃・究極スキル。
+  `AxeSpiral.CANCELED_BY`）が使えれば、順位の一番高いものをすぐ押す。順位がアクススパイラルより低いバーニングギア（ランクS未満）でも
+  止める。イマジン・通常攻撃では止められないので、使えるものがそれだけなら最後まで回す（ゲーム内で確認）。
   アクススパイラルの1ヒット目より前に止めればスタミナは払わない（`AxeSpiral.cancelable_by`。ギアでも同じ）。
+- **通常攻撃は途中で止める**: 実行中に、より順位の高いスキルが使えるようになったらすぐ押す。
   通常攻撃は押してから `BlazingSwing.CANCEL_MIN_GAP` たてば止められる（`BlazingSwing.cancelable_by`）
+- **アクススパイラルのリキャストが明けていてスタミナだけが足りない間は、順位の低いスキル（通常攻撃と、ランクS未満のバーニングギア）を
+  押さずに待つ**（`_axe_spiral_waits`。ゲーム内で確認）。待っている間にギアが使えるようになっても、アクススパイラルを出してから
+  それを止めてギアを出す。順位の高いスキル（ランクSのギアも）は押す——仮。
+  スタミナが満タンから回しきった（18ヒット）後は、終わるのとほぼ同時にリキャストが明ける。6分間の実測4つで、
+  その後に0.45秒以上何も出ない回が1戦闘あたり4.5回あり、短く終わった回（明けるまで間がある）の後には1回も無い。
 - クリムゾンブロウはスパイラルブロウの派生で同じボタンなので、特殊攻撃を有効にすると一緒に有効になる（別には選べない）。
   順位は上のクリムゾンブロウの位置。クリムゾンブロウの2段目もクリムゾンブロウの順位で押す。スパイラルブロウがクリムゾンブロウへ派生している間は、
   特殊攻撃のボタンはクリムゾンブロウなので特殊攻撃としては押さない
@@ -26,7 +34,9 @@
 - エネルギー回流は対象外
 - 手で書いた手順（押す・待つなど）はそのまま動き、オートアシストと同じ時刻に押せるときは手で書いた方が先に押す
   （判定と押すのを同じ時刻の2つのイベントに分け、押す方をキューの後ろに置く——その時刻にすでに積まれているローテーションの手が先に動く）
-- 判定は、操作できるようになった時刻と、`POLL` 秒ごと（止められるアクススパイラル・通常攻撃の最中もこの間隔）
+- 判定は、操作できるようになった時刻と、`POLL` 秒ごと（止められるアクススパイラル・通常攻撃の最中もこの間隔）。
+  どの判定も 0〜`JITTER` 秒の一様な乱数だけ遅れる（実測の手の間隔のばらつきから。乱数の用途は `auto_assist`）。
+  遅れが無いと押し方が1通りになり、合計がその1通りに左右される
 
 オートアシストのイベント（`AutoAssistEvent`）はオフにするまで止まらない（戦闘時間の打ち切りで終わる）。
 Rust の版は `native/src/content/formless.rs` の `auto_assist_*`（同じ順で判定し、ビット単位で同じ結果になる）。
@@ -39,7 +49,7 @@ from engine.battle.activity import ActivityKind
 from engine.events.event import Event
 from game_data.battle_helpers import state_of
 from game_data.job_passives.twin_striker_formless import FormlessRank, formless_rank
-from game_data.skills.twin_striker_common import regenerate_stamina, wrath_axe_follow_up
+from game_data.skills.twin_striker_common import _stamina_state, regenerate_stamina, wrath_axe_follow_up
 from game_data.skills.twin_striker_formless import (
     crimson_blow_follow_up_ready, crimson_blow_ready, use_crimson_blow,
 )
@@ -50,6 +60,9 @@ EPSILON = 1e-9
 
 # 判定の間隔（秒）
 POLL = 0.05
+
+# 判定が遅れる時間の上限（秒）。判定ごとに 0〜この値の一様な乱数だけ遅れる
+JITTER = 0.05
 
 CRIMSON_BLOW = "crimson_blow"
 WRATH_AXE = "wrath_axe"
@@ -176,18 +189,34 @@ def _choice(simulator, auto, key):
     return skill, skill
 
 
-def _candidate(simulator, auto, below=None):
-    """順位の一番高い押せる手（`below` を渡すと、そのスキルより順位の高いものだけ）。"""
+def _axe_spiral_waits(simulator, auto):
+    """アクススパイラルが有効で、リキャストは明けているのにスタミナが足りないか（この間は順位の低いスキルを押さない）。"""
+    name = auto.names.get(AXE_SPIRAL)
+    skill = None if name is None else _equipped(simulator.character, name)
+    if skill is None:
+        return False
+    state = simulator.state
+    return state.recasts.ready(skill, state.time) and not skill.can_use(simulator)
+
+
+def _candidate(simulator, auto, stopping=None):
+    """順位の一番高い押せる手（`stopping` は実行中で止めるもの。アクススパイラルなら止められるものだけ、通常攻撃なら順位の高いものだけ）。"""
     rank_s = formless_rank(simulator.state) >= FormlessRank.MAX_RANK
     order = PRIORITY_S if rank_s else PRIORITY_BELOW_S
-    if below is not None:
-        order = order[:order.index(below)]
+    if stopping == BASIC:
+        order = order[:order.index(BASIC)]
+    activity = simulator.state.activity
     for key in order:
         if (SPECIAL if key == CRIMSON_BLOW else key) not in auto.enabled:
             continue
+        if key == AXE_SPIRAL and stopping != AXE_SPIRAL and _axe_spiral_waits(simulator, auto):
+            return None
         choice = _choice(simulator, auto, key)
-        if choice is not None:
-            return choice
+        if choice is None:
+            continue
+        if stopping == AXE_SPIRAL and not activity.skill.cancelable_by(simulator, activity, choice[1]):
+            continue
+        return choice
     return None
 
 
@@ -210,7 +239,7 @@ def _decide(simulator, auto):
     activity = state.activity
     stopping = _interruptible(state)
     if stopping is not None:
-        choice = _candidate(simulator, auto, below=stopping)
+        choice = _candidate(simulator, auto, stopping)
         if choice is None:
             return None
         if activity.kind is ActivityKind.CAST and not activity.skill.cancelable_by(simulator, activity, choice[1]):
@@ -221,13 +250,28 @@ def _decide(simulator, auto):
     return _candidate(simulator, auto)
 
 
+def _jitter(simulator):
+    """判定の遅れ（秒）。期待値の1本道では抽選せず平均だけ遅らせる。"""
+    if simulator.accumulate_events:
+        return JITTER / 2
+    return simulator.random("auto_assist").random() * JITTER
+
+
 def _next_check(simulator):
+    return _next_opportunity(simulator) + _jitter(simulator)
+
+
+def _next_opportunity(simulator):
+    """次に判定できる時刻（遅れを含まない）。"""
     state = simulator.state
     now = state.time
     if state.busy_until > now + EPSILON:
         if _interruptible(state) is not None:
             return min(now + POLL, state.busy_until)
         return state.busy_until
+    recovery = _stamina_state(state).recovery_until
+    if recovery > now + EPSILON:
+        return min(now + POLL, recovery)
     return now + POLL
 
 

@@ -20,6 +20,8 @@ from scenarios import (
     twin_striker_crimson_320_gold,
     twin_striker_crimson_320_gold_genmu,
     twin_striker_crimson_320_purple,
+    twin_striker_crimson_350_raid,
+    twin_striker_crimson_350_raid_2,
     twin_striker_crimson_5dummies,
     twin_striker_crimson_oath,
     twin_striker_formless,
@@ -27,6 +29,10 @@ from scenarios import (
     twin_striker_formless_320_x1,
     twin_striker_formless_320_x2_lv65,
     twin_striker_formless_320_sixth_x3,
+    twin_striker_formless_auto_eruption_luck,
+    twin_striker_formless_auto_eruption_luck_5dummies,
+    twin_striker_formless_auto_flare_burst_luck,
+    twin_striker_formless_auto_flare_burst_luck_5dummies,
 )
 
 
@@ -42,10 +48,16 @@ SCENARIOS = {
         twin_striker_crimson_320_final_strike.SCENARIO,
         twin_striker_crimson_320_gold.SCENARIO,
         twin_striker_crimson_320_gold_genmu.SCENARIO,
+        twin_striker_crimson_350_raid.SCENARIO,
+        twin_striker_crimson_350_raid_2.SCENARIO,
         twin_striker_formless_320.SCENARIO,
         twin_striker_formless_320_x1.SCENARIO,
         twin_striker_formless_320_x2_lv65.SCENARIO,
         twin_striker_formless_320_sixth_x3.SCENARIO,
+        twin_striker_formless_auto_flare_burst_luck.SCENARIO,
+        twin_striker_formless_auto_flare_burst_luck_5dummies.SCENARIO,
+        twin_striker_formless_auto_eruption_luck.SCENARIO,
+        twin_striker_formless_auto_eruption_luck_5dummies.SCENARIO,
     )
 }
 

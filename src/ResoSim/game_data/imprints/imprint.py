@@ -12,9 +12,10 @@
 **入れていないもの**: 魔法防御力・祈りダメージ軽減・精錬防御力・全属性耐性（被ダメージのモデルが無い）。
 選べるが効かない（`kind="none"`）。
 
+「進化ステータス±」（会心+／器用さ- など）は、上げる側だけが値で変わり、下げる側は値によらず6%。
+同じ効果をいくつ着けても、値の一番大きい1つだけが有効（`CharacterBuilder.build` が `Imprint.inactive` を立てる）。
+
 **仮**:
-- 「進化ステータス±」（会心+／器用さ- など）は上げる側が値、下げる側が値の6割（S3 の極性X5〜X8 と同じ比）。
-  同じ効果は心相儀全体で1つだけ有効（2つめ以降は効かない。推測）
 - 祈りダメージ（以前の仮称は祈願ダメージ）＝シーズンダメージの区分（`dmg_genmou`）。祈り防御無視は敵の祈願防御力（2142）から引く（ダメージ計算式の記事）
 - クラス映痕「幸運の一撃」は幸運の一撃のダメージ（スキルに依存しないステータスで計算する）に掛ける
 """
@@ -139,7 +140,7 @@ class Imprint(Modifier):
             )
         self.effect = effect
         self.value = value
-        # 進化ステータス±の2つめ以降（同じ効果は1つだけ有効）。CharacterBuilder.build が立てる
+        # 進化ステータス±で、同じ効果の一番大きい1つではないもの（効かない）。CharacterBuilder.build が立てる
         self.inactive = False
 
     @property
@@ -166,13 +167,13 @@ class Imprint(Modifier):
             up_field = f"{up}_conversion_multiplier"
             down_field = f"{down}_conversion_multiplier"
             setattr(stat, up_field, getattr(stat, up_field) * (1 + self.value))
-            setattr(stat, down_field, getattr(stat, down_field) * (1 - self.DOWN_RATIO * self.value))
+            setattr(stat, down_field, getattr(stat, down_field) * (1 - self.CONVERSION_DOWN))
         elif kind == "element_atk":
             if context.character.job.element == effect.target:
                 field = f"atk_{effect.target}_element"
                 setattr(stat, field, getattr(stat, field) + self.value)
 
-    DOWN_RATIO = 0.6
+    CONVERSION_DOWN = 0.06      # 進化ステータス±の下げる側
 
     def modify_final(self, context):
         effect = self.effect

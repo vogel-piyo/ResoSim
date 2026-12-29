@@ -43,9 +43,9 @@ impl<'a> Sim<'a> {
             SBeh::FinalStrike { crits } => {
                 if ctx.skill != s { return; }
                 let (per, cap, capped, multiplier) = self.cc().final_strike;
-                let mut bonus = per * crits;
+                let mut bonus = per * crits * multiplier;
                 if capped != 0.0 { bonus = pmin(cap, bonus); }
-                add_final_dmg(&mut ctx.fs, bonus * multiplier);
+                add_final_dmg(&mut ctx.fs, bonus);
             }
             SBeh::FlameSpin { genmou } => {
                 if ctx.skill == s { ctx.fs.dmg_genmou += genmou; }
@@ -183,8 +183,9 @@ impl<'a> Sim<'a> {
                 }
                 true
             }
-            // AxeSpiral.cancelable_by: 1ヒット目より前でも、ほかのスキルなら中止できる
-            SBeh::AxeSpiral => !matches!(self.skills[other].beh, SBeh::AxeSpiral),
+            // AxeSpiral.cancelable_by: ほかのマスタースキル・特殊攻撃・究極スキルなら中止できる（回転中も同じ。`Sim::channel_blocks`）
+            SBeh::AxeSpiral => !matches!(self.skills[other].beh, SBeh::AxeSpiral)
+                && matches!(self.skills[other].d.stype, SkillType::Mastery | SkillType::Special | SkillType::Ultimate),
             _ => false,
         }
     }
@@ -226,6 +227,8 @@ impl<'a> Sim<'a> {
                 self.st.wrath_next == Some(stage) && self.time <= self.st.wrath_deadline.unwrap_or(f64::NEG_INFINITY) + EPS
             }
             SBeh::Imagine(_) => self.imagine_can_use(s),
+            // アクススパイラルの後隙（BlazingSwing.can_use）
+            SBeh::BlazingSwing => self.st.axe_recovery_until.map_or(true, |t| self.time >= t - EPS),
             SBeh::AxeSpiral => {
                 self.regenerate_stamina();
                 let cost = self.stamina_cost(s);
@@ -247,6 +250,7 @@ impl<'a> Sim<'a> {
                 let stamina = self.resources[self.cc().r_stamina];
                 self.stamina_cost(s) <= stamina.maximum && self.cc().stamina_regen > 0.0
             }
+            SBeh::BlazingSwing => true,
             _ => self.skill_can_use(s),
         }
     }
@@ -297,7 +301,13 @@ impl<'a> Sim<'a> {
                     if self.resources[r].current < cost { return; }
                     self.spend_resource(r, cost);
                 }
-                if stage + 1 < 4 { self.st.wrath_pending = Some(stage + 1); }
+                let first = self.st.wrath_stage_from.unwrap_or(s);
+                if stage + 1 < 4 {
+                    self.st.wrath_pending = Some(stage + 1);
+                    self.recast_hold(first, Some(f64::INFINITY));
+                } else {
+                    self.recast_hold(first, None);
+                }
             }
             SBeh::Imagine(d) => self.imagine_on_use(s, &d),
             _ => {}
@@ -334,7 +344,12 @@ impl<'a> Sim<'a> {
             }
             SBeh::WrathAxe { .. } => {
                 self.st.wrath_next = self.st.wrath_pending.take();
-                self.st.wrath_deadline = Some(self.time + self.skills[s].k.follow_up_window);
+                let deadline = self.time + self.skills[s].k.follow_up_window;
+                self.st.wrath_deadline = Some(deadline);
+                if self.st.wrath_next.is_some() {
+                    let first = self.st.wrath_stage_from.unwrap_or(s);
+                    self.recast_hold(first, Some(deadline));
+                }
             }
             SBeh::AxeSpiral => {
                 let cost = self.stamina_cost(s);
@@ -347,7 +362,9 @@ impl<'a> Sim<'a> {
 
     pub fn ignition_apply(&mut self, s: usize) {
         let cls = self.cc().c.ignition_buff;
-        let e = self.buff(Beh::IgnitionBuff { rush_hits: 0.0, extended: 0.0 }, cls, H_ARAW | H_AFINAL);
+        let e = self.buff(Beh::IgnitionBuff {
+            crit: self.skills[s].k.crit, crit_raw: self.skills[s].k.crit_raw, rush_hits: 0.0, extended: 0.0,
+        }, cls, H_ARAW | H_AFINAL);
         let duration = self.skills[s].k.duration - self.skills[s].k.buff_delay;
         self.refresh_buff(e, duration);
         self.four_piece_ignition_buff();
@@ -393,7 +410,10 @@ impl<'a> Sim<'a> {
     pub fn skill_on_channel_end(&mut self, s: usize) {
         match self.skills[s].beh {
             SBeh::BurningRush => self.rush_lock(s),
-            SBeh::AxeSpiral => self.restart_stamina_regen(),
+            SBeh::AxeSpiral => {
+                self.restart_stamina_regen();
+                self.st.axe_recovery_until = Some(self.time + self.by_attack_speed(s, self.skills[s].k.end_recovery));
+            }
             _ => {}
         }
     }
