@@ -485,8 +485,9 @@
   }
 
   // ---- ファイル・共有の URL（どちらも中身は保存したビルドのファイルと同じ形） ----------------
-  const SHARE_PREFIX = "#b=";
-  const SHARE_LIMIT = 100000;   // これより長い URL は開かない（ビルドは数千文字）
+  const SHARE_PREFIX = "#c";       // #c<辞書の番号>=<符号>（webapp/share.py）
+  const OLD_SHARE_PREFIX = "#b=";   // 以前の形（辞書なしの deflate）。開くだけ
+  const SHARE_LIMIT = 100000;       // これより長い URL は開かない（ビルドは千文字ほど）
 
   // 今のビルドと計算の記録（後で開いたときに、計算が変わっていれば分かるように）
   async function recordOf(extra) {
@@ -534,10 +535,7 @@
   async function shareBuild() {
     try {
       const record = await recordOf({ name: $("b-name").value.trim() });
-      if (record.measured) record.measured.skills = {};   // 長い小数は縮まないので、URL には合計だけ入れる
-      const bytes = await through(new TextEncoder().encode(JSON.stringify(record)), new CompressionStream("deflate-raw"));
-      const code = btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(""))
-        .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      const { code } = await api("/api/build/share", { method: "POST", body: record });
       const url = location.href.split("#")[0] + SHARE_PREFIX + code;
       try {
         await navigator.clipboard.writeText(url);
@@ -546,18 +544,23 @@
     } catch (error) { note(`URL を作れませんでした: ${error.message}`, true); }
   }
 
+  async function oldSharedRecord(code) {
+    try {
+      const packed = Uint8Array.from(atob(code.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+      return JSON.parse(new TextDecoder().decode(await through(packed, new DecompressionStream("deflate-raw"))));
+    } catch (e) { throw new Error("URL が途中で切れているか、壊れています"); }
+  }
+
   // 開いた URL にビルドが入っていれば開く（# の後ろはサーバーへ送られない）
   async function openShared() {
-    if (!location.hash.startsWith(SHARE_PREFIX)) return;
-    const code = location.hash.slice(SHARE_PREFIX.length);
+    const hash = location.hash;
+    const old = hash.startsWith(OLD_SHARE_PREFIX);
+    if (!old && !/^#c\d+=/.test(hash)) return;
     history.replaceState(null, "", location.href.split("#")[0]);   // 読み込み直したときに編集中のビルドを置き換えない
     try {
-      if (code.length > SHARE_LIMIT) throw new Error("URL が長すぎます");
-      let record;
-      try {
-        const packed = Uint8Array.from(atob(code.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
-        record = JSON.parse(new TextDecoder().decode(await through(packed, new DecompressionStream("deflate-raw"))));
-      } catch (e) { throw new Error("URL が途中で切れているか、壊れています"); }
+      if (hash.length > SHARE_LIMIT) throw new Error("URL が長すぎます");
+      const record = old ? await oldSharedRecord(hash.slice(OLD_SHARE_PREFIX.length))
+        : await api("/api/build/unshare", { method: "POST", body: { code: hash.slice(SHARE_PREFIX.length) } });
       await openRecord(record, record.name ? `共有されたビルド「${record.name}」` : "共有されたビルド");
     } catch (error) { note(`共有の URL を開けませんでした: ${error.message}`, true); }
   }

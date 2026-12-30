@@ -224,6 +224,13 @@ class WebBackendTest(unittest.TestCase):
         self.assertEqual(broken["status"], 201)
         self.assertNotIn("measured", broken["data"])
 
+    def test_share_code_opens_the_same_build(self):
+        spec = builds.preset_build(PRESET)["spec"]
+        code = self.call("POST", "/api/build/share", {"name": "x", "preset": PRESET, "spec": spec})["data"]["code"]
+        record = self.call("POST", "/api/build/unshare", {"code": code})["data"]
+        self.assertEqual(record, json.loads(json.dumps({"name": "x", "preset": PRESET, "spec": spec})))
+        self.assertEqual(self.call("POST", "/api/build/unshare", {"code": code[:-9]})["status"], 400)
+
     def test_open_checks_the_build(self):
         spec = builds.preset_build(PRESET)["spec"]
         opened = self.call("POST", "/api/build/open", {"name": "x", "preset": PRESET, "condition": "cond:1", "spec": spec})

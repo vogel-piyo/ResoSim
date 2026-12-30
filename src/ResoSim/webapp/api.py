@@ -7,7 +7,7 @@ exe・ソースの GUI（`server.py`。HTTP で受ける）と Web 版（`web_ba
 import json
 import threading
 
-from webapp import builds, service
+from webapp import builds, service, share
 from webapp.paths import read_text_retrying
 
 
@@ -78,6 +78,10 @@ def _build(core, method, parts, query, body):
         return OK, builds.evaluate(body().get("spec"))
     if name == "open":
         return OK, builds.open_record(body())
+    if name == "share":
+        return OK, {"code": share.pack(body())}
+    if name == "unshare":
+        return OK, share.unpack(body().get("code"))
     if name == "simulate":
         data = body()
         return OK, builds.simulate(

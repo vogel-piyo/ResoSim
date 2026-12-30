@@ -23,6 +23,8 @@ localhost/127.0.0.1 だけを受け付ける（DNS リバインディング対�
 | GET | `/api/build/catalog?template=` | ビルド編集の選択肢と配置（`builds.catalog`） |
 | POST | `/api/build/evaluate` | 組めるかとステータス（本文はビルド） |
 | POST | `/api/build/open` | ファイル・共有の URL のビルドを確かめて画面の形にする（本文は保存したビルドのファイル。`builds.open_record`） |
+| POST | `/api/build/share` | 共有の URL の符号を作る（本文は保存したビルドのファイルの形。`share.pack`） |
+| POST | `/api/build/unshare` | 共有の URL の符号を戻す（`{"code"}`。中身は確かめないので、続けて open に渡す。`share.unpack`） |
 | POST | `/api/build/simulate` | 平均ダメージとスキル別の内訳（`{"spec": ビルド, "runs": 本数, "baseline"?: 比べるビルド}`） |
 | POST | `/api/build/fit` | 表示値（最大HP など）から基礎値を逆算したビルド（`{"spec", "key", "target"}`） |
 | POST | `/api/build/timeline` | 1本のシミュレーションの経過（`{"spec", "seed"}`。`timeline.timeline`） |
