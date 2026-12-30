@@ -132,6 +132,12 @@ class NativeMatchesPythonTest(unittest.TestCase):
             with self.subTest(settings=settings):
                 self.assert_same(start_spec().with_(battle=battle.normalize(settings)))
 
+    def test_hp_declines_with_time(self):
+        for count in (1, 5):
+            with self.subTest(count=count):
+                settings = {"target": "enemy", "count": count, "decline": 1, "duration": 60}
+                self.assert_same(start_spec().with_(battle=battle.normalize(settings)))
+
     def test_timed_allies(self):
         spec = start_spec().with_(allies=(
             "beat_performer_resonance", "infinite_thought_late_chant", "imagine_tina", "imagine_venomine_nest",

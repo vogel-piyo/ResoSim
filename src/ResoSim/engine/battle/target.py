@@ -102,6 +102,10 @@ class Target:
     # 配置: スキルごとの当たる敵の数の上限 `((スキル名, 体数), ...)`。書いたスキルだけ `Skill.max_targets` の代わりに使う
     # （届く範囲の狭いスキルが何体に当たるかは敵の密集のしかたで変わるため。ブレイズアクスは実戦で11体まで確認）
     skill_reach: tuple = ()
+    # HPが時間で減る対象: 最初のヒットからこの秒数をかけて、全員のHPが開始時の割合から0まで直線で減る。
+    # 与えたダメージではHPが減らない（味方が削る分も含めた減り方を、どのビルドでも同じにして比べるため）。
+    # None なら従来どおり、与えたダメージで減る
+    decline_seconds: float | None = None
 
     def __post_init__(self):
         if self.max_hp <= 0:
@@ -110,6 +114,11 @@ class Target:
             value = getattr(self, name)
             if not 0.0 <= value <= 1.0:
                 raise ValueError(f"{name} は 0~1 で書くこと (given {value})")
+        if self.decline_seconds is not None:
+            if self.decline_seconds <= 0:
+                raise ValueError(f"decline_seconds は正の値にすること (given {self.decline_seconds})")
+            if self.mortal:
+                raise ValueError("HPが時間で減る対象（decline_seconds）は撃破（mortal）と一緒に使えません")
         if self.rank not in RANKS:
             raise ValueError(f"rank は {RANKS} のどれか (given {self.rank!r})")
         if not 1 <= self.count <= MAX_TARGETS:
@@ -257,14 +266,24 @@ class TargetState:
         full, rate = (1, single_falloff_rate(reached)) if table is None else table[min(reached, max(table))]
         return min(full, reached), rate
 
+    def decline(self, elapsed):
+        """HPが時間で減る対象（`Target.decline_seconds`）のHPを、最初のヒットから `elapsed` 秒の値にする。"""
+        target = self.target
+        hp = max(self.floor, target.max_hp * target.initial_ratio * (1.0 - elapsed / target.decline_seconds))
+        self.hps = [hp] * target.count
+
     def take(self, damage):
         """先頭の敵のダメージでHPを減らす（無敵のラインで頭打ち）。実際に減った量を返す。"""
+        if self.target.decline_seconds is not None:
+            return 0.0
         before = self.hp
         self.hp = max(self.floor, before - damage)
         return before - self.hp
 
     def hit(self, damages, indices=None):
         """`indices`（既定は生きている敵の先頭から）の敵へ順に `damages` を当てる。この攻撃で撃破された敵の数を返す。"""
+        if self.target.decline_seconds is not None:
+            return 0
         kills = 0
         for index, damage in zip(self.alive_indices() if indices is None else indices, damages):
             self.hps[index] = max(self.floor, self.hps[index] - damage)

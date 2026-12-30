@@ -318,6 +318,72 @@ def rotation_neighbors(script, moves=(), wait_targets=(), conditions=(), deltas=
 
 
 # ----------------------------------------------------------------
+# 簡潔さ（手法 `concise`）
+# ----------------------------------------------------------------
+# 数えない手順: 直前に押したスキルと同じボタンの続き（ラースアクスの2〜4段目）
+_FOLLOW_UPS = ("wrath_axe",)
+
+
+def _condition_size(condition):
+    """条件の中の、見て判断するものの数（`not` は数えない）。"""
+    if condition[0] == "not":
+        return _condition_size(condition[1])
+    if condition[0] in ("and", "or"):
+        return sum(_condition_size(inner) for inner in condition[1:])
+    return 1
+
+
+def step_complexity(step):
+    """手順1つの手数。押す・待つは1、通常攻撃キャンセルは2つ押すので2、条件は見て判断するもの1つごとに1を足す。
+
+    「条件で待つ」は、待つこと自体が条件1つを見る手なので、2つめの条件から足す。
+    """
+    kind = step[0]
+    if kind in _FOLLOW_UPS:
+        return 0
+    if kind == "basic_cancel":
+        return 2
+    if kind == "wait_until":
+        return _condition_size(step[1])
+    if kind == "if":
+        return _condition_size(step[1]) + step_complexity(step[2])
+    if kind == "if_steps":
+        return _condition_size(step[1]) + sum(step_complexity(inner) for inner in step[2])
+    return 1
+
+
+def complexity(script):
+    """ローテーションの手数（開幕も周回も同じに数える）。"""
+    return sum(step_complexity(step) for step in script.steps)
+
+
+def one_lap(script):
+    """同じ並びの繰り返しだけでできた周回を、1周ぶんにしたもの（繰り返しでなければそのまま）。"""
+    cycle, count = script.cycle, len(script.cycle)
+    for length in range(1, count):
+        if count % length == 0 and cycle == cycle[:length] * (count // length):
+            return RotationScript(script.opening + cycle[:length], script.loop_from)
+    return script
+
+
+def laps(script):
+    """周回の一部だけを1周として繰り返す案（同じ手が2度出てくる所の間。重複なし・元の周回は含まない）。
+
+    2周ぶんを並べた周回（1周目と2周目で少し違う手にしたもの）から、どちらかの1周を取り出すのに使う。
+    周回はつながっているので、終わりから始めへまたぐ区間も作る。開幕はそのまま。
+    """
+    cycle, count = script.cycle, len(script.cycle)
+    result = []
+    for start in range(count):
+        for length in range(1, count):
+            if cycle[start] != cycle[(start + length) % count]:
+                continue
+            lap = tuple(cycle[(start + i) % count] for i in range(length))
+            result.append(RotationScript(script.opening + lap, script.loop_from))
+    return [candidate for candidate in dict.fromkeys(result) if _valid(candidate)]
+
+
+# ----------------------------------------------------------------
 # 装備しているスキルに合わせる（マスタリースキルの差し替え用）
 # ----------------------------------------------------------------
 def step_skills(step, step_skill_map=()):

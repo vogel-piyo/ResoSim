@@ -11,7 +11,7 @@ import unittest
 
 import _bootstrap  # noqa: F401  (sys.path 設定)
 from optimizer import battle
-from optimizer.evaluator import run_seeds
+from optimizer.evaluator import run_seeds, run_seeds_python
 from optimizer.presets import PRESETS
 from optimizer.spec import build_character, build_scenario, template
 
@@ -80,6 +80,56 @@ class BattleSettingsTest(unittest.TestCase):
         )
         zero = battle.target(spec.with_(battle=battle.normalize({"target": "enemy"})), tpl)
         self.assertIsNone(zero.season_strength)   # 0 は補正なし
+
+    def test_mortal_enemies(self):
+        spec = preset_spec()
+        tpl = template(spec.template)
+        enemy = {"target": "enemy", "max_hp": 5e6, "count": 2, "duration": 60}
+        off = battle.normalize(enemy)
+        # 既定は撃破なしで、書かないのと同じ（以前に保存した条件と同じ形のまま）
+        self.assertEqual(battle.normalize({**enemy, "mortal": 0}), off)
+        self.assertNotIn("mortal", dict(off))
+        self.assertNotIn("mortal", dict(battle.normalize({"target": "dummies5", "mortal": 1})))
+        on = battle.normalize({**enemy, "mortal": 1})
+        self.assertEqual(battle.parse(",".join(f"{k}={v}" for k, v in on)), on)
+        plain, mortal = spec.with_(battle=off), spec.with_(battle=on)
+        self.assertFalse(battle.target(plain, tpl).mortal)
+        self.assertTrue(battle.target(mortal, tpl).mortal)
+        self.assertNotIn("撃破", battle.describe(plain, tpl))
+        self.assertIn("撃破あり", battle.describe(mortal, tpl))
+        # 2体とも倒しきれば、合計はHPの合計（＋最後のヒットの超過分）で止まる
+        total = run_seeds_python(mortal, [0])[0]
+        self.assertGreaterEqual(total, 1e7)
+        self.assertLess(total, run_seeds_python(plain, [0])[0] / 2)
+
+    def test_hp_declines_with_time(self):
+        spec = preset_spec()
+        tpl = template(spec.template)
+        enemy = {"target": "enemy", "count": 3, "duration": 60}
+        off = battle.normalize(enemy)
+        # 既定は無しで、書かないのと同じ（以前に保存した条件と同じ形のまま）
+        self.assertEqual(battle.normalize({**enemy, "decline": 0}), off)
+        self.assertNotIn("decline", dict(off))
+        self.assertNotIn("decline", dict(battle.normalize({"target": "dummies5", "decline": 1})))
+        with self.assertRaises(ValueError):
+            battle.normalize({**enemy, "decline": 1, "mortal": 1})
+        on = battle.normalize({**enemy, "decline": 1})
+        self.assertEqual(battle.parse(",".join(f"{k}={v}" for k, v in on)), on)
+        declining = spec.with_(battle=on)
+        self.assertIsNone(battle.target(spec.with_(battle=off), tpl).decline_seconds)
+        self.assertEqual(battle.target(declining, tpl).decline_seconds, 60)
+        self.assertIn("時間で減る", battle.describe(declining, tpl))
+        # 最大HPは結果に影響しない（与えたダメージでは減らない）
+        self.assertAlmostEqual(
+            run_seeds_python(declining, [0])[0],
+            run_seeds_python(spec.with_(battle=battle.normalize({**enemy, "decline": 1, "max_hp": 1000})), [0])[0],
+            delta=1.0)
+        # 全員のHPが、最初のヒットからの経過だけで決まる
+        sim = build_scenario(declining).run(seed=0)
+        elapsed = sim.state.time - sim.state.first_hit_time
+        self.assertGreater(elapsed, 55)
+        for index in range(3):
+            self.assertAlmostEqual(sim.state.target.ratio_of(index), 1 - elapsed / 60)
 
     def test_axe_targets(self):
         """ブレイズアクスの当たる数だけが変わり、ほかの届く範囲の狭いスキルは変わらない。"""

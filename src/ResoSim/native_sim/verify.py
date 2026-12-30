@@ -75,6 +75,7 @@ def make_candidates(count, kinds, rng):
             (("target", "dummy"),), (("target", "dummies5"), *((key, rng.randint(1, 4)) for key in REACH_SKILLS)), (("target", "dummy_attacking"),),
             (("target", "enemy"), ("rank", rng.choice(["normal", "elite", "boss"])),
              ("count", rng.randint(1, 12)), *((key, rng.randint(1, 12)) for key in REACH_SKILLS), ("max_hp", rng.choice([1e6, 5e7, 3e8])), ("adaptability", 0.5)),
+            (("target", "enemy"), ("count", rng.randint(1, 12)), ("decline", 1), ("duration", rng.choice([60, 120]))),
             (("duration", rng.choice([60, 120])),),
             (("start_crimson_gauge", rng.choice([0.0, 0.5, 0.95])), ("start_frame_energy", rng.choice([0.0, 1.0]))),
             (("unity", 1),),

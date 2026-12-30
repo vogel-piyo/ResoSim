@@ -729,6 +729,7 @@ class MasteryRetuneTest(unittest.TestCase):
     def test_swap_that_wins_only_after_retuning_is_chosen(self):
         optimizer = Optimizer(
             PRESETS["s4_twin_striker_crimson_320_3min"], evaluator=None, log=lambda m: None,
+            rotation_method="standard",
         )
         spec = _current_spec()
 
@@ -783,6 +784,7 @@ class MasteryMemoryTest(unittest.TestCase):
     def _setup(self, after_retune, current_retune_gain=0):
         optimizer = Optimizer(
             PRESETS["s4_twin_striker_crimson_320_3min"], evaluator=None, log=lambda m: None,
+            rotation_method="standard",
         )
         spec = _current_spec()
 
@@ -923,6 +925,7 @@ class _StubEvaluator:
 
     seed ごとの揺れはどの候補にも同じ量が乗る（＝差の標準誤差は0）ので、
     手の記憶が「明らかに悪い」と判定する境目をそのまま試せる。
+    手数を差し引く目的（既定の手法 `concise`）は持たないので、手法は `standard` で使う。
     """
 
     RUNS = 8
@@ -1149,7 +1152,8 @@ class RotationPoolTest(unittest.TestCase):
         }
         evaluator = _StubEvaluator(scores)
         optimizer = Optimizer(PRESETS["s4_twin_striker_crimson_320_3min"], evaluator=evaluator,
-                              log=lambda m: None, rotation_pool=(better, worse, script))
+                              log=lambda m: None, rotation_pool=(better, worse, script),
+                              rotation_method="standard")
         self.assertEqual(optimizer._seed_rotation(spec).rotation_script, better)
         # 手持ちが今のものだけなら測らない
         optimizer.rotation_pool = [script]
@@ -1170,7 +1174,7 @@ class MoveMemoryTest(unittest.TestCase):
     def _optimizer(self, scores):
         evaluator = _StubEvaluator(scores)
         optimizer = Optimizer(PRESETS["s4_twin_striker_crimson_320_3min"], evaluator=evaluator,
-                              log=lambda m: None)
+                              log=lambda m: None, rotation_method="standard")
         return optimizer, evaluator
 
     def test_clearly_worse_moves_are_skipped_until_verification(self):

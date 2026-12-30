@@ -48,7 +48,8 @@
 
 `--battle` は戦闘の条件（`optimizer/battle.py`。`キー=値` のカンマ区切り）: `duration`（秒）・`target`
 （`dummy`＝かかし1体／`dummy_attacking`＝攻撃してくるかかし1体／`dummies5`＝かかし5体／`enemy`＝敵）と、
-敵のときの `rank`（`normal`/`elite`/`boss`。既定 `boss`）・`season_strength`・`past_season`（1/0）・`max_hp`・`count`・`adaptability`。
+敵のときの `rank`（`normal`/`elite`/`boss`。既定 `boss`）・`season_strength`・`past_season`（1/0）・`max_hp`・`count`・`adaptability`・
+`mortal`（1 ならHPが0の敵は撃破される。既定は0で止まるだけ）・`decline`（1 なら敵のHPが与ダメージではなく時間で減り、戦闘時間の終わりに0になる）。
 `unity=1` で団結の力（与ダメージ×1.25）、`vow=crit,vow_level=6` で誓約の儀（`crit`/`fast`/`luck`/`mastery`/`versatility`
 のどれか1つの率+0.5%×レベル。1〜6）を含める。書かなければテンプレートのまま。味方のバフと同じく条件として全候補に付く。
 
@@ -58,8 +59,8 @@
 `--only` のブロック: `consumables,equipment,imagines,branches,skills,factors,imprints,abilities,rotation`
 （`imagines`＝イマジン、`branches`＝心相儀の分岐。両方なら組み合わせを一緒に選ぶ）。
 
-`--rotation-method` はローテーションの最適化の手法（`basic`/`fast`/`standard`/`precise`/`compose`。既定は
-`standard`。違いは `optimizer/rotation_methods.py`）。引数なしで実行すると一覧も出る。
+`--rotation-method` はローテーションの最適化の手法（`basic`/`fast`/`standard`/`precise`/`compose`/`concise`。既定は
+手数の少ないローテーションに絞る `concise`。違いは `optimizer/rotation_methods.py`）。引数なしで実行すると一覧も出る。
 
 1本0.5秒ほどのシミュレーションを数千本回すので、既定の設定で数十分かかる。
 """
@@ -330,7 +331,7 @@ def main(argv):
     lines = [
         f"# {preset.description}",
         f"ローテーションの手法: {method}（{METHODS[method].description}）",
-        f"目的: {goal.label()}",
+        f"目的: {optimizer.objective.label()}",
         f"味方のバフ: {', '.join(preset.start.allies) if preset.start.allies else 'なし'}",
         f"戦闘の条件: {describe_battle(best, template(best.template))}",
         "",

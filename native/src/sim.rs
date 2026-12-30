@@ -318,6 +318,8 @@ pub struct TargetDef {
     pub season_defense: bool,
     /// スキルごとの当たる敵の数の上限（スキル名の番号, 体数）。`Skill.max_targets` の代わりに使う
     pub skill_reach: Vec<(u32, usize)>,
+    /// HPが時間で減る対象: 最初のヒットからこの秒数で0まで減る（`Target.decline_seconds`）
+    pub decline_seconds: Option<f64>,
 }
 
 /// 範囲タグ: 当たった体数 → 1体あたりの倍率（`target.area_falloff`）
@@ -400,13 +402,21 @@ impl TargetState {
             }
         }
     }
+    /// `TargetState.decline`
+    pub fn decline(&mut self, elapsed: f64) {
+        let Some(seconds) = self.def.decline_seconds else { return };
+        let hp = pmax(self.floor(), self.def.max_hp * self.def.initial_ratio * (1.0 - elapsed / seconds));
+        self.hps.fill(hp);
+    }
     pub fn take(&mut self, damage: f64) -> f64 {
+        if self.def.decline_seconds.is_some() { return 0.0; }
         let lead = self.lead();
         let before = self.hps[lead];
         self.hps[lead] = pmax(self.floor(), before - damage);
         before - self.hps[lead]
     }
     pub fn hit(&mut self, damages: &[f64], indices: &[usize]) -> usize {
+        if self.def.decline_seconds.is_some() { return 0; }
         let mut kills = 0;
         let floor = self.floor();
         for (&index, &damage) in indices.iter().zip(damages.iter()) {
@@ -2220,6 +2230,7 @@ impl<'a> Sim<'a> {
             let e = self.events.pop().unwrap();
             if e.etype != EvType::BuffExpire && e.etype != EvType::Periodic { self.real_events -= 1; }
             self.time += e.time - self.time;
+            if let (Some(t), Some(first)) = (&mut self.target, self.first_hit_time) { t.decline(self.time - first); }
             self.execute(&e);
         }
     }

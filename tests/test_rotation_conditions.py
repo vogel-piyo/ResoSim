@@ -6,6 +6,7 @@
 - 手法（`optimizer/rotation_methods.py`）のレースの段と、精度用のしきい値の格子探索
 """
 
+import statistics
 import unittest
 from dataclasses import replace
 
@@ -551,7 +552,7 @@ class RotationStartsTest(unittest.TestCase):
 
     def _optimizer(self, effects=None, **kwargs):
         return Optimizer(self.PRESET, evaluator=_RacingStepValueEvaluator(effects or {}), log=lambda m: None,
-                         blocks=("rotation",), **kwargs)
+                         blocks=("rotation",), rotation_method="standard", **kwargs)
 
     def test_doubled_cycle_is_the_same_battle(self):
         from optimizer.evaluator import run_seeds
@@ -569,7 +570,7 @@ class RotationStartsTest(unittest.TestCase):
 
     def test_every_start_can_be_built_and_uses_only_equipped_skills(self):
         for preset in PRESETS.values():
-            optimizer = Optimizer(preset, evaluator=None, log=lambda m: None)
+            optimizer = Optimizer(preset, evaluator=None, log=lambda m: None, rotation_method="standard")
             for _, script in optimizer.rotation_starts(preset.start):
                 build_rotation(preset.start.with_(rotation=script))
         skills = tuple("lava_impact" if s == "burning_gear" else s for s in self.PRESET.start.skills)
@@ -603,6 +604,101 @@ class RotationStartsTest(unittest.TestCase):
 
     def test_quick_methods_do_not_explore(self):
         self.assertEqual({name for name, m in METHODS.items() if not m.starts}, {"basic", "fast"})
+
+
+class ConciseMethodTest(unittest.TestCase):
+    """手数の少ないローテーションに絞る手法 `concise`（`Objective.step_cost`・`rotation_search.complexity`）。"""
+
+    PRESET = PRESETS["s4_twin_striker_crimson_320_3min"]
+    LAP = (("press", "blaze_axe"), ("press", "burning_rush"), ("wait_seconds", 3.0))
+
+    def _optimizer(self, evaluator=None, **kwargs):
+        return Optimizer(self.PRESET, evaluator=evaluator, log=lambda m: None, blocks=("rotation",),
+                         rotation_method="concise", **kwargs)
+
+    def _spec(self, steps, loop_from=0):
+        return self.PRESET.start.with_(rotation=RotationScript(tuple(steps), loop_from))
+
+    def test_complexity_counts_buttons_waits_and_conditions(self):
+        from optimizer.rotation_search import complexity, step_complexity
+        a, b = ("active", "ignition"), ("resource", "frame_energy", ">=", 50)
+        press = ("press", "blaze_axe")
+        for step, expected in (
+            (press, 1), (("wait_seconds", 1.0), 1), (("basic_cancel", "burning_cross"), 2),
+            (("wait_until", a), 1), (("wait_until", ("not", ("or", a, b))), 2),
+            (("if", a, press), 2), (("if", ("and", a, b), press), 3),
+            (("if_steps", a, (press, press)), 3), (("wrath_axe",), 0),
+        ):
+            self.assertEqual(step_complexity(step), expected, step)
+        self.assertEqual(complexity(RotationScript((press, press, ("if", a, press)), 1)), 4)
+
+    def test_laps_take_one_lap_out_of_a_doubled_cycle(self):
+        from optimizer.rotation_search import laps, one_lap
+        opening = (("use", "ignition"),)
+        doubled = RotationScript(opening + self.LAP * 2, 1)
+        self.assertEqual(one_lap(doubled), RotationScript(opening + self.LAP, 1))
+        # 2周目が1周目と違うなら、繰り返しではないが、どちらの1周も取り出せる
+        other = self.LAP[:2] + (("press", "burning_cross"), ("wait_seconds", 1.0))
+        uneven = RotationScript(opening + self.LAP + other, 1)
+        self.assertEqual(one_lap(uneven), uneven)
+        found = laps(uneven)
+        for lap in (self.LAP, other):
+            self.assertIn(RotationScript(opening + lap, 1), found)
+        self.assertTrue(all(len(script.cycle) < len(uneven.cycle) for script in found))
+        for script in found:
+            build_rotation(self.PRESET.start.with_(rotation=script))
+
+    def test_is_the_default_method(self):
+        from optimizer.rotation_methods import DEFAULT_METHOD
+        self.assertEqual(DEFAULT_METHOD, "concise")
+        optimizer = Optimizer(self.PRESET, evaluator=None, log=lambda m: None)
+        self.assertEqual(optimizer.rotation_method.name, "concise")
+
+    def test_other_methods_compare_the_raw_damage(self):
+        for name in set(METHODS) - {"concise"}:
+            optimizer = Optimizer(self.PRESET, evaluator=None, log=lambda m: None, rotation_method=name)
+            self.assertTrue(optimizer.objective.is_raw, name)
+        self.assertFalse(self._optimizer().objective.is_raw)
+
+    def _evaluator(self, values):
+        from optimizer.evaluator import Evaluator
+        evaluator = Evaluator(workers=1)
+        for spec, mean in values.items():
+            evaluator._cache[spec] = {seed: mean * (1 + 0.01 * (seed % 3 - 1)) for seed in range(256)}
+        return evaluator
+
+    def test_a_step_must_earn_its_cost(self):
+        """1手足した伸びが差し引く割合に届かなければ採らず、超えれば採る。1手減らす損が小さければ減らす。"""
+        from optimizer.rotation_methods import CONCISE_STEP_COST as cost
+        short = self._spec(self.LAP)
+        long = self._spec(self.LAP + (("press", "burning_cross"),))
+        for gain, expected in ((cost * 0.7, short), (cost * 1.5, long)):
+            for current, other in ((short, long), (long, short)):
+                evaluator = self._evaluator({short: 1000.0, long: 1000.0 * (1 + gain)})
+                optimizer = self._optimizer(evaluator)
+                self.assertEqual(optimizer._choose("ローテーション", current, [other]), expected)
+                self.assertEqual(evaluator.estimate(short, 128).mean, statistics.mean(
+                    evaluator._cache[short][s] for s in range(128)))   # 推定そのものには差し引かない
+
+    def test_tail_objective_can_be_combined(self):
+        """下位の平均の目的と合わせても、平均が下がっていないかは同じ差し引きで見る。"""
+        from optimizer.rotation_methods import CONCISE_STEP_COST as cost
+        short = self._spec(self.LAP)
+        long = self._spec(self.LAP + (("press", "burning_cross"),))
+        optimizer = self._optimizer(self._evaluator({short: 1000.0, long: 1000.0 * (1 + cost * 0.7)}),
+                                    objective="tail", stages=(8, 32), keep=(4,))
+        self.assertEqual(optimizer._choose("ローテーション", long, [short]), short)
+
+    def test_starts_are_single_laps(self):
+        uneven = self._spec(self.LAP + self.LAP[:2] + (("press", "burning_cross"), ("wait_seconds", 1.0)))
+        optimizer = self._optimizer(_RacingStepValueEvaluator({}))
+        starts = dict(optimizer.rotation_starts(uneven))
+        self.assertEqual(set(starts), {"1周ぶん", "骨組み1"})
+        self.assertLess(len(starts["1周ぶん"].cycle), len(uneven.rotation_script.cycle))
+        template_start = optimizer.template.rotation_starts[0]
+        self.assertEqual(len(starts["骨組み1"].cycle) * 2, len(template_start.cycle))
+        for script in starts.values():
+            build_rotation(uneven.with_(rotation=script))
 
 
 class ComposeMethodTest(unittest.TestCase):

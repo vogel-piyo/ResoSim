@@ -1180,6 +1180,7 @@ pub fn load(text: &str) -> Res<Character> {
                 judgment_echo_miss_chance: num(&t["judgment_echo_miss_chance"]).unwrap_or(0.0),
                 elite: rank == "elite" || rank == "boss",
                 boss: rank == "boss",
+                decline_seconds: num(&t["decline_seconds"]),
                 season_defense: t["season_defense"].as_bool().unwrap_or(true),
                 skill_reach: t["skill_reach"].as_array().map_or(Vec::new(), |list| list.iter()
                     .map(|x| (ld.names.intern(x[0].as_str().unwrap()), x[1].as_u64().unwrap() as usize)).collect()),

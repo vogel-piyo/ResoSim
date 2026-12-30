@@ -299,7 +299,7 @@ class Evaluator:
         self.ensure([spec], runs)
         values = [self._cache[spec][seed] for seed in range(runs)]
         if objective is not None:
-            values = list(objective.transform(values))
+            values = list(objective.score(spec, values))
         stdev = statistics.stdev(values) if len(values) > 1 else 0.0
         result = Estimate(statistics.mean(values), stdev, len(values), tuple(values))
         self._estimates[(spec, runs, objective)] = result
@@ -329,7 +329,7 @@ class Evaluator:
                 measured.update(estimates)
             threshold = t_threshold(z, runs)
             if objective is not None and not objective.is_mean and baseline is not None:
-                base = self.estimate(baseline, runs)
+                base = self.estimate(baseline, runs, objective.mean_part())
                 alive = [
                     spec for spec in alive
                     if spec == baseline or not self._clearly_lower_mean(spec, base, runs, threshold, objective)
@@ -351,5 +351,5 @@ class Evaluator:
         return []
 
     def _clearly_lower_mean(self, spec, base, runs, threshold, objective):
-        gain, se = self.estimate(spec, runs).gain_over(base)
+        gain, se = self.estimate(spec, runs, objective.mean_part()).gain_over(base)
         return gain + threshold * se < -objective.mean_margin

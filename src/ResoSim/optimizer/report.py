@@ -11,6 +11,7 @@ from game_data.equipment.rare_stat import RAID_RARE_STATS, RARE_STATS, WEAPON_MO
 from game_data.equipment.sub_stat import SubStat
 from game_data.imagines.registry import IMAGINE_REGISTRY, split_refine
 from optimizer.ability_tree import AbilityTree
+from optimizer.rotation_search import complexity
 from optimizer.spec import factor_capacities, ordered_abilities, refinement_of, template
 from scenarios.twin_striker_crimson import CONDITION_NAMES as CRIMSON_CONDITION_NAMES
 from scenarios.twin_striker_formless import CONDITION_NAMES as FORMLESS_CONDITION_NAMES
@@ -200,7 +201,7 @@ def format_rotation(spec, start=None):
     script = spec.rotation_script
     before = None if start is None else start.rotation_script
     changed = before is not None and before != script
-    lines = ["■ ローテーション" + ("  ★（出発点から変更）" if changed else "")]
+    lines = [f"■ ローテーション（手数 {complexity(script)}）" + ("  ★（出発点から変更）" if changed else "")]
     lines += _script_lines(script)
     if changed:
         lines.append("  （出発点の手順）")

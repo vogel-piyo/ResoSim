@@ -135,6 +135,10 @@ class Simulator:
 
     def advance(self, dt):
         self.state.advance(dt)
+        # HPが時間で減る対象は、時刻が進むたびに最初のヒットからの経過でHPを決め直す
+        target, first = self.state.target, self.state.first_hit_time
+        if target is not None and first is not None and target.target.decline_seconds is not None:
+            target.decline(self.state.time - first)
 
     def execute_action(self, action):
         self.state.time = action.schedule(self, self.state.time)

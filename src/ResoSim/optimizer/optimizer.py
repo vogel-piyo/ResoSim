@@ -31,7 +31,7 @@
 
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import combinations, product
 
 from game_data.consumables import FOOD, POTION, useful_consumables
@@ -52,7 +52,8 @@ from optimizer.rotation_methods import DEFAULT_METHOD, rotation_method as resolv
 from scenarios.rotation_conditions import IMAGINE_SLOTS
 from scenarios.rotation_script import RotationScript
 from optimizer.rotation_search import (
-    _valid as _valid_script, labeled_rotation_neighbors, threshold_grid, uses_any, without_skills,
+    _valid as _valid_script, complexity, labeled_rotation_neighbors, laps, one_lap, threshold_grid,
+    uses_any, without_skills,
 )
 from optimizer.spec import factor_capacities, template
 from optimizer.stat_model import RateModel, allocations
@@ -238,7 +239,9 @@ class Optimizer:
         # ローテーションの最適化の手法（`optimizer/rotation_methods.py`）
         self.rotation_method = resolve_rotation_method(rotation_method)
         # 最適化の目的（`optimizer/objective.py`。平均か、平均を下げずに下位の平均を上げるか）
-        self.objective = resolve_objective(objective)
+        # 手法 `concise` は、比べる値から手数ぶんを差し引く
+        self.objective = replace(
+            resolve_objective(objective), step_cost=self.rotation_method.step_cost)
         self.accept_z = accept_z
         self.max_rounds = max_rounds
         self.shadow_runs = shadow_runs
@@ -388,7 +391,7 @@ class Optimizer:
         if not labeled:
             return current
         measured = {}
-        extra = {} if self.objective.is_mean else dict(objective=self.objective, baseline=current)
+        extra = {} if self.objective.is_raw else dict(objective=self.objective, baseline=current)
         ranked = self.evaluator.race(
             [current] + list(labeled), stages=stages, keep=keep, measured=measured, **extra,
         )
@@ -421,6 +424,10 @@ class Optimizer:
         gain, se = best_estimate.gain_over(current_estimate)
         accepted = gain > self.accept_z * se
         note = "" if mean_gain is None else f"（平均 {mean_gain * 100:+.2f}%）"
+        if self.objective.step_cost and best.rotation_script != current.rotation_script:
+            damage, _ = self.evaluator.estimate(best, runs).gain_over(self.evaluator.estimate(current, runs))
+            note += (f"（ダメージ {damage * 100:+.2f}%・手数 {complexity(current.rotation_script)}"
+                     f" → {complexity(best.rotation_script)}）")
         self.log(
             f"  [{label}] 最良 {gain * 100:+.2f}% ±{se * 100:.2f}%{note}"
             + (" → 採用" if accepted else " → 有意でないので見送り")
@@ -432,7 +439,7 @@ class Optimizer:
 
     def _objective_estimate(self, spec, runs):
         """目的の値で測った推定（平均の目的なら従来どおりの推定）。"""
-        if self.objective.is_mean:
+        if self.objective.is_raw:
             return self.evaluator.estimate(spec, runs)
         return self.evaluator.estimate(spec, runs, self.objective)
 
@@ -440,7 +447,9 @@ class Optimizer:
         """平均以外の目的のとき、`current` に対する平均の差（割合）。平均の目的なら None。"""
         if self.objective.is_mean:
             return None
-        gain, _ = self.evaluator.estimate(spec, runs).gain_over(self.evaluator.estimate(current, runs))
+        part = self.objective.mean_part()
+        gain, _ = self.evaluator.estimate(spec, runs, part).gain_over(
+            self.evaluator.estimate(current, runs, part))
         return gain
 
     # ----------------------------------------------------------------
@@ -1247,12 +1256,20 @@ class Optimizer:
         - 今の周回を2周ぶんに並べたもの: 結果は同じだが、1周目と2周目で違う手にできるようになる
           （周回が `DOUBLED_CYCLE_LIMIT` 手より長ければ作らない。すでに2周ぶんのことが多く、近傍も増えすぎる）
         - テンプレートの骨組み（`Template.rotation_starts`）。装備していないスキルの手は除く
+
+        手数を差し引く手法（`concise`）では、2周ぶんの代わりに今の周回から取り出した1周（`_best_laps`）を使い、
+        骨組みも1周ぶんにする。
         """
         current = spec.rotation_script
         starts = []
-        if 0 < len(current.cycle) <= DOUBLED_CYCLE_LIMIT:
+        concise = bool(self.objective.step_cost)
+        if concise:
+            starts += self._best_laps(spec)
+        elif 0 < len(current.cycle) <= DOUBLED_CYCLE_LIMIT:
             starts.append(("2周ぶん", RotationScript(current.steps + current.cycle, current.loop_from)))
         for index, script in enumerate(self.template.rotation_starts, start=1):
+            if concise:
+                script = one_lap(script)
             starts.append((f"骨組み{index}", without_skills(
                 script, self._unequipped(spec), self.template.rotation_step_skills)))
         return [
@@ -1260,6 +1277,15 @@ class Optimizer:
             if script != current and _valid_script(script)
             and not (self.preset.no_auto_assist and _adds_auto_assist(script, current))
         ]
+
+    def _best_laps(self, spec):
+        """今の周回から取り出した1周（`rotation_search.laps`）のうち、そのまま回して一番良いもの。"""
+        found = {spec.with_(rotation=script): script for script in laps(spec.rotation_script)}
+        if not found:
+            return []
+        stages, keep = self._rotation_stages()
+        best, _ = self.evaluator.race(list(found), stages=stages[:3], keep=keep[:2])[0]
+        return [("1周ぶん", found[best])]
 
     def explore_rotation_starts(self, spec):
         """別の出発点からもローテーションだけを登り、有意に良ければ乗り換える。

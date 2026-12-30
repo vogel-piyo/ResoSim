@@ -7,9 +7,10 @@
 |---|---|---|---|---|---|---|
 | `basic` | しない | 全部 | 既定 | 12 | なし | 条件を入れる前の探索（比べる用） |
 | `fast` | する | 大きい半分だけ（「待つ」なら ±0.5/1秒） | 最後の段を省く | 8 | なし | 下見。採用の判定が最後の段の1/4の本数なので、たまたまの採用が混ざりやすい |
-| `standard` | する | 全部 | 既定 | 12 | 別の出発点 | 既定 |
+| `standard` | する | 全部 | 既定 | 12 | 別の出発点 | 手数が増えても伸びを取る |
 | `precise` | する | 全部 | 倍の本数の段を足す | 20 | しきい値の格子探索・別の出発点 | 時間をかけて詰める |
 | `compose` | する＋自分で組み立てる | 全部 | 既定 | 20 | 待つ条件の総当たり・別の出発点 | テンプレートの候補に無い条件を探す |
+| `concise` | する | 全部 | 既定 | 12 | 1周ぶんの別の出発点 | 既定。手数の少ない、覚えやすいローテーション |
 
 炎舞の標準ローテーションで近傍は `basic` 277件・それ以外は約370件（増えたぶんの大半が
 「条件を付ける」手＝手順14 × 条件7）。`fast` は近傍の数ではなく、最後の段（128本）を測らない・
@@ -29,6 +30,11 @@
 良くならない形に届かない。最適化を終える前に1度だけ、今の周回を2周ぶんに並べたもの（1周目と2周目で違う手にできる）と、
 テンプレートの骨組み（`Template.rotation_starts`）からも別々に登り、一番良いものを採る。
 
+**簡潔**（`concise`）: 比べる値から、手数（`rotation_search.complexity`。押す・待つ・条件を1つずつ数える）1つにつき
+`CONCISE_STEP_COST` を差し引く（`Objective.step_cost`）。手・条件を足すのはそれより伸びるときだけ、減らすのは損がそれより
+小さいときになるので、1手ごとの伸びが小さい手を並べた長い周回にはならない。別の出発点も1周ぶんにする——今の周回から取り出した
+1周（`rotation_search.laps`。`standard` で2周ぶんになったローテーションから始めても短くできる）と、骨組みの1周。
+
 レースの段は `Optimizer` の段（`--quick` なら短い段）から作るので、`--quick` と組み合わせても
 それぞれの手法の比率は保たれる。
 """
@@ -46,6 +52,10 @@ def _coarse(deltas):
         keep = widths[len(widths) // 2:] if len(widths) > 1 else widths
         result[kind] = tuple(v for v in values if abs(v) in keep)
     return result
+
+
+# 手法 `concise` で、手・条件を1つ足すのに要る伸び（割合）
+CONCISE_STEP_COST = 0.003
 
 
 @dataclass(frozen=True)
@@ -67,6 +77,8 @@ class RotationMethod:
     prune_runs: int = 128
     # 条件を自分で組み立てるか（`optimizer/condition_compose.py`）
     compose: bool = False
+    # ローテーションの手数1つごとに差し引く割合（`Objective.step_cost`。0 なら差し引かない）
+    step_cost: float = 0.0
     # 登り終えたら、別の出発点（2周ぶん・テンプレートの骨組み）からも登って比べるか
     # （`Optimizer.explore_rotation_starts`）
     starts: bool = True
@@ -121,10 +133,15 @@ METHODS = {
             max_iterations=20,
             compose=True,
         ),
+        RotationMethod(
+            name="concise",
+            description="簡潔：手数の少ないローテーションの中で最適化（1手ごとの伸びが小さい手は入れない）",
+            step_cost=CONCISE_STEP_COST,
+        ),
     )
 }
 
-DEFAULT_METHOD = "standard"
+DEFAULT_METHOD = "concise"
 
 
 def rotation_method(spec):

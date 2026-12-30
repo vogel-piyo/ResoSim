@@ -138,7 +138,7 @@ function fmtDuration(seconds) {
 }
 
 // ---- 戦闘の条件（ビルド画面と最適化の画面で共通。optimizer/battle.py） ------------
-// value は {duration, target, rank, season_strength, past_season, max_hp, count, <スキル>_targets, adaptability, unity, vow, vow_level}。
+// value は {duration, target, rank, season_strength, past_season, max_hp, count, mortal, decline, <スキル>_targets, adaptability, unity, vow, vow_level}。
 // rank は敵の種別（normal ノーマル / elite 精鋭 / boss ボス）。以前の elite（1/0）が残っていればボス／ノーマルと読む。
 // 空の項目はテンプレートの既定。onchange は新しい値を受け取る（呼んだ側が描き直す）。
 function battleEditor(value, onchange, { options, defaultDuration, templateTargetLabel, usesSeasonStrength, startLabel, startResources, reachSkills }) {
@@ -181,10 +181,17 @@ function battleEditor(value, onchange, { options, defaultDuration, templateTarge
     const rank = el("select", { onchange: (e) => set({ rank: e.target.value, elite: null }) },
       ...(options.ranks || []).map((r) => { const o = el("option", { value: r.name }, r.label); if (r.name === current) o.selected = true; return o; }));
     box.append(row("敵の種別", rank, "「精鋭以上へ」（精鋭打撃・焚攻・料理）は精鋭とボス、装備の「対ボスダメージ」はボスにだけ乗る"));
-    box.append(row("最大HP（1体）", num("max_hp", { min: "1", step: "any" })));
+    // HPが時間で減るときは、最大HPも撃破も使わない
+    const decline = el("input", { type: "checkbox", onchange: (e) => set({ decline: e.target.checked ? 1 : null, mortal: null }) });
+    decline.checked = !!v.decline;
+    box.append(el("label", { class: "check" }, decline, "HPが時間で減る（戦闘時間をかけて100%→0%）"));
+    if (!v.decline) box.append(row("最大HP（1体）", num("max_hp", { min: "1", step: "any" })));
     const count = el("select", { onchange: (e) => set({ count: Number(e.target.value) }) },
       ...Array.from({ length: 20 }, (_, i) => i + 1).map((n) => { const o = el("option", { value: n }, `${n}体`); if (n === get("count")) o.selected = true; return o; }));
     box.append(row("敵の数", count));
+    const mortal = el("input", { type: "checkbox", onchange: (e) => set({ mortal: e.target.checked ? 1 : null }) });
+    mortal.checked = !!v.mortal;
+    if (!v.decline) box.append(el("label", { class: "check" }, mortal, "HPが0になった敵は撃破される"));
     if (usesSeasonStrength) {
       box.append(row("祈り強度", num("season_strength", { min: "0", step: "1" }), "0 なら強度の差による増減なし"));
       const past = el("input", { type: "checkbox", onchange: (e) => set({ past_season: e.target.checked ? 1 : 0 }) });
@@ -192,7 +199,12 @@ function battleEditor(value, onchange, { options, defaultDuration, templateTarge
       box.append(el("label", { class: "check" }, past, "過去のシーズンの敵（与ダメージ+100%）"));
     }
     box.append(row("極・適応力の稼働率（%）", num("adaptability", { min: "0", max: "100", step: "any" }, 100)));
-    box.append(el("p", { class: "note" }, "敵は撃破されません（HPは0で止まる）。味方の回復と被弾でHPが常に変化する扱い（極・HP変動が常時発動）。"));
+    box.append(el("p", { class: "note" }, (v.decline
+      ? "どの敵のHPも戦闘時間に合わせて同じ割合で減り、与えたダメージでは減りません。どのビルドも同じ減り方で比べるので、最適化に向きます。"
+      : v.mortal
+      ? "撃破された敵には以後当たりません。全滅した後は戦闘時間の終わりまでダメージが入らないので、合計ダメージは敵のHPの合計あたりで頭打ちになります。"
+      : "敵は撃破されません（HPは0で止まり、ダメージは入り続ける）。")
+      + "味方の回復と被弾でHPが常に変化する扱い（極・HP変動が常時発動）。"));
   } else if (kind !== "template") {
     box.append(el("p", { class: "note" }, "かかしは祈り強度によるダメージの増減がありません。"
       + (kind === "dummies5" ? "かかし5体はノーマルです（精鋭打撃・焚攻・料理の「精鋭以上へ」も「対ボスダメージ」も乗らない）。" : "かかし1体は精鋭です（「対ボスダメージ」は乗らない）。")

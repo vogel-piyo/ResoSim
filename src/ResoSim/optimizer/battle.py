@@ -13,6 +13,8 @@
 | `past_season` | 過去のシーズンの敵（与ダメージ+100%。1/0） |
 | `max_hp` | 敵の最大HP（敵1体あたり） |
 | `count` | 敵の数（1〜20） |
+| `mortal` | 敵が撃破されるか（1/0。既定0で、0は書かないのと同じ）。1 ならHPが0になった敵には以後当たらず、撃破時の効果（霊火刈奪など）が働く。全滅した後は戦闘時間の終わりまでダメージが入らない |
+| `decline` | 敵のHPを時間で減らすか（1/0。既定0で、0は書かないのと同じ）。1 なら、最初のヒットから戦闘時間の終わりまでに全員のHPが100%から0%へ直線で減り、与えたダメージでは減らない（`max_hp` は結果に影響しない）。どのビルドも同じ減り方で比べるためのもの。`mortal` とは一緒に使えない |
 | `axe_targets`・`swing_targets`・`twin_rush_targets`・`wrath_axe_targets` | ブレイズアクス・ブレイズスイング・ツインラッシュ・ラースアクス（1・3段目。2・4段目は全員に当たる）の当たる敵の数の上限（`REACH_SKILLS`。敵は 1〜20、かかし5体は 1〜5（ブレイズアクスは 1〜4）。既定は3で、3は書かないのと同じ）。敵の密集のしかたで変わるため |
 | `adaptability` | 実戦での極・適応力の稼働率（0〜1。`allies.RealCombat`） |
 | `unity` | 団結の力（与ダメージ×1.25。1/0。`allies.UnityPower`） |
@@ -23,7 +25,7 @@
 （`Target.season_strength` が None）、かかし1体は精鋭・かかし5体はノーマル（どちらもボスではない。ゲーム内で確認）。
 攻撃してくるかかしは戦闘の状況 `dummy_attacking`（極・HP変動が常時発動・極・適応力が付かない）を、
 敵は `real_combat`（`adaptability` の割合だけ極・適応力が付く）を載せる。味方のバフの欄に状況を自分で
-書いてあればそちらを優先する。敵は撃破されず（HPは0で止まる）、無敵のラインも無い。
+書いてあればそちらを優先する。敵は `mortal=1` でなければ撃破されず（HPは0で止まる）、無敵のラインも無い。
 """
 
 from dataclasses import replace
@@ -67,7 +69,7 @@ START_KEYS = tuple(f"start_{name}" for name in START_RESOURCES)
 # 敵の種別（`Target.rank`）。既定はボス
 DEFAULT_RANK = "boss"
 DEFAULT_VOW_LEVEL = 6
-KEYS = ("duration", "target", "rank", *ENEMY_DEFAULTS, *REACH_SKILLS, "unity", "vow", "vow_level", *START_KEYS)
+KEYS = ("duration", "target", "rank", *ENEMY_DEFAULTS, "mortal", "decline", *REACH_SKILLS, "unity", "vow", "vow_level", *START_KEYS)
 MAX_DURATION = 600
 
 
@@ -112,6 +114,12 @@ def normalize(battle):
             raise ValueError("敵の祈り強度は 0 以上にしてください")
         if not 0 <= result["adaptability"] <= 1:
             raise ValueError("極・適応力の稼働率は 0〜1 にしてください")
+        if float(items.get("mortal") or 0):
+            result["mortal"] = 1
+        if float(items.get("decline") or 0):
+            if "mortal" in result:
+                raise ValueError("「HPが時間で減る」（decline）と「撃破される」（mortal）は一緒に選べません")
+            result["decline"] = 1
     for key, (label, _, _) in REACH_SKILLS.items():
         reach, limit = items.get(key), reach_limits(key).get(kind)
         if limit is None or reach in (None, ""):
@@ -171,11 +179,15 @@ def target(spec, tpl):
         return replace(FIVE_DUMMIES, skill_reach=_skill_reach(settings))
     from engine.battle.target import Target
     strength = settings["season_strength"]
+    seconds = duration(spec, tpl) if settings.get("decline") else None
+    if settings.get("decline") and not seconds:
+        raise ValueError("敵のHPを時間で減らすには、戦闘時間を決めてください")
     return Target(
         max_hp=settings["max_hp"], count=int(settings["count"]),
         season_strength=strength if strength > 0 else None,
         past_season=bool(settings["past_season"]), rank=settings.get("rank", DEFAULT_RANK),
-        skill_reach=_skill_reach(settings),
+        mortal=bool(settings.get("mortal")), skill_reach=_skill_reach(settings),
+        decline_seconds=seconds,
     )
 
 
@@ -311,12 +323,15 @@ def describe(spec, tpl):
     elif kind != "enemy":
         parts.append(TARGET_KINDS[kind])
     else:
-        enemy = f"敵{int(settings['count'])}体・HP {settings['max_hp']:,.0f}"
+        enemy = f"敵{int(settings['count'])}体・HP"
+        enemy += "が時間で減る（100%→0%）" if settings.get("decline") else f" {settings['max_hp']:,.0f}"
         enemy += "・" + RANK_LABELS[settings.get("rank", DEFAULT_RANK)]
         if settings["season_strength"] > 0:
             enemy += f"・祈り強度 {settings['season_strength']:g}"
         if settings["past_season"]:
             enemy += "・過去のシーズン"
+        if settings.get("mortal"):
+            enemy += "・撃破あり"
         enemy += f"・極・適応力の稼働率 {settings['adaptability'] * 100:g}%"
         parts.append(enemy)
     parts.extend(
