@@ -37,9 +37,9 @@ function el(tag, attrs = {}, ...children) {
   return node;
 }
 
-// イマジンの選択肢をレア度（人型・金・イベント・紫）ごとの見出しに分ける。
+// イマジンの選択肢をレア度（特殊金・金・イベント・紫）ごとの見出しに分ける。
 // items は {rarity, ...}、toOption は1つを option にする関数
-const RARITY_GROUPS = [["humanoid", "人型"], ["gold", "金"], ["event", "イベント"], ["purple", "紫"]];
+const RARITY_GROUPS = [["humanoid", "特殊金"], ["gold", "金"], ["event", "イベント"], ["purple", "紫"]];
 function imagineGroups(items, toOption) {
   const known = new Set(RARITY_GROUPS.map(([name]) => name));
   return [...RARITY_GROUPS.map(([name, label]) => [label, items.filter((i) => i.rarity === name)]),

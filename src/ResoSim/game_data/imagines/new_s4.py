@@ -13,7 +13,7 @@ from engine.battle.target import extra_target_rate
 from game_data.battle_helpers import counter, lucky_events, state_of, target_state
 from game_data.imagines.gold import _StackingBuff
 from game_data.imagines.imagine import (
-    ADAPTIVE_ATK_UP, GOLD, MAIN_STATS, PURPLE, RECAST_90, RECAST_120, STEP_ACTIVE,
+    ADAPTIVE_ATK_UP, GOLD, MAIN_STATS, PURPLE, RECAST_90, RECAST_120, SPECIAL_GOLD, STEP_ACTIVE,
     STEP_DAMAGE, STEP_PASSIVE, Hit, Imagine, ImagineBuff, ImagineProc, grow, is_class_skill,
     is_own_proc, is_pressed_class_skill,
 )
@@ -28,7 +28,7 @@ def _rate_steps(raw, per, step, cap):
     return min(cap, per * (raw // step))
 
 
-# ---------------------------------------------------------------- ガシャ金
+# ---------------------------------------------------------------- 特殊金
 
 class _ScalingRemnant(Imagine):
     """蝕花の残影・幻花の残骸の共通部分（見る率だけが違う）。
@@ -40,7 +40,7 @@ class _ScalingRemnant(Imagine):
     値は数えない）。全属性攻撃力は攻撃力の変換後の値（`FinalStat.atk`）から作る。
     """
 
-    rarity = GOLD
+    rarity = SPECIAL_GOLD
     RECAST = RECAST_120
     CHARGES = 2
     DURATION = 20
@@ -149,7 +149,7 @@ class MoonAndHaze(Imagine):
 
     name = "moon_and_haze"
     display_name = "陽炎＆月影"
-    rarity = GOLD
+    rarity = SPECIAL_GOLD
     RECAST = RECAST_120
     CHARGES = 2
     DURATION = 20
@@ -209,7 +209,7 @@ class Tonatiuh(Imagine):
 
     name = "tonatiuh"
     display_name = "トナティウ"
-    rarity = GOLD
+    rarity = SPECIAL_GOLD
     RECAST = RECAST_90
     CHARGES = 2
     DURATION = 20

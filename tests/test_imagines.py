@@ -112,6 +112,12 @@ class ImagineRegistryTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             imagines_of("rainbow")
 
+    def test_gacha_gold_of_season_4_is_special_gold(self):
+        """蝕花・幻花・陽炎＆月影・トナティウは金ではなく特殊金。"""
+        special = set(imagine_names("humanoid"))
+        self.assertLessEqual(
+            {"eclipse_bloom_shade", "phantom_bloom_wreck", "moon_and_haze", "tonatiuh"}, special)
+
     def test_every_imagine_is_equippable_by_name(self):
         for imagine in IMAGINE_REGISTRY:
             with self.subTest(imagine=imagine.name):

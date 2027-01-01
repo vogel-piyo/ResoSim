@@ -1,4 +1,4 @@
-﻿"""金のバトルイマジン（人型・ボス）。
+﻿"""金のバトルイマジン（特殊金・ボス）。
 
 数値は Wiki の一覧（スタレゾ Wiki「バトルイマジン」2026-09-28 取得）から。
 防御・回復だけの効果（バリア・被ダメージ軽減・回復・剛体）は実装していない。
@@ -13,7 +13,7 @@ from game_data.battle_helpers import (
     cooldown, critical_events, lucky_events, roll_chance, state_of,
 )
 from game_data.imagines.imagine import (
-    ADAPTIVE_ATK_UP, GOLD, HUMANOID, Hit, add_adaptive_atk_up, add_stat, is_raw_target, Imagine, ImagineBuff, JOB_MAIN_STAT, MAIN_STATS,
+    ADAPTIVE_ATK_UP, GOLD, SPECIAL_GOLD, Hit, add_adaptive_atk_up, add_stat, is_raw_target, Imagine, ImagineBuff, JOB_MAIN_STAT, MAIN_STATS,
     RECAST_90, RECAST_120, RECAST_150, SEASON_LEVEL, STEP_ACTIVE, STEP_DAMAGE,
     STEP_DAMAGE_B, STEP_PASSIVE, add_final_atk_up, equipped_imagines, grow, is_class_skill,
     is_own_proc, is_pressed_class_skill, IMAGINE_CAST_TIME, measured_at, scaled, split_hit,
@@ -23,13 +23,13 @@ from game_data.imagines.purple import (
 )
 
 
-# 「筋力/知力/敏捷 +6%」（人型の多くとバジリスク等のパッシブ）
+# 「筋力/知力/敏捷 +6%」（特殊金の多くとバジリスク等のパッシブ）
 MAIN_STATS_PASSIVE = ((MAIN_STATS, grow(0.06, STEP_PASSIVE)),)
 BOSS_HIT = Hit(grow(15.0, STEP_DAMAGE), 150, break_value=100)
 
 
 # ======================================================================
-# 人型
+# 特殊金
 # ======================================================================
 class Denvel(Imagine):
     """デンヴェル。アクティブ中は0.2秒ごとに最大HPの0.1%を失う代わりに与ダメージアップ
@@ -38,7 +38,7 @@ class Denvel(Imagine):
 
     name = "denvel"
     display_name = "デンヴェル"
-    rarity = HUMANOID
+    rarity = SPECIAL_GOLD
     RECAST = RECAST_120
     CHARGES = 2
     DURATION = 20
@@ -88,7 +88,7 @@ class Igoleus(Imagine):
 
     name = "igoleus"
     display_name = "イゴレウス"
-    rarity = HUMANOID
+    rarity = SPECIAL_GOLD
     RECAST = RECAST_90
     CHARGES = 2
     DURATION = 20
@@ -155,7 +155,7 @@ class GensaiNappo(Imagine):
 
     name = "gensai_nappo"
     display_name = "幻災ナッポ"
-    rarity = HUMANOID
+    rarity = SPECIAL_GOLD
     RECAST = RECAST_120
     PASSIVE = MAIN_STATS_PASSIVE
     FORMS = {
@@ -220,7 +220,7 @@ class Gatogriff(Imagine):
 
     name = "gatogriff"
     display_name = "ガトグリフ"
-    rarity = HUMANOID
+    rarity = SPECIAL_GOLD
     RECAST = RECAST_120
     DURATION = 15
     HITS = (Hit(grow(10.5, STEP_DAMAGE), 105, break_value=100),)
@@ -234,7 +234,7 @@ class Aruna(Imagine):
 
     name = "aruna"
     display_name = "アルーナ"
-    rarity = HUMANOID
+    rarity = SPECIAL_GOLD
     RECAST = RECAST_150
     PASSIVE = MAIN_STATS_PASSIVE
 
@@ -246,7 +246,7 @@ class Olvera(Imagine):
 
     name = "olvera"
     display_name = "オルヴェラ"
-    rarity = HUMANOID
+    rarity = SPECIAL_GOLD
     RECAST = RECAST_120
     HITS = (Hit(grow(6.12, STEP_DAMAGE), 58, break_value=51),)
     PASSIVE = MAIN_STATS_PASSIVE
@@ -276,7 +276,7 @@ class Tata(Imagine):
 
     name = "tata"
     display_name = "タータ"
-    rarity = HUMANOID
+    rarity = SPECIAL_GOLD
     RECAST = RECAST_150
     PASSIVE = MAIN_STATS_PASSIVE
 
@@ -286,7 +286,7 @@ class Tina(Imagine):
 
     name = "tina"
     display_name = "ティナ"
-    rarity = HUMANOID
+    rarity = SPECIAL_GOLD
     RECAST = RECAST_150
     DURATION = 20
     ACTIVE = (("recast_speed", grow(0.50, STEP_ACTIVE)),)
@@ -329,7 +329,7 @@ class Lolora(Imagine):
 
     name = "lolora"
     display_name = "ロローラ"
-    rarity = HUMANOID
+    rarity = SPECIAL_GOLD
     RECAST = RECAST_120
     CHARGES = 2
     DURATION = 20
@@ -408,7 +408,7 @@ class Boyce(Imagine):
 
     name = "boyce"
     display_name = "ボイス"
-    rarity = HUMANOID
+    rarity = SPECIAL_GOLD
     RECAST = RECAST_120
     CHARGES = 2
     DURATION = 20
@@ -460,7 +460,7 @@ class Farfalla(Imagine):
 
     name = "farfalla"
     display_name = "ファルファラ"
-    rarity = HUMANOID
+    rarity = SPECIAL_GOLD
     RECAST = RECAST_90
     DURATION = 15
     PASSIVE = MAIN_STATS_PASSIVE

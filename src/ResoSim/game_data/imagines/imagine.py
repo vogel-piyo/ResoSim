@@ -59,12 +59,12 @@ from model.working_stat import WorkingStat
 
 
 # ---- レア度 --------------------------------------------------------------
-HUMANOID = "humanoid"   # 人型
+SPECIAL_GOLD = "humanoid"   # 特殊金（特殊金品質）。値は保存した条件・コマンドの指定で使うので以前のまま
 GOLD = "gold"           # 金
 EVENT = "event"         # イベント
 PURPLE = "purple"       # 紫
-RARITIES = (HUMANOID, GOLD, EVENT, PURPLE)
-RARITY_DISPLAY_NAMES = {HUMANOID: "人型", GOLD: "金", EVENT: "イベント", PURPLE: "紫"}
+RARITIES = (SPECIAL_GOLD, GOLD, EVENT, PURPLE)
+RARITY_DISPLAY_NAMES = {SPECIAL_GOLD: "特殊金", GOLD: "金", EVENT: "イベント", PURPLE: "紫"}
 
 
 # ---- 凸 ------------------------------------------------------------------
