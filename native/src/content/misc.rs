@@ -205,10 +205,12 @@ impl<'a> Sim<'a> {
             B::SpecialDamageBoost { v } => if self.stype(ctx) == SkillType::Special { ctx.fs.skill_element_bonus += v },
             B::EliteStrike { v } => if self.target_is_elite() { ctx.fs.dmg_bonus += v },
             B::KiwamiHpWave { amount, .. } => {
-                if self.cc().hp_always_changing && *amount != 0.0 && !self.st.hp_wave_measuring {
+                let uptime = self.cc().hp_wave_uptime;
+                if uptime != 0.0 && *amount != 0.0 && !self.st.hp_wave_measuring
+                    && (uptime >= 1.0 || self.count_active(self.cc().c.hp_wave_stack) == 0.0) {
                     match self.st.hp_wave_target {
-                        None => ctx.fs.highest_primary_rate_bonus += amount,
-                        Some(t) => ctx.primary_additions.push((t, *amount)),
+                        None => ctx.fs.highest_primary_rate_bonus += amount * uptime,
+                        Some(t) => ctx.primary_additions.push((t, *amount * uptime)),
                     }
                 }
             }
@@ -892,10 +894,10 @@ impl<'a> Sim<'a> {
     }
 
     fn hp_wave_refresh(&mut self, amount: f64, duration: f64) {
-        if self.cc().hp_always_changing || amount == 0.0 { return; }
+        if self.cc().hp_wave_uptime >= 1.0 || amount == 0.0 { return; }
         let cls = self.cc().c.hp_wave_stack;
         if self.count_active(cls) != 0.0 { return; }
-        let target = highest_rate(&self.primary_rates().0);
+        let target = self.hp_wave_measure();
         let e = self.buff(B::HpWaveStack { amount, target }, cls, H_AFINAL);
         self.add_buff(e, duration);
     }
@@ -908,13 +910,20 @@ impl<'a> Sim<'a> {
 
     /// `KiwamiHpWave._retarget`
     fn hp_wave_retarget(&mut self, amount: f64, duration: f64) {
-        if !self.cc().hp_always_changing || amount == 0.0 { return; }
+        let uptime = self.cc().hp_wave_uptime;
+        if uptime == 0.0 || amount == 0.0 { return; }
         if self.st.hp_wave_target.is_some() && self.time < self.st.hp_wave_until { return; }
+        if uptime < 1.0 && self.count_active(self.cc().c.hp_wave_stack) != 0.0 { return; }
+        self.st.hp_wave_target = Some(self.hp_wave_measure());
+        self.st.hp_wave_until = self.time + duration;
+    }
+
+    /// `KiwamiHpWave._measure`
+    fn hp_wave_measure(&mut self) -> u8 {
         self.st.hp_wave_measuring = true;
         let rates = self.primary_rates().0;
         self.st.hp_wave_measuring = false;
-        self.st.hp_wave_target = Some(highest_rate(&rates));
-        self.st.hp_wave_until = self.time + duration;
+        highest_rate(&rates)
     }
 
     pub fn battle_start_hook(&mut self, m: usize) {

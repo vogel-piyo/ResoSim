@@ -180,7 +180,7 @@ def battle_argument(battle):
 def battle_options(job=None):
     """戦闘の条件の選択肢。`job` を渡すと開始状態はそのジョブのものだけ（炎舞ゲージは炎舞・双炎ランクは双炎型）。"""
     from optimizer.battle import (
-        DEFAULT_RANK, DEFAULT_VOW_LEVEL, ENEMY_DEFAULTS, MAX_DURATION,
+        DEFAULT_ENEMY_HP_WAVE, DEFAULT_RANK, DEFAULT_VOW_LEVEL, DUMMY_DEFAULTS, ENEMY_DEFAULTS, MAX_DURATION,
         RANK_LABELS, RANKS, START_COUNTS, START_RESOURCES, TARGET_KINDS,
         reach_skills, start_resources,
     )
@@ -194,6 +194,9 @@ def battle_options(job=None):
         "reach_skills": [] if job is None else reach_skills(job),
         "ranks": [{"name": n, "label": RANK_LABELS[n]} for n in RANKS], "default_rank": DEFAULT_RANK,
         "enemy_defaults": ENEMY_DEFAULTS, "max_duration": MAX_DURATION,
+        "uptime_defaults": {
+            "hp_wave": DEFAULT_ENEMY_HP_WAVE, "adaptability": ENEMY_DEFAULTS["adaptability"], **DUMMY_DEFAULTS,
+        },
         "unity_up": UnityPower.DAMAGE_UP,
         "vow": {
             "stats": [{"name": n, "label": label} for n, label in VowRite.STATS.items()],
@@ -212,7 +215,7 @@ def season_of_preset(preset):
 
 
 def options():
-    from game_data.allies import ALLY_REGISTRY
+    from game_data.allies import PARTY_ALLIES
     from game_data.imagines.imagine import RARITIES, RARITY_DISPLAY_NAMES
     from optimizer.optimizer import BLOCKS
     from optimizer.presets import PRESETS
@@ -256,7 +259,7 @@ def options():
                 "display_name": cls.display_name,
                 "params": {k: d for k, (d, _) in cls.PARAMS.items()},
             }
-            for cls in ALLY_REGISTRY
+            for cls in PARTY_ALLIES
         ],
     }
 
@@ -516,12 +519,17 @@ def module_values_argv(request, start_file, allies=(), inventory_file=None):
     if unknown:
         raise ValueError(f"不明な状況です: {unknown}")
     argv += ["--conditions", ",".join(conditions)]
-    adaptability = request.get("adaptability")
-    if adaptability not in (None, ""):
-        value = float(adaptability)
-        if not 0 <= value <= 1:
-            raise ValueError("極・適応力の稼働率は 0〜1 にしてください")
-        argv += ["--adaptability", f"{value:g}"]
+    for key, flag, label in (
+        ("dummy_hp_wave", "--dummy-hp-wave", "極・HP変動を補う割合"),
+        ("dummy_adaptability", "--dummy-adaptability", "極・適応力の稼働率"),
+        ("adaptability", "--adaptability", "極・適応力の稼働率"),
+    ):
+        uptime = request.get(key)
+        if uptime not in (None, ""):
+            value = float(uptime)
+            if not 0 <= value <= 1:
+                raise ValueError(f"{label}は 0〜1 にしてください")
+            argv += [flag, f"{value:g}"]
     if allies:
         argv += ["--allies", ",".join(allies)]
     if inventory_file is not None:

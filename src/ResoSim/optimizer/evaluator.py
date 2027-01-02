@@ -82,10 +82,14 @@ def mean_result(spec, seeds):
     totals = [run["total"] for run in runs]
     damage = defaultdict(float)
     counts = defaultdict(float)
+    lucky = defaultdict(float)
+    luck_damage = defaultdict(float)
     for run in runs:
-        for name, value, hits in run["skills"]:
+        for name, value, hits, lucky_hits, luck in run["skills"]:
             damage[name] += value
             counts[name] += hits
+            lucky[name] += lucky_hits
+            luck_damage[name] += luck
     return MeanResult(
         runs=count,
         total_damage=statistics.mean(totals),
@@ -94,6 +98,8 @@ def mean_result(spec, seeds):
         skill_count={name: value / count for name, value in counts.items()},
         stdev=statistics.stdev(totals) if count > 1 else 0.0,
         totals=tuple(totals),
+        skill_lucky={name: value / count for name, value in lucky.items()},
+        skill_luck_damage={name: value / count for name, value in luck_damage.items()},
     )
 
 

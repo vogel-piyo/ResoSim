@@ -88,8 +88,10 @@ class AttackResolver:
             if luck:
                 damages = [damage + luck for damage in damages]
             indices = target.struck_indices(context.skill, context.attack)[:len(damages)]
-            cls._adjust_targets(context, damages, indices)
+            lucks = [luck] * len(damages)
+            cls._adjust_targets(context, damages, indices, lucks)
             combat.damage = plain_sum(damages)
+            combat.luck_total = plain_sum(lucks)
         else:
             damages = [combat.damage]
             indices = target.alive_indices()[:1]
@@ -97,8 +99,9 @@ class AttackResolver:
         combat.target_indices = indices
 
     @staticmethod
-    def _adjust_targets(context, damages, indices):
-        """敵ごとに違う汎用ダメージ（敵に付くデバフ。`adjust_target_bonuses`）の分だけ、敵ごとのダメージを直す。
+    def _adjust_targets(context, damages, indices, lucks):
+        """敵ごとに違う汎用ダメージ（敵に付くデバフ。`adjust_target_bonuses`）の分だけ、敵ごとのダメージ（と、
+        そのうちの幸運の一撃の部分 `lucks`）を直す。
 
         ステータスには主対象の分だけが入っているので、各効果が主対象との差を `bonuses` に足し、
         汎用の区分（1＋汎用＋スキルダメージ）の中でまとめて1回掛ける。実ダメージが決まっている追加発動には掛けない。"""
@@ -114,3 +117,4 @@ class AttackResolver:
         for position, bonus in enumerate(bonuses):
             if bonus != 0:
                 damages[position] *= (region + bonus) / region
+                lucks[position] *= (region + bonus) / region

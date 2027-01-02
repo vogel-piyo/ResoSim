@@ -45,9 +45,9 @@ pub fn run_detail(ch: &sim::Character, seeds: &[u64], opts: &Options) -> String 
         run.insert("attacks".into(), json!(s.attack_count));
         if let Some((order, stats)) = &s.skill_stats {
             let rows: Vec<Value> = order.iter().map(|name| {
-                let (damage, count) = stats[name];
+                let (damage, count, lucky, luck) = stats[name];
                 let label = if *name == sim::NO_NAME { Value::Null } else { json!(ch.names.names[*name as usize]) };
-                json!([label, damage, count])
+                json!([label, damage, count, lucky, luck])
             }).collect();
             run.insert("skills".into(), Value::Array(rows));
         }

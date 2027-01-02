@@ -765,6 +765,17 @@ class BuildEditorTest(unittest.TestCase):
         self.assertAlmostEqual(result["mean"], expected.total_damage, delta=1e-6 * expected.total_damage)
         self.assertAlmostEqual(result["standard_error"], expected.standard_error, delta=1e-6 * expected.total_damage)
         self.assertAlmostEqual(sum(s["damage"] for s in result["skills"]), sum(expected.skill_damage.values()), delta=1)
+        # 幸運の一撃は元のスキルから分けて1行にまとめる（ゲームのログと同じ）
+        rows = {row["name"]: row for row in result["skills"]}
+        strike = rows.pop("lucky_strike")
+        self.assertEqual(strike["display_name"], "幸運の一撃")
+        self.assertGreater(strike["damage"], 0)
+        self.assertAlmostEqual(strike["count"], sum(expected.skill_lucky.values()))
+        self.assertAlmostEqual(strike["damage"], sum(expected.skill_luck_damage.values()), delta=1)
+        for name, row in rows.items():
+            self.assertAlmostEqual(row["count"], expected.skill_count[name])
+            self.assertAlmostEqual(
+                row["damage"], expected.skill_damage[name] - expected.skill_luck_damage[name], delta=1)
 
     def test_scenario_mean_over_seeds_matches_the_plain_mean(self):
         from optimizer.spec import build_scenario
@@ -1179,7 +1190,7 @@ class BuildEditorTest(unittest.TestCase):
             app.inventory.save(json.dumps({"modules": ["極ダメ10 会心2 筋力5"]}))
             with unittest.mock.patch.object(app, "_new_start_path", return_value=root / "start.pkl"):
                 meta = app.start_module_values({
-                    "spec": builds.preset_build(self.S4)["spec"], "runs": 16, "conditions": ["idle"], "inventory": True})
+                    "spec": builds.preset_build(self.S4)["spec"], "runs": 16, "conditions": ["dummy"], "inventory": True})
             app.inventory.delete()
             copied = Path(meta["argv"][meta["argv"].index("--inventory") + 1])
             self.assertEqual(copied, root / "jobs" / meta["id"] / "inventory.json")
@@ -1188,15 +1199,17 @@ class BuildEditorTest(unittest.TestCase):
 
     def test_module_values_arguments(self):
         argv = service.module_values_argv(
-            {"preset": self.S4, "runs": 16, "conditions": ["idle"], "adaptability": "0.3"},
+            {"preset": self.S4, "runs": 16, "conditions": ["dummy"], "adaptability": "0.3",
+             "dummy_hp_wave": "0.4", "dummy_adaptability": "0"},
             "start.pkl", allies=("verdant_oracle",), inventory_file="inv.json",
         )
         self.assertEqual(argv[:5], [self.S4, "--start", "start.pkl", "--current", "@JOB/current.json"])
-        for pair in (["--runs", "16"], ["--conditions", "idle"], ["--adaptability", "0.3"],
+        for pair in (["--runs", "16"], ["--conditions", "dummy"], ["--adaptability", "0.3"],
+                     ["--dummy-hp-wave", "0.4"], ["--dummy-adaptability", "0"],
                      ["--allies", "verdant_oracle"], ["--inventory", "inv.json"]):
             index = argv.index(pair[0])
             self.assertEqual(argv[index:index + 2], pair)
-        for bad in ({"runs": 7}, {"conditions": ["nope"]}, {"adaptability": 2}, {"preset": "nope"}):
+        for bad in ({"runs": 7}, {"conditions": ["nope"]}, {"adaptability": 2}, {"dummy_adaptability": 2}, {"dummy_hp_wave": 2}, {"preset": "nope"}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 service.module_values_argv({"preset": self.S4, **bad}, "start.pkl")
         self.assertEqual(service.preset_for_template(builds.preset_build(self.S4)["spec"]["template"]) is not None, True)

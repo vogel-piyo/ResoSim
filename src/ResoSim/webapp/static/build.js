@@ -370,6 +370,7 @@
     hideCheck();
     fillModuleItems(spec);
     moveSkillRanks(spec);
+    Object.assign(spec, window.ResoSim.moveBattleConditions(spec.allies || [], spec.battle));
     B.spec = spec;
     if (preset !== undefined) {
       B.preset = preset;
@@ -649,7 +650,7 @@
           el("div", { class: "note" }, `±${se.toFixed(2)}%（基準 ${(r.baseline.mean / 1e6).toFixed(2)}M）`)));
       }
       const table = el("table", { class: "stats" }, el("thead", {}, el("tr", {},
-        el("th", {}, "スキル"), el("th", { class: "num" }, "ダメージ"), el("th", { class: "num" }, "割合"), el("th", { class: "num" }, "ヒット"))),
+        el("th", {}, "スキル"), el("th", { class: "num", style: "white-space: nowrap" }, "ダメージ"), el("th", { class: "num", style: "white-space: nowrap" }, "割合"), el("th", { class: "num", style: "white-space: nowrap" }, "ヒット"))),
         el("tbody", {}, ...r.skills.map((s) => el("tr", {},
           el("td", {}, s.display_name),
           el("td", { class: "num" }, `${(s.damage / 1e6).toFixed(2)}M`),
@@ -2310,7 +2311,7 @@
         }, { empty: "なし" })));
       if (chosen) box.append(el("p", { class: "note effect" }, `効果: ${chosen.description}`));
     }
-    box.append(el("h3", {}, "味方のバフ・戦闘の状況"),
+    box.append(el("h3", {}, "味方のバフ"),
       el("p", { class: "note" }, "最適化では条件として付いて回ります（最適化はこれを動かしません）。"));
     for (const ally of cat.allies) {
       const index = B.spec.allies.findIndex((a) => a.split(":")[0] === ally.name);
@@ -2567,6 +2568,7 @@
       const job = await api("/api/modules/values", { method: "POST", body: {
         spec: B.spec, preset: B.preset, label: $("b-name").value.trim() || B.preset || "",
         runs: Number(form.runs.value), conditions: [...form.querySelectorAll("input[name=cond]:checked")].map((c) => c.value),
+        dummy_hp_wave: form.dummywave.value, dummy_adaptability: form.dummyadapt.value,
         adaptability: form.adapt.value, inventory: form.inventory.checked,
       } });
       MOD.valuesJob = job.id;
@@ -2611,11 +2613,13 @@
   function valuesForm() {
     const conditions = (B.catalog.module_conditions || []);
     const hasInventory = MOD.inventory && MOD.inventory.count > 0;
-    const f = MOD.form || (MOD.form = { conds: conditions.map((c) => c.name), runs: 64, adapt: "", inventory: true });
+    const f = MOD.form || (MOD.form = { conds: conditions.map((c) => c.name), runs: 64, dummywave: "", dummyadapt: "", adapt: "", inventory: true });
     const form = el("form", { class: "module-form", onsubmit: (e) => { e.preventDefault(); startModuleValues(form); },
       onchange: () => {
         f.conds = [...form.querySelectorAll("input[name=cond]:checked")].map((c) => c.value);
         f.runs = Number(form.runs.value);
+        f.dummywave = form.dummywave.value;
+        f.dummyadapt = form.dummyadapt.value;
         f.adapt = form.adapt.value;
         f.inventory = form.inventory.checked;
       } },
@@ -2624,6 +2628,10 @@
         ...conditions.map((c) => el("label", { class: "check" }, el("input", { type: "checkbox", name: "cond", value: c.name, checked: f.conds.includes(c.name) }), c.label)),
         el("label", { class: "inline" }, el("span", {}, "本数"),
           el("select", { name: "runs" }, ...[16, 32, 64, 128].map((n) => option(n, `${n}本`, n === f.runs)))),
+        el("label", { class: "inline" }, el("span", {}, "極・HP変動を補う割合（かかし）"),
+          el("input", { name: "dummywave", type: "number", min: 0, max: 1, step: 0.1, placeholder: "0", class: "short", value: f.dummywave })),
+        el("label", { class: "inline" }, el("span", {}, "極・適応力の稼働率（かかし）"),
+          el("input", { name: "dummyadapt", type: "number", min: 0, max: 1, step: 0.1, placeholder: "1", class: "short", value: f.dummyadapt })),
         el("label", { class: "inline" }, el("span", {}, "極・適応力の稼働率（実戦）"),
           el("input", { name: "adapt", type: "number", min: 0, max: 1, step: 0.1, placeholder: "0.5", class: "short", value: f.adapt })),
         el("label", { class: "check" }, el("input", { type: "checkbox", name: "inventory", checked: hasInventory && f.inventory, disabled: !hasInventory }), "手持ちから5個を選ぶ"),

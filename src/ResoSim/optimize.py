@@ -47,7 +47,9 @@
 回すのを想定している。
 
 `--battle` は戦闘の条件（`optimizer/battle.py`。`キー=値` のカンマ区切り）: `duration`（秒）・`target`
-（`dummy`＝かかし1体／`dummy_attacking`＝攻撃してくるかかし1体／`dummies5`＝かかし5体／`enemy`＝敵）と、
+（`dummy`＝かかし1体／`dummies5`＝かかし5体／`enemy`＝敵）と、
+敵以外のときの `dummy_hp_wave`（極・HP変動を被弾・味方の回復で補う割合 0〜1。既定0）・`dummy_adaptability`（極・適応力の稼働率 0〜1。既定1）、
+敵のときは同じものを `hp_wave`（既定1）・`adaptability`（既定0.5）、
 敵のときの `rank`（`normal`/`elite`/`boss`。既定 `boss`）・`season_strength`・`past_season`（1/0）・`max_hp`・`count`・`adaptability`・
 `mortal`（1 ならHPが0の敵は撃破される。既定は0で止まるだけ）・`decline`（1 なら敵のHPが与ダメージではなく時間で減り、戦闘時間の終わりに0になる）。
 `unity=1` で団結の力（与ダメージ×1.25）、`vow=crit,vow_level=6` で誓約の儀（`crit`/`fast`/`luck`/`mastery`/`versatility`

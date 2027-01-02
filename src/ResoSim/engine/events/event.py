@@ -433,6 +433,8 @@ class AttackResult:
 
     # `damage`（1体ぶん）のうち幸運の一撃の部分。複数の敵に当たったとき、ここだけは減衰しない（`AttackResolver.resolve`）
     luck_damage: float = 0.0
+    # 複数の敵に当たったときの、幸運の一撃の部分の全員ぶんの合計（`damage` のうち）。1体・対象なしは None
+    luck_total: float | None = None
 
     # 複数の敵に当たったときの敵ごとのダメージ（生きている先頭から。`damage` はその合計）。
     # 対象のモデルが無い・1体だけのときは None

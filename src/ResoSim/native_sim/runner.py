@@ -187,7 +187,7 @@ def run_json(data, seeds):
 def run_json_ex(data, seeds, *, detail=False, probe=False, shadow=False, expected=False):
     """書き出した JSON（bytes）を seed ごとに回し、seed ごとの結果（辞書）の並びを返す。未対応なら None。
 
-    辞書は `total`（合計）・`attacks`（攻撃の回数）と、`detail` なら `skills`（`[名前, ダメージ, 回数]` の並び。
+    辞書は `total`（合計）・`attacks`（攻撃の回数）と、`detail` なら `skills`（`[名前, ダメージ, 回数, 幸運の一撃の回数, ダメージのうち幸運の一撃の分]` の並び。
     最初に記録した順）、`probe` なら `probed`（使用が受理された押す/即押しの手の番号）、`shadow` なら
     `shadow_base`・`shadow`（影の評価の本来の合計と、影ごとの合計）。`expected` なら期待値の1本道
     （`Simulator(expected_damage=True)`。出来事も確率を積む）で回す。

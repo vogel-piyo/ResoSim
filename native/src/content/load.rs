@@ -1090,11 +1090,11 @@ pub fn load(text: &str) -> Res<Character> {
         }
         cc.fx = fx;
     }
-    // 味方・戦闘の状況（`keeps_hp_changing`）と、レイド装備の4部位（`on_crimson_boiling` など）
-    cc.hp_always_changing = false;
+    // 味方・戦闘の状況（`hp_wave_uptime`）と、レイド装備の4部位（`on_crimson_boiling` など）
+    cc.hp_wave_uptime = 0.0;
     for &a in &indices("allies") {
         let props = match mods_json[a].get("props") { Some(Value::Object(p)) => p.clone(), _ => Props::new() };
-        if props.b("keeps_hp_changing") { cc.hp_always_changing = true; }
+        if props.contains_key("hp_wave_uptime") { cc.hp_wave_uptime = pmax(cc.hp_wave_uptime, props.f("hp_wave_uptime")); }
     }
     for &e in &equipment_modifiers {
         let b = short(&mod_infos[e].behaviour);

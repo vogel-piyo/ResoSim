@@ -2,11 +2,12 @@
 
 - 空の条件はテンプレートのまま（戦闘時間・対象・合計がビット単位で同じ）
 - 条件の確かめと文字列からの読み込み、対象の組み立て（かかしは祈り強度の補正なし・精鋭以上）
-- 戦闘の状況（攻撃してくるかかし・実戦）が味方のバフとして載り、自分で書いた状況が優先されること
+- 戦闘の状況（かかしの維持の設定・実戦）が味方のバフとして載り、自分で書いた状況が優先されること
 - 精鋭以上でない敵には「精鋭以上へ」の効果（焚攻・精鋭打撃・料理）が乗らないこと
 - 最適化のブロック: イマジンと心相儀の分岐を片方だけ回すと、もう片方は動かないこと
 """
 
+import os
 import unittest
 
 import _bootstrap  # noqa: F401  (sys.path 設定)
@@ -248,19 +249,89 @@ class BattleSettingsTest(unittest.TestCase):
         self.assertIn("すべてのリソースが100%", battle.describe(spec, tpl))
 
     def test_conditions_are_added_as_battle_conditions(self):
-        from game_data.allies import AttackingDummy, RealCombat
+        from game_data.allies import DummyCondition, RealCombat
         spec = preset_spec()
-        attacking = build_character(spec.with_(battle=battle.normalize({"target": "dummy_attacking"})))
-        self.assertTrue(any(isinstance(a, AttackingDummy) for a in attacking.allies))
+        plain = build_character(spec.with_(battle=battle.normalize({"target": "dummy"})))
+        self.assertFalse(any(isinstance(a, DummyCondition) for a in plain.allies))
+        kept = build_character(spec.with_(battle=battle.normalize(
+            {"target": "dummy", "dummy_hp_wave": 1, "dummy_adaptability": 0.3})))
+        dummy = [a for a in kept.allies if isinstance(a, DummyCondition)]
+        self.assertEqual([(a.hp_wave_uptime, a.adaptability_uptime) for a in dummy], [(1, 0.3)])
         enemy = build_character(spec.with_(battle=battle.normalize({"target": "enemy", "adaptability": 0.2})))
         combat = [a for a in enemy.allies if isinstance(a, RealCombat)]
         self.assertEqual(len(combat), 1)
-        self.assertEqual(combat[0].adaptability_uptime, 0.2)
+        self.assertEqual((combat[0].hp_wave_uptime, combat[0].adaptability_uptime), (1, 0.2))
         # 自分で書いた状況が優先される
         own = build_character(spec.with_(
             allies=("dummy_attacking",), battle=battle.normalize({"target": "enemy"}),
         ))
         self.assertFalse(any(isinstance(a, RealCombat) for a in own.allies))
+
+    def test_old_attacking_dummy_is_read_as_the_dummy_settings(self):
+        import pickle
+        new = battle.normalize({"target": "dummy", "dummy_hp_wave": 1, "dummy_adaptability": 0})
+        self.assertEqual(battle.normalize({"target": "dummy_attacking"}), new)
+        self.assertEqual(battle.normalize(new), new)
+        # 以前の pickle（最適化の結果）も同じ形になる
+        spec = preset_spec()
+        old = spec.with_(battle=(("target", "dummy_attacking"),))
+        self.assertEqual(pickle.loads(pickle.dumps(old)), spec.with_(battle=new))
+        # 味方のバフの欄の引数なしの指定と同じ結果
+        ally = spec.with_(allies=("dummy_attacking",), battle=battle.normalize({"target": "dummy"}))
+        self.assertEqual(run_seeds(ally, [0]), run_seeds(spec.with_(battle=new), [0]))
+
+    def test_every_target_has_both_uptimes(self):
+        spec = preset_spec()
+        for target in (None, "dummy", "dummies5", "enemy"):
+            prefix = "" if target == "enemy" else "dummy_"
+            settings = battle.normalize({"target": target, f"{prefix}hp_wave": 0.4, f"{prefix}adaptability": 0.3})
+            with self.subTest(target=target):
+                condition = battle.condition(spec.with_(battle=settings))
+                self.assertTrue(condition.endswith(":hp_wave=0.4:adaptability=0.3"), condition)
+                text = battle.describe(spec.with_(battle=settings), template(spec.template))
+                self.assertIn("極・HP変動を補う割合 40%", text)
+                self.assertIn("極・適応力の稼働率 30%", text)
+                with self.assertRaises(ValueError):
+                    battle.normalize({"target": target, f"{prefix}hp_wave": 1.1})
+        # 既定の値は書かない（以前の保存と同じ形のまま）
+        self.assertEqual(battle.normalize({"target": "enemy", "hp_wave": 1}), battle.normalize({"target": "enemy"}))
+        self.assertIsNone(battle.condition(spec.with_(battle=battle.normalize({"target": "dummies5"}))))
+
+    def test_old_conditions_in_allies_move_to_the_battle_settings(self):
+        """以前の味方のバフの欄の「実戦」「かかし」は、戦闘の条件へ移しても同じ結果になる。"""
+        import tempfile
+        from optimizer.spec import load_spec, save_spec
+        from webapp.builds import spec_from_json, spec_to_json
+        modules = (("kiwami_hp_wave", 20), ("kiwami_adaptability", 20))
+        enemy = {"target": "enemy", "adaptability": 0.2}
+        for allies, before, moved in (
+            (("real_combat",), {}, {"dummy_hp_wave": 1.0, "dummy_adaptability": 0.5}),
+            (("real_combat:adaptability=0.3", "verdant_oracle"), enemy, {"adaptability": 0.3}),
+            (("dummy_attacking:hp_wave=0:adaptability=0.5",), enemy, {"hp_wave": 0.0, "adaptability": 0.5}),
+            (("dummy_attacking", "real_combat"), {"target": "dummies5"}, {"dummy_hp_wave": 1.0, "dummy_adaptability": 0.0}),
+        ):
+            with self.subTest(allies=allies):
+                old = preset_spec("s4_twin_striker_formless_320_3min").with_(
+                    allies=allies, modules=modules, battle=battle.normalize(before))
+                new = spec_from_json(spec_to_json(old))
+                self.assertEqual(new.battle, battle.normalize({**before, **moved}))
+                self.assertEqual(new.allies, tuple(a for a in allies if a == "verdant_oracle"))
+                self.assertEqual(run_seeds(new, [0]), run_seeds(old, [0]))
+                with tempfile.TemporaryDirectory() as root:
+                    path = os.path.join(root, "old.pkl")
+                    save_spec(path, old)
+                    loaded = load_spec(path)
+                self.assertEqual((loaded.allies, loaded.battle), (new.allies, new.battle))
+
+    def test_dummy_settings_are_separate_from_the_enemy(self):
+        # 対象を敵から替えたビルドに残る敵の稼働率は読まない。既定の値は書かないのと同じ
+        plain = battle.normalize({"target": "dummy"})
+        self.assertEqual(battle.normalize({"target": "dummy", "adaptability": 0.5}), plain)
+        self.assertEqual(battle.normalize({"target": "dummy", "dummy_hp_wave": 0, "dummy_adaptability": 1}), plain)
+        self.assertNotIn("dummy_hp_wave", dict(battle.normalize({"target": "enemy", "dummy_hp_wave": 1})))
+        self.assertNotIn("hp_wave", dict(battle.normalize({"target": "dummy", "hp_wave": 0.5})))
+        with self.assertRaises(ValueError):
+            battle.normalize({"target": "dummy", "dummy_adaptability": 2})
 
     def test_unity_power_multiplies_every_hit(self):
         # 与ダメージに比例してゲージが貯まるので、同じ攻撃どうし（影ではなく1ヒットの計算）で比べる

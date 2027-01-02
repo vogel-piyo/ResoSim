@@ -35,10 +35,26 @@ LINK_STEP = 25
 # 価値を測る戦闘の状況（`game_data/allies.py` の `BattleCondition`）: 名前 → (表示名, 足す条件)。
 # 被弾・回復で働く極・HP変動と極・適応力の価値が状況で大きく変わるので、分けて測る
 CONDITIONS = {
-    "idle": ("攻撃しないかかし", ()),
-    "attacking": ("攻撃してくるかかし", ("dummy_attacking",)),
+    "dummy": ("かかし", ("dummy_attacking",)),
     "real": ("実戦", ("real_combat",)),
 }
+
+
+def condition(name, *, hp_wave=0.0, dummy_adaptability=1.0, adaptability=None):
+    """状況の `(表示名, 足す条件)`。
+
+    `hp_wave`（極・HP変動を被弾・味方の回復で補う割合）と `dummy_adaptability`（極・適応力の稼働率）はかかしの設定、
+    `adaptability` は実戦の稼働率（None なら `real_combat` の既定）。かかしは既定の設定でも条件を書く
+    （ビルドの戦闘の条件が載せる状況より優先されるように）。
+    """
+    label, extra = CONDITIONS[name]
+    if name == "dummy":
+        notes = [f"極・HP変動を補う割合 {hp_wave * 100:g}%", f"極・適応力の稼働率 {dummy_adaptability * 100:g}%"]
+        return f"{label}（{'・'.join(notes)}）", tuple(
+            f"{a}:hp_wave={hp_wave:g}:adaptability={dummy_adaptability:g}" for a in extra)
+    if adaptability is not None:
+        extra = tuple(f"{a}:adaptability={adaptability:g}" for a in extra)
+    return label, extra
 
 
 def expected_total(spec, character=None):

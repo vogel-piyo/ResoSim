@@ -283,6 +283,8 @@ class LuckyStrikeSpreadTest(unittest.TestCase):
         for hit in hits:
             main, *others = hit.target_damages
             self.assertEqual(hit.luck_damage > 0, hit.lucky)
+            # 内訳で分けて出す幸運の一撃は、当たった5体ぶんの合計（敵ごとの補正で少しずれる）
+            self.assertAlmostEqual(hit.luck_total, 5 * hit.luck_damage, delta=0.12 * 5 * hit.luck_damage)
             for other in others:
                 # 敵ごとのスタックの差（特殊攻撃など）で少しずれるので、幅を持たせる
                 self.assertAlmostEqual(

@@ -287,7 +287,7 @@ pub struct St {
     pub marks: f64,
     pub burst: patterns::BurstState,
     pub symphony: Option<patterns::SymphonyState>,
-    /// HPが常に変化する状況での極・HP変動の行き先（`power_cores._HpWaveState`）
+    /// 被弾・味方の回復で付く分の極・HP変動の行き先（`power_cores._HpWaveState`）
     pub hp_wave_target: Option<u8>,
     pub hp_wave_until: f64,
     pub hp_wave_measuring: bool,
@@ -347,7 +347,7 @@ pub struct CharContent {
     pub vortex_recast_speed: f64,
     pub ts: misc::TsConsts,
     pub special: misc::SpecialConsts,
-    pub hp_always_changing: bool,
+    pub hp_wave_uptime: f64,
     pub sc: crimson::SkillConsts,
     pub pat: patterns::Pat,
     pub pat_raised_extra: f64,

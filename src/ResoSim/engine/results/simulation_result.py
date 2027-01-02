@@ -11,6 +11,10 @@ class SimulationResult:
         self.lucky_count = 0
         self.skill_damage = defaultdict(float)
         self.skill_count = defaultdict(int)
+        # skill_count のヒットのうち、幸運の一撃のダメージも出た数
+        self.skill_lucky = defaultdict(int)
+        # skill_damage のうち、幸運の一撃のダメージの分
+        self.skill_luck_damage = defaultdict(float)
         # リソース獲得の累計。generated は稼いだ総量（上限で切り捨てられた分も含む）で、
         # gained は実際にリソースへ入った量。両者の差が「溢れた分」になる。
         self.resource_generated = defaultdict(float)
@@ -34,6 +38,9 @@ class SimulationResult:
 
         self.skill_damage[combat.skill.name] += combat.damage
         self.skill_count[combat.skill.name] += 1
+        self.skill_lucky[combat.skill.name] += int(combat.lucky and combat.luck_damage > 0)
+        self.skill_luck_damage[combat.skill.name] += (
+            combat.luck_damage if combat.luck_total is None else combat.luck_total)
 
     def record_resource_gain(self, name, requested, gained):
         self.resource_generated[name] += requested

@@ -454,7 +454,7 @@ def _add_wave(stat, target, amount):
 
 
 class _HpWaveState:
-    """HPが常に変化する状況での極・HP変動の行き先。"""
+    """被弾・味方の回復で付く分の極・HP変動の行き先。"""
 
     def __init__(self):
         self.target = None
@@ -472,10 +472,11 @@ class KiwamiHpWave(Module):
     効果ではないので、既に付いていれば付け直さない（＝**持続時間の更新はしない**。
     HPが動き続ける間はほぼ張りっぱなしになるので差は小さい）。
 
-    木人ではHPがほとんど動かない（ラッシュのHP払いと回復だけ。付いているのはダメージの約3割）。
-    実戦・攻撃してくるかかしではHPが常に変化するので、戦闘の状況 `real_combat`/`dummy_attacking`
-    （`game_data/allies.py`。`keeps_hp_changing = True` を持つもの）が載っていれば
-    **常時発動**として扱い、行き先は効果時間（5秒）ごとに決め直す（切れるとすぐ付き直すとみなす。仮）。
+    自分のHPの払いと回復だけで付く割合はジョブで違う（炎舞はラッシュがHPを払い続けるのでダメージの9割以上、
+    HPを払わないジョブは0）。被弾と味方の回復でもHPが動く分は、戦闘の状況（`game_data/allies.py` の
+    `hp_wave_uptime`）で表す: 1なら**常時発動**、0なら自分のHPが動いたときだけ、間の値なら、自分の分が付いていない
+    間にその割合を掛けた量を足す（付いたり消えたりする平均）。状況の分の行き先は効果時間（5秒）ごとに決め直す
+    （切れるとすぐ付き直すとみなす。仮）。
     """
 
     name = "kiwami_hp_wave"
@@ -490,15 +491,17 @@ class KiwamiHpWave(Module):
     }
 
     @staticmethod
-    def _always_active(character):
-        return any(getattr(ally, "keeps_hp_changing", False) for ally in character.allies)
+    def _uptime(character):
+        """自分の分が付いていない間を、被弾・味方の回復が補う割合（0〜1）。"""
+        return max((getattr(ally, "hp_wave_uptime", 0.0) for ally in character.allies), default=0.0)
 
     def modify_final(self, context):
-        if self._always_active(context.character):
+        uptime = self._uptime(context.character)
+        if uptime:
             amount = self.value("_highest_stat")
             state = self._state(context.battle_state)
-            if amount and not state.measuring:
-                _add_wave(context.final_stat, state.target, amount)
+            if amount and not state.measuring and (uptime >= 1 or not count_active(context.battle_state, HpWaveStack)):
+                _add_wave(context.final_stat, state.target, amount * uptime)
 
     @staticmethod
     def _state(battle_state):
@@ -511,20 +514,28 @@ class KiwamiHpWave(Module):
         self._retarget(simulator)
 
     def _retarget(self, simulator):
-        """HPが常に変化する状況で、効果時間が過ぎていれば行き先を決め直す。"""
-        if not self._always_active(simulator.character) or not self.value("_highest_stat"):
+        """被弾・味方の回復の分の行き先を、効果時間が過ぎていれば決め直す（自分の分が付いている間は動かさない）。"""
+        uptime = self._uptime(simulator.character)
+        if not uptime or not self.value("_highest_stat"):
             return
         state = self._state(simulator.state)
         now = simulator.state.time
         if state.target is not None and now < state.until:
             return
+        if uptime < 1 and count_active(simulator.state, HpWaveStack):
+            return
+        state.target = self._measure(simulator, state)
+        state.until = now + self.DURATION
+
+    @staticmethod
+    def _measure(simulator, state):
+        """今いちばん高い率（状況の分は足さずに比べる）。"""
         state.measuring = True
         try:
             rates, _ = primary_rates(simulator)
         finally:
             state.measuring = False
-        state.target = highest_rate(rates)
-        state.until = now + self.DURATION
+        return highest_rate(rates)
 
     def on_resource_gain(self, name, gained, simulator):
         # 自分の見ているリソース以外は名前で弾く（ハンドラの再入を防ぐ規約）
@@ -536,15 +547,15 @@ class KiwamiHpWave(Module):
             self._refresh(simulator)
 
     def _refresh(self, simulator):
-        if self._always_active(simulator.character):
+        if self._uptime(simulator.character) >= 1:
             return
         amount = self.value("_highest_stat")
         if not amount:
             return
         if count_active(simulator.state, HpWaveStack):
             return
-        rates, _ = primary_rates(simulator)
-        simulator.buff_manager.add(HpWaveStack(amount, highest_rate(rates)), self.DURATION)
+        target = self._measure(simulator, self._state(simulator.state))
+        simulator.buff_manager.add(HpWaveStack(amount, target), self.DURATION)
 
 
 class KiwamiHpDrain(Module):

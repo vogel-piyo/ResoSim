@@ -16,7 +16,7 @@ class MeanResult:
     """複数回の実行の平均（`Scenario.mean()` の戻り値）。
 
     `SimulationResult` と同じ名前の項目（total_damage / attack_count / skill_damage /
-    skill_count）を平均で持つので、読む側はどちらでも同じように扱える。
+    skill_count / skill_lucky / skill_luck_damage）を平均で持つので、読む側はどちらでも同じように扱える。
     """
 
     runs: int
@@ -26,6 +26,8 @@ class MeanResult:
     skill_count: dict = field(default_factory=dict)
     stdev: float = 0.0                 # 1回ごとの合計ダメージの標準偏差
     totals: tuple = ()                 # seed ごとの合計ダメージ（seed の順。ビルドどうしを対で比べるとき用）
+    skill_lucky: dict = field(default_factory=dict)   # スキルごとの幸運の一撃の数
+    skill_luck_damage: dict = field(default_factory=dict)   # skill_damage のうち幸運の一撃の分
 
     @property
     def standard_error(self):
@@ -104,6 +106,8 @@ class Scenario:
         attacks = []
         damage = defaultdict(float)
         counts = defaultdict(float)
+        lucky = defaultdict(float)
+        luck_damage = defaultdict(float)
         for seed in seeds:
             simulator = Simulator(
                 self.build(), seed=seed, expected_damage=True,
@@ -121,6 +125,10 @@ class Scenario:
                 damage[name] += value
             for name, value in result.skill_count.items():
                 counts[name] += value
+            for name, value in result.skill_lucky.items():
+                lucky[name] += value
+            for name, value in result.skill_luck_damage.items():
+                luck_damage[name] += value
         return MeanResult(
             runs=runs,
             total_damage=statistics.mean(totals),
@@ -129,4 +137,6 @@ class Scenario:
             skill_count={name: value / runs for name, value in counts.items()},
             stdev=statistics.stdev(totals) if runs > 1 else 0.0,
             totals=tuple(totals),
+            skill_lucky={name: value / runs for name, value in lucky.items()},
+            skill_luck_damage={name: value / runs for name, value in luck_damage.items()},
         )

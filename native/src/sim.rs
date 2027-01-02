@@ -809,8 +809,8 @@ pub struct Sim<'a> {
     pub uses: Vec<f64>,
     pub probed: Option<Vec<bool>>,
     pub attack_count: u64,
-    /// スキル別の合計ダメージと回数（名前の番号 → (ダメージ, 回数)。`detail` のときだけ）。並びは最初に記録した順
-    pub skill_stats: Option<(Vec<u32>, crate::data::FxMap<u32, (f64, u64)>)>,
+    /// スキル別の合計ダメージと回数（名前の番号 → (ダメージ, 回数, 幸運の一撃の回数, ダメージのうち幸運の一撃の分)。`detail` のときだけ）。並びは最初に記録した順
+    pub skill_stats: Option<(Vec<u32>, crate::data::FxMap<u32, (f64, u64, u64, f64)>)>,
     /// 影の評価の積み上げ（`ShadowAttackResolver`）
     pub shadow_acc: Option<ShadowAcc>,
     /// 期待値の1本道（`Simulator(expected_damage=True)` で `sample_events=False`。`accumulate_events`）: 出来事を
@@ -1675,31 +1675,33 @@ impl<'a> Sim<'a> {
 
     /// 1体ぶんのダメージ `damage` を、当たる敵へ割り振って全員ぶんの合計に直す（`AttackResolver._distribute`。
     /// `target.multi()` のときだけ呼ぶ）。`luck` は `damage` のうち減衰しない幸運の一撃の部分。返すのは敵ごとのダメージとその敵の番号。影の評価も同じ割り振りを使う
-    fn distribute(&self, ctx: &Ctx, attack: &Attack, damage: &mut f64, luck: f64) -> (Vec<f64>, Vec<usize>) {
+    fn distribute(&self, ctx: &Ctx, attack: &Attack, damage: &mut f64, luck: f64) -> (Vec<f64>, Vec<usize>, f64) {
         let skill = ctx.skill;
         let t = self.target.as_ref().unwrap();
         let tag = self.target_tag(skill);
         if self.skills[skill].flat_damage.is_some() && tag != Tag::Full {
-            return (vec![*damage], t.alive_indices().into_iter().take(1).collect());
+            return (vec![*damage], t.alive_indices().into_iter().take(1).collect(), luck);
         }
         let mut d = t.spread(*damage - luck, &self.skills[skill], Some(attack), tag);
         if luck != 0.0 { for x in d.iter_mut() { *x += luck; } }
         let mut ix = t.struck_indices(&self.skills[skill], Some(attack));
         ix.truncate(d.len());
+        let mut lucks = vec![luck; d.len()];
         // 敵ごとに違う補正（gather_modifiers の順。上書きしているものだけ）
         let region = 1.0 + ctx.fs.dmg_bonus + ctx.fs.skill_dmg_bonus;
         if !ix.is_empty() && region > 0.0 && self.skills[skill].flat_damage.is_none() {
             let list = self.hook_list(&self.ch.adjust, Some(skill), H_ADJUST);
             let mut bonuses = vec![0.0; ix.len()];
             for m in list { self.mod_adjust_target_bonuses(m, ctx, &mut bonuses, &ix); }
-            for (x, &bonus) in d.iter_mut().zip(&bonuses) {
-                if bonus != 0.0 { *x *= (region + bonus) / region; }
+            for ((x, l), &bonus) in d.iter_mut().zip(lucks.iter_mut()).zip(&bonuses) {
+                if bonus != 0.0 { *x *= (region + bonus) / region; *l *= (region + bonus) / region; }
             }
         }
         let mut total = 0.0;
         for (i, x) in d.iter().enumerate() { total = if i == 0 { 0.0 + x } else { total + x }; }
         *damage = total;
-        (d, ix)
+        let luck_total = lucks.iter().fold(0.0, |sum, x| sum + x);
+        (d, ix, luck_total)
     }
 
     pub fn resolve_attack(&mut self, skill: usize, attack: Attack) {
@@ -1730,9 +1732,11 @@ impl<'a> Sim<'a> {
 
         let mut damages: Option<Vec<f64>> = None;
         let mut indices: Option<Vec<usize>> = None;
+        let mut luck_total = combat.luck_damage;   // 当たった敵ぜんぶの幸運の一撃の分
         if self.target.is_some() {
             if multi {
-                let (d, ix) = self.distribute(&ctx, &attack, &mut combat.damage, combat.luck_damage);
+                let (d, ix, luck) = self.distribute(&ctx, &attack, &mut combat.damage, combat.luck_damage);
+                luck_total = luck;
                 damages = Some(d);
                 indices = Some(ix);
                 combat.target_damages = damages.clone();
@@ -1748,9 +1752,11 @@ impl<'a> Sim<'a> {
         self.attack_count += 1;
         if let Some((order, stats)) = &mut self.skill_stats {
             let name = self.skills[skill].d.name;
-            let entry = stats.entry(name).or_insert_with(|| { order.push(name); (0.0, 0) });
+            let entry = stats.entry(name).or_insert_with(|| { order.push(name); (0.0, 0, 0, 0.0) });
             entry.0 += combat.damage;
             entry.1 += 1;
+            entry.2 += (combat.lucky && combat.luck_damage > 0.0) as u64;
+            entry.3 += luck_total;
         }
         if let (Some(acc), Some(values)) = (&mut self.shadow_acc, shadow_values) {
             acc.base_total += combat.damage;

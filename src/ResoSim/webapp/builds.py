@@ -38,6 +38,7 @@ from scenarios.twin_striker_formless import CONDITION_NAMES as FORMLESS_CONDITIO
 SEASON_LABELS = {"s3": "S3", "s4": "S4"}
 # 内訳に出る追加発動などの表示名（`optimizer.report.SKILL_DISPLAY_NAMES` に無いもの）
 EXTRA_SKILL_NAMES = {
+    "lucky_strike": "幸運の一撃",
     "flame_spin": "フレイムスピン", "flame_area": "炎舞エリア", "eruption": "イラプション",
     "crimson_impact": "クリムゾンインパクト", "final_strike": "最後の一撃",
     "phantom_judgment": "幻夢の断罪", "phantom_judgment_echo": "幻夢の断罪（追加発動）",
@@ -165,7 +166,7 @@ def _stat_overrides_from_json(data):
 
 def spec_from_json(data):
     """画面の JSON を `BuildSpec` にする。形の誤りは ValueError（中身の誤りは `evaluate` が見る）。"""
-    from optimizer.battle import normalize as normalize_battle
+    from optimizer.battle import move_conditions, normalize as normalize_battle
     from optimizer.spec import BuildSpec, PieceSpec, template
     from scenarios.rotation_script import RotationScript
 
@@ -174,6 +175,9 @@ def spec_from_json(data):
     try:
         template(data["template"])
         rotation = data.get("rotation")
+        allies, battle = move_conditions(
+            [str(a) for a in data.get("allies", ())], normalize_battle(data.get("battle") or {}),
+        )
         return BuildSpec(
             template=data["template"],
             abilities=frozenset(str(a) for a in data.get("abilities", ())),
@@ -196,7 +200,7 @@ def spec_from_json(data):
                 for p in data.get("equipment", ())
             ),
             consumables=tuple(str(c) for c in data.get("consumables", ())),
-            allies=tuple(str(a) for a in data.get("allies", ())),
+            allies=allies,
             imprints=tuple(str(i) for i in data.get("imprints", ())),
             rotation=None if rotation is None else RotationScript(
                 _tuples(rotation["steps"]), int(rotation["loop_from"]),
@@ -205,7 +209,7 @@ def spec_from_json(data):
             module_links=data.get("module_links"),
             extra_imprint_circuits=int(data.get("extra_imprint_circuits") or 0),
             stat_overrides=_stat_overrides_from_json(data),
-            battle=normalize_battle(data.get("battle") or {}),
+            battle=battle,
             refinement=_refinement_from_json(data),
             skill_ranks=tuple(
                 (str(name), int(rank[0]), int(rank[1])) for name, rank in (data.get("skill_ranks") or {}).items()
@@ -981,7 +985,7 @@ def _skill_rank_catalog(job):
 
 def catalog(template_name):
     from webapp.service import battle_options as service_battle_options
-    from game_data.allies import ALLY_REGISTRY
+    from game_data.allies import PARTY_ALLIES
     from game_data.consumables import CATEGORY_DISPLAY_NAMES, CONSUMABLE_REGISTRY
     from game_data.imagines.registry import imagine_name
     from optimizer.report import SKILL_DISPLAY_NAMES
@@ -1034,7 +1038,7 @@ def catalog(template_name):
         "allies": [
             {"name": cls.name, "display_name": cls.display_name,
              "params": {k: d for k, (d, _) in cls.PARAMS.items()}}
-            for cls in ALLY_REGISTRY
+            for cls in PARTY_ALLIES
         ],
         "abilities": _ability_catalog(tpl.ability_pattern),
         "patterns": _pattern_catalog(tpl),
@@ -1183,6 +1187,7 @@ def _simulate_chunk(data, seeds):
     return {
         "runs": result.runs, "mean": result.total_damage, "stdev": result.stdev,
         "skill_damage": result.skill_damage, "skill_count": result.skill_count,
+        "skill_lucky": result.skill_lucky, "skill_luck_damage": result.skill_luck_damage,
         "totals": dict(zip(seeds, result.totals)),
     }
 
@@ -1234,6 +1239,9 @@ def _combine(chunks):
     return total, mean, stdev, [totals[seed] for seed in sorted(totals)]
 
 
+LUCKY_STRIKE = "lucky_strike"   # スキル別の内訳の「幸運の一撃」の行（スキルではない）
+
+
 def simulate(data, runs=32, pool=None, baseline=None):
     """`Scenario.mean(runs)` と同じ（seed 0..runs-1 の平均）。`pool` があれば seed を分けて並列に測る。
 
@@ -1252,11 +1260,18 @@ def simulate(data, runs=32, pool=None, baseline=None):
     chunks = measured[0]
     total, mean, stdev, totals = _combine(chunks)
     skills = {}
+    # ゲームのログと同じく、幸運の一撃は元のスキルから分けて、全部のスキルの分を1行にまとめる
+    strike = {"damage": 0.0, "count": 0.0}
     for c in chunks:
         for name, value in c["skill_damage"].items():
             entry = skills.setdefault(name, {"damage": 0.0, "count": 0.0})
-            entry["damage"] += value * c["runs"] / total
+            luck = c["skill_luck_damage"].get(name, 0.0)
+            entry["damage"] += (value - luck) * c["runs"] / total
+            strike["damage"] += luck * c["runs"] / total
             entry["count"] += c["skill_count"].get(name, 0.0) * c["runs"] / total
+            strike["count"] += c["skill_lucky"].get(name, 0.0) * c["runs"] / total
+    if strike["damage"] > 0:
+        skills[LUCKY_STRIKE] = strike
     duration = battle_duration(spec, template(spec.template))
     rows = sorted(
         ({"name": name, "display_name": EXTRA_SKILL_NAMES.get(name) or skill_display_name(name), **entry}

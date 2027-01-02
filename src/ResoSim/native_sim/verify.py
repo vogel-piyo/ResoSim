@@ -72,9 +72,9 @@ def make_candidates(count, kinds, rng):
     def battle(spec):
         from optimizer.battle import REACH_SKILLS, normalize
         options = [
-            (("target", "dummy"),), (("target", "dummies5"), *((key, rng.randint(1, 4)) for key in REACH_SKILLS)), (("target", "dummy_attacking"),),
+            (("target", "dummy"),), (("target", "dummies5"), ("dummy_hp_wave", rng.choice([0, 0.4, 1])), *((key, rng.randint(1, 4)) for key in REACH_SKILLS)), (("target", "dummy"), ("dummy_hp_wave", rng.choice([0, 0.4, 1])), ("dummy_adaptability", rng.choice([0.0, 0.5]))),
             (("target", "enemy"), ("rank", rng.choice(["normal", "elite", "boss"])),
-             ("count", rng.randint(1, 12)), *((key, rng.randint(1, 12)) for key in REACH_SKILLS), ("max_hp", rng.choice([1e6, 5e7, 3e8])), ("adaptability", 0.5)),
+             ("count", rng.randint(1, 12)), *((key, rng.randint(1, 12)) for key in REACH_SKILLS), ("max_hp", rng.choice([1e6, 5e7, 3e8])), ("hp_wave", rng.choice([0, 0.4, 1])), ("adaptability", 0.5)),
             (("target", "enemy"), ("count", rng.randint(1, 12)), ("decline", 1), ("duration", rng.choice([60, 120]))),
             (("duration", rng.choice([60, 120])),),
             (("start_crimson_gauge", rng.choice([0.0, 0.5, 0.95])), ("start_frame_energy", rng.choice([0.0, 1.0]))),
@@ -133,7 +133,7 @@ def make_candidates(count, kinds, rng):
         if kind == "equipment":
             return equipment(spec)
         if kind == "allies":
-            options = ["infinite_thought", "verdant_oracle", "verdant_oracle_forest", "dummy_attacking",
+            options = ["infinite_thought", "verdant_oracle", "verdant_oracle_forest", "dummy_attacking", "dummy_attacking:hp_wave=0:adaptability=0.5",
                        "real_combat:adaptability=0.3", "kiwami_luck_crit:level=6", "beat_performer_resonance",
                        "beat_performer_finale", "imagine_gatogriff", "imagine_tina", "imagine_venomine_nest",
                        "infinite_thought_late_chant", "infinite_thought_late_chant:ultimate_start=5",
@@ -227,7 +227,8 @@ def _python(mode, spec, seeds):
         from optimizer.spec import build_scenario
         r = build_scenario(spec).mean(seeds=seeds)
         return (r.total_damage, r.attack_count, list(r.skill_damage.items()), list(r.skill_count.items()),
-                r.stdev, r.totals)
+                r.stdev, r.totals, list(r.skill_lucky.items()),
+                list(r.skill_luck_damage.items()))
     if mode == "probe":
         from scenarios.rotation_script import probe_steps
         with probe_steps() as fired:
@@ -250,7 +251,8 @@ def _native(mode, spec, seeds):
         from optimizer.evaluator import mean_result
         r = mean_result(spec, seeds)
         return (r.total_damage, r.attack_count, list(r.skill_damage.items()), list(r.skill_count.items()),
-                r.stdev, r.totals)
+                r.stdev, r.totals, list(r.skill_lucky.items()),
+                list(r.skill_luck_damage.items()))
     if mode == "probe":
         runs = runner.run_detail_native(spec, seeds, probe=True)
         return None if runs is None else sorted({i for run in runs for i in run["probed"]})

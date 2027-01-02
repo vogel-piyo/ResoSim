@@ -458,6 +458,22 @@ class HighestPrimaryRateTest(unittest.TestCase):
         self.assertAlmostEqual(rates["mastery"], before["mastery"] - 0.10)
         self.assertAlmostEqual(rates["fast"], before["mastery"] + 0.05)
 
+    def test_hp_wave_uptime_fills_only_the_time_without_own_buff(self):
+        """補う割合は、自分のHPの動きで付いていない間だけ、割合を掛けた量で足す。"""
+        from game_data.modules.power_cores import HpWaveStack
+
+        sim = self._hp_wave_sim("dummy_attacking:hp_wave=0.4")
+        sim.buff_manager.add(self._boost("mastery", 0.30), 100)
+        wave = next(m for m in sim.character.modules if m.name == "kiwami_hp_wave")
+        base = self._rates(self._hp_wave_sim())["mastery"] + 0.30
+        wave._retarget(sim)
+        self.assertAlmostEqual(self._rates(sim)["mastery"], base + 0.04)
+        sim.spend_resource("hp", 1)                     # 自分の分が付くと、重ならずに全部の量
+        self.assertAlmostEqual(self._rates(sim)["mastery"], base + 0.10)
+        own = next(a for a in sim.state.active_modifiers if isinstance(a.modifier, HpWaveStack))
+        sim.buff_manager.remove(own)
+        self.assertAlmostEqual(self._rates(sim)["mastery"], base + 0.04)
+
     @staticmethod
     def _stat(**rates):
         from model.final_stat import FinalStat

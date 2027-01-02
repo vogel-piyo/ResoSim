@@ -406,41 +406,63 @@ class BattleCondition(Ally):
     ステータスには何も足さない。被ダメージ・回復のモデルが無いので、それで動く効果の扱いを
     ここで決める（いま見ているのはモジュール「極・HP変動」「極・適応力」だけ）:
 
-    - `keeps_hp_changing` … HPが常に変化している。極・HP変動を**常時発動**として扱う
+    - `hp_wave_uptime` … 自分のHPの払い・回復で極・HP変動が付いていない間を、被弾・味方の回復が補う割合
+      （0〜1）。1なら常時発動、0なら自分のHPが動いたときだけ。間の値は、その割合を掛けた平均として足す
     - `adaptability_uptime` … 極・適応力（攻撃を受けると消え、5秒被弾しなければ戻る）の
       攻撃力+%が付いている割合。付いている間の攻撃力の平均として掛ける
 
-    どちらの条件も載っていなければ「攻撃をしないかかし」（HPは自分の払いと回復でしか動かず、
-    適応力は常時ON）。
+    どの条件も載っていなければ、HPは自分の払いと回復でしか動かず、適応力は常時ON（`DummyCondition` で
+    `hp_wave=0`・`adaptability=1` としたときと同じ）。
     """
 
-    keeps_hp_changing = False
+    hp_wave_uptime = 0.0
     adaptability_uptime = 1.0
 
 
-class AttackingDummy(BattleCondition):
-    """常に攻撃してくるかかし。HPが常に変化し（極・HP変動が常時発動）、極・適応力は付かない。"""
+HP_WAVE_LABEL = "極・HP変動を被弾・味方の回復で補う割合（0〜1）"
+
+
+def _set_uptimes(condition):
+    for value, label in ((condition.hp_wave, "極・HP変動を補う割合"), (condition.adaptability, "極・適応力の稼働率")):
+        if not 0 <= value <= 1:
+            raise ValueError(f"{label}は 0〜1 にしてください")
+    condition.hp_wave_uptime = condition.hp_wave
+    condition.adaptability_uptime = condition.adaptability
+
+
+class DummyCondition(BattleCondition):
+    """測定用のかかし。極・HP変動を補う割合（`hp_wave`）と、極・適応力の稼働率（`adaptability`）を選ぶ。
+
+    かかしは攻撃を受けるかどうかを立つ位置などで選べるので、攻撃の有無ではなく効果の維持で表す。
+    引数なしは、以前の「攻撃してくるかかし」（HPが常に変化し、極・適応力は付かない）と同じ。保存したビルドが
+    引数なしで持っているので、名前と既定値は変えない。
+    """
 
     name = "dummy_attacking"
-    display_name = "攻撃してくるかかし"
+    display_name = "かかし（極・HP変動と極・適応力の稼働率）"
 
-    keeps_hp_changing = True
-    adaptability_uptime = 0.0
+    PARAMS = {
+        "hp_wave": (1.0, HP_WAVE_LABEL),
+        "adaptability": (0.0, "極・適応力の稼働率（0〜1）"),
+    }
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        _set_uptimes(self)
 
 
 class RealCombat(BattleCondition):
-    """実戦。味方の回復と被弾でHPが常に変化し（極・HP変動が常時発動）、極・適応力は
+    """実戦。味方の回復と被弾でHPが変化し、極・HP変動は `hp_wave` の割合を補い（既定は常時発動）、極・適応力は
     `adaptability` の割合だけ付く（既定の50%は仮）。"""
 
     name = "real_combat"
     display_name = "実戦"
 
-    PARAMS = {"adaptability": (0.5, "極・適応力の稼働率（仮）")}
-    keeps_hp_changing = True
+    PARAMS = {"hp_wave": (1.0, HP_WAVE_LABEL), "adaptability": (0.5, "極・適応力の稼働率（仮）")}
 
-    @property
-    def adaptability_uptime(self):
-        return self.adaptability
+    def __init__(self, **params):
+        super().__init__(**params)
+        _set_uptimes(self)
 
 
 # ---------------------------------------------------------------- 極限空間（団結の力・誓約の儀）
@@ -671,9 +693,12 @@ ALLY_REGISTRY = (
     AllyDreamHost,
     AllyGoblinGuard,
     AllyKiwamiLuckCrit,
-    AttackingDummy,
+    DummyCondition,
     RealCombat,
 )
+
+# 画面の味方のバフの欄に出すもの（被弾・回復の状況は戦闘の条件で選ぶ）
+PARTY_ALLIES = tuple(cls for cls in ALLY_REGISTRY if not issubclass(cls, BattleCondition))
 
 
 def make_ally(spec):

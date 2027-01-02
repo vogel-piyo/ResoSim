@@ -138,11 +138,30 @@ function fmtDuration(seconds) {
 }
 
 // ---- 戦闘の条件（ビルド画面と最適化の画面で共通。optimizer/battle.py） ------------
-// value は {duration, target, rank, season_strength, past_season, max_hp, count, mortal, decline, <スキル>_targets, adaptability, unity, vow, vow_level}。
+// value は {duration, target, rank, season_strength, past_season, max_hp, count, mortal, decline, <スキル>_targets, hp_wave, adaptability, dummy_hp_wave, dummy_adaptability, unity, vow, vow_level}。
 // rank は敵の種別（normal ノーマル / elite 精鋭 / boss ボス）。以前の elite（1/0）が残っていればボス／ノーマルと読む。
 // 空の項目はテンプレートの既定。onchange は新しい値を受け取る（呼んだ側が描き直す）。
+// 以前は味方のバフの欄にあった戦闘の状況（実戦・かかし）を、戦闘の条件へ移した {allies, battle}（optimizer/battle.py の move_conditions と同じ）
+function moveBattleConditions(allies, battle) {
+  const defaults = { dummy_attacking: { hp_wave: 1, adaptability: 0 }, real_combat: { hp_wave: 1, adaptability: 0.5 } };
+  const isCondition = (a) => a.split(":")[0] in defaults;
+  const found = allies.filter(isCondition).map((a) => {
+    const [name, ...params] = a.split(":");
+    return { ...defaults[name], ...Object.fromEntries(params.map((p) => p.split("=")).map(([k, x]) => [k, Number(x)])) };
+  });
+  if (!found.length) return { allies, battle };
+  const next = { ...(battle || {}) };
+  if (next.target === "dummy_attacking") next.target = "dummy";
+  const prefix = next.target === "enemy" ? "" : "dummy_";
+  next[`${prefix}hp_wave`] = Math.max(...found.map((c) => c.hp_wave));
+  next[`${prefix}adaptability`] = found.reduce((product, c) => product * c.adaptability, 1);
+  return { allies: allies.filter((a) => !isCondition(a)), battle: next };
+}
+
 function battleEditor(value, onchange, { options, defaultDuration, templateTargetLabel, usesSeasonStrength, startLabel, startResources, reachSkills }) {
   const v = { ...(value || {}) };
+  // 以前の対象「攻撃してくるかかし1体」は、かかし1体の割合の設定として読む
+  if (v.target === "dummy_attacking") Object.assign(v, { target: "dummy", dummy_hp_wave: 1, dummy_adaptability: 0 });
   const set = (changes) => {
     const next = { ...v, ...changes };
     for (const [k, x] of Object.entries(next)) if (x === null || x === "" || x === undefined) delete next[k];
@@ -198,18 +217,22 @@ function battleEditor(value, onchange, { options, defaultDuration, templateTarge
       past.checked = !!get("past_season");
       box.append(el("label", { class: "check" }, past, "過去のシーズンの敵（与ダメージ+100%）"));
     }
-    box.append(row("極・適応力の稼働率（%）", num("adaptability", { min: "0", max: "100", step: "any" }, 100)));
     box.append(el("p", { class: "note" }, (v.decline
       ? "どの敵のHPも戦闘時間に合わせて同じ割合で減り、与えたダメージでは減りません。どのビルドも同じ減り方で比べるので、最適化に向きます。"
       : v.mortal
       ? "撃破された敵には以後当たりません。全滅した後は戦闘時間の終わりまでダメージが入らないので、合計ダメージは敵のHPの合計あたりで頭打ちになります。"
-      : "敵は撃破されません（HPは0で止まり、ダメージは入り続ける）。")
-      + "味方の回復と被弾でHPが常に変化する扱い（極・HP変動が常時発動）。"));
+      : "敵は撃破されません（HPは0で止まり、ダメージは入り続ける）。")));
   } else if (kind !== "template") {
     box.append(el("p", { class: "note" }, "かかしは祈り強度によるダメージの増減がありません。"
-      + (kind === "dummies5" ? "かかし5体はノーマルです（精鋭打撃・焚攻・料理の「精鋭以上へ」も「対ボスダメージ」も乗らない）。" : "かかし1体は精鋭です（「対ボスダメージ」は乗らない）。")
-      + (kind === "dummy_attacking" ? "攻撃してくるので極・HP変動は常時発動・極・適応力は付きません。" : "")));
+      + (kind === "dummies5" ? "かかし5体はノーマルです（精鋭打撃・焚攻・料理の「精鋭以上へ」も「対ボスダメージ」も乗らない）。" : "かかし1体は精鋭です（「対ボスダメージ」は乗らない）。")));
   }
+  // モジュールの極・HP変動と極・適応力。既定が違うので、敵とそれ以外で別の項目に持つ
+  const prefix = kind === "enemy" ? "" : "dummy_";
+  const percent = (key) => num(prefix + key, { min: "0", max: "100", step: "any",
+    placeholder: String(options.uptime_defaults[prefix + key] * 100) }, 100);
+  box.append(
+    row("極・HP変動を補う割合（%）", percent("hp_wave"), "被弾や味方の回復で付く分。自分のHPの払い・回復で付いている間は、この値に関係なく付く"),
+    row("極・適応力の稼働率（%）", percent("adaptability"), "維持できるなら 100、攻撃を受け続けるなら 0"));
   // 届く範囲の狭いスキルの当たる数（配置で変わる。敵は敵の数まで。reachSkills はそのジョブのもの）
   const reach = (reachSkills || []).map((s) => (
     { ...s, limit: kind === "enemy" ? Math.min(s.max[kind], get("count")) : s.max[kind] || 0 })).filter((s) => s.limit > 1);
@@ -353,10 +376,12 @@ function applyCondition(c, scope) {
   fillGemConditions(c);
   $("keep-gear").checked = !!c.keep_gear;
   $("no-auto-assist").checked = !!c.no_auto_assist;
-  state.allies = [...(c.allies || [])];
+  // 戦闘の条件を書いていない条件では移す先が無いので、状況は味方のバフに残す（一覧の下に名前で出て、消せる）
+  const moved = c.battle ? moveBattleConditions(c.allies || [], c.battle) : { allies: c.allies || [], battle: null };
+  state.allies = [...moved.allies];
   renderAllies();
-  $("battle-override").checked = Boolean(c.battle);
-  state.battle = c.battle ? { ...c.battle } : null;
+  $("battle-override").checked = Boolean(moved.battle);
+  state.battle = moved.battle ? { ...moved.battle } : null;
   renderBattle();
   const pattern = $("pattern");
   const previous = pattern.value;
@@ -1261,7 +1286,7 @@ async function init() {
 }
 
 window.ResoSim = {
-  api, el, notify, battleEditor, showView, optimizeFromBuild, refreshBuilds, refreshJobs, refreshConditions,
+  api, el, notify, battleEditor, moveBattleConditions, showView, optimizeFromBuild, refreshBuilds, refreshJobs, refreshConditions,
   resolveCondition, conditionLabel, state, fmtTime, imagineGroups, makeDraggable, STATUS_LABELS, WEB,
   versionText, isOldVersion, oldVersionNote,
 };

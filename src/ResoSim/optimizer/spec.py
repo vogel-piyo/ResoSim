@@ -20,6 +20,7 @@ from game_data.factors.factor_build import FactorBuild
 from game_data.imagines.registry import IMAGINE_REGISTRY, imagine_name, split_refine
 from game_data.skills.skill_grades import check_rank
 from game_data.skills.skill_rank_tables import MAX_GRADE, MAX_LEVEL
+from optimizer.battle import LEGACY_ATTACKING_DUMMY, normalize as normalize_battle
 from optimizer.battle import (
     condition as battle_condition, duration as battle_duration,
     party_effects as battle_party_effects, setup as battle_setup,
@@ -159,6 +160,10 @@ class BuildSpec:
         # `skills` に書いたランク（`"twin_rush:0"`）を持つ以前の pickle も同じ形に直す
         state["skills"], state["skill_ranks"] = normalize_skill_ranks(
             state["skills"], state.get("skill_ranks") or ())
+        # 以前の対象「攻撃してくるかかし1体」は、かかし1体の維持の設定に直す
+        battle = state.get("battle") or ()
+        if dict(battle).get("target") == LEGACY_ATTACKING_DUMMY:
+            state["battle"] = normalize_battle(battle)
         self.__dict__.update(state)
 
     def __getstate__(self):
@@ -445,5 +450,8 @@ def save_spec(path, spec):
 
 def load_spec(path):
     import pickle
+    from optimizer.battle import move_conditions
     with open(path, "rb") as handle:
-        return pickle.load(handle)
+        spec = pickle.load(handle)
+    allies, battle = move_conditions(spec.allies, spec.battle)
+    return spec if allies == spec.allies else spec.with_(allies=allies, battle=battle)

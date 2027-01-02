@@ -178,7 +178,7 @@ class NativeMatchesPythonTest(unittest.TestCase):
             for pattern in (None, "element_symphony"):
                 spec = start if pattern is None else presets.with_factor_pattern(start, pattern)
                 spec = spec.with_(modules=(("kiwami_hp_wave", 20), ("kiwami_damage_amp", 16), ("crit_focus", 12)))
-                for allies in ((), ("real_combat",)):
+                for allies in ((), ("real_combat",), ("real_combat:hp_wave=0.4",)):
                     with self.subTest(template=spec.template, pattern=pattern, allies=allies):
                         self.assert_same(spec.with_(allies=allies))
 
@@ -294,7 +294,8 @@ class NativeFormlessTest(unittest.TestCase):
 
 def _mean_fields(result):
     return (result.runs, result.total_damage, result.attack_count, list(result.skill_damage.items()),
-            list(result.skill_count.items()), result.stdev, result.totals)
+            list(result.skill_count.items()), result.stdev, result.totals,
+            list(result.skill_lucky.items()), list(result.skill_luck_damage.items()))
 
 
 @unittest.skipIf(runner.library() is None, "Rust の DLL が無い")

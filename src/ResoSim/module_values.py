@@ -2,10 +2,12 @@
 
     cd src/ResoSim
     python module_values.py                                        # プリセットの一覧
-    python module_values.py s4_twin_striker_crimson_320_3min          # 3つの状況それぞれの価値表（64本）
+    python module_values.py s4_twin_striker_crimson_320_3min          # 2つの状況それぞれの価値表（64本）
     python module_values.py s4_twin_striker_crimson_320_3min --runs 16   # 本数を減らした動作確認
     python module_values.py s4_twin_striker_crimson_320_3min --conditions real   # 実戦だけ
     python module_values.py s4_twin_striker_crimson_320_3min --adaptability 0.3  # 実戦の極・適応力の稼働率
+    python module_values.py s4_twin_striker_crimson_320_3min --dummy-hp-wave 1 --dummy-adaptability 0
+                                                     # かかしで極・HP変動が常時発動し、極・適応力は付かないとき
     python module_values.py s4_twin_striker_crimson_320_3min --out results/module_values.txt
     python module_values.py s4_twin_striker_crimson_320_3min --cores crit_focus,strength_boost
     python module_values.py s4_twin_striker_crimson_320_3min --allies verdant_oracle_forest
@@ -21,10 +23,11 @@
 基準のビルドはプリセットの出発点（`optimizer/presets.py`）で、モジュールはテンプレートのもの
 （今の一式。`scenarios/twin_striker_crimson.py` の `MODULE_ITEMS`）。
 
-状況（`optimizer/module_values.CONDITIONS`）は3つ:
+状況（`optimizer/module_values.CONDITIONS`）は2つ:
 
-- `idle` … 攻撃しないかかし（HPは自分の払いと回復でしか動かず、極・適応力は常時ON）
-- `attacking` … 攻撃してくるかかし（HPが常に変化して極・HP変動が常時発動、極・適応力は付かない）
+- `dummy` … かかし。極・HP変動は自分のHPの払いと回復で付き、付いていない間を `--dummy-hp-wave`（0〜1。
+  既定0）の割合だけ補う（1 なら常時発動）。
+  極・適応力は `--dummy-adaptability`（既定1）の割合だけ付く
 - `real` … 実戦（極・HP変動が常時発動、極・適応力は `--adaptability`（既定0.5）の割合だけ付く）
 
 `--allies` の味方のバフはどの状況にも足される。
@@ -45,7 +48,7 @@ def main(argv):
     from optimizer.module_search import (
         combo_score, cross_conditions, format_cross, format_search, race_combos, search_with_log,
     )
-    from optimizer.module_values import CONDITIONS, format_table, measure
+    from optimizer.module_values import CONDITIONS, condition, format_table, measure
     from optimizer.presets import PRESETS
     from optimizer.spec import template
 
@@ -67,7 +70,11 @@ def main(argv):
     inventory = option("--inventory")
     top = option("--top", 10, int)
     conditions = option("--conditions", ",".join(CONDITIONS)).split(",")
-    adaptability = option("--adaptability", None, float)
+    settings = {
+        "hp_wave": option("--dummy-hp-wave", 0.0, float),
+        "dummy_adaptability": option("--dummy-adaptability", 1.0, float),
+        "adaptability": option("--adaptability", None, float),
+    }
     start_file = option("--start")
     current_file = option("--current")
     json_file = option("--json")
@@ -101,16 +108,9 @@ def main(argv):
     if unknown:
         raise SystemExit(f"不明な状況 {unknown}（使えるもの: {sorted(CONDITIONS)}）")
 
-    def condition_allies(name):
-        extra = CONDITIONS[name][1]
-        if adaptability is not None:
-            extra = tuple(
-                f"{a}:adaptability={adaptability:g}" if a == "real_combat" else a for a in extra
-            )
-        return base_allies + extra
-
-    specs = {name: preset.start.with_(allies=condition_allies(name)) for name in conditions}
-    labels = {name: CONDITIONS[name][0] for name in conditions}
+    chosen = {name: condition(name, **settings) for name in conditions}
+    specs = {name: preset.start.with_(allies=base_allies + extra) for name, (_, extra) in chosen.items()}
+    labels = {name: label for name, (label, _) in chosen.items()}
     items = load_inventory(inventory) if inventory else None
     if current_items is None:
         current_items = template(preset.start.template).module_items
